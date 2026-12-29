@@ -3,7 +3,7 @@ use super::{
     axes, extremum, measure, paths, profile, vector,
 };
 use springrep::{
-    blend, boolean, distance, loft, pick, primitive, sweep,
+    boolean, distance, loft, primitive, sweep,
     topo::{EdgeId, FaceId},
 };
 use std::f64::consts::TAU;
@@ -27,6 +27,7 @@ fn caps(p: Plane, h: f64) -> Result<(Plane, Plane)> {
 }
 impl Part {
     pub(in crate::mechanics::compiler) fn import(&mut self, id: &str, g: Geometry) -> Result<()> {
+        self.revolution = None;
         self.apply(id, g.body, false, None)
     }
     fn apply(
@@ -55,6 +56,30 @@ impl Part {
         self.features
             .insert(id.into(), Feature { bounds, caps, tool });
         Ok(())
+    }
+    fn loft(&self, id: &str, sketches: &Expr, ruled: bool) -> Result<Brep> {
+        let mut sections = Vec::new();
+        for e in sketches.list()? {
+            let s = self.get_sketch(e)?;
+            let [p] = s.profiles.as_slice() else {
+                return Err(Diagnostic::new(
+                    "loft requires a single profile per section",
+                ));
+            };
+            sections.push(loft::Section::new(p.clone(), s.plane));
+        }
+        Ok(loft::loft(&sections, ruled, id)?)
+    }
+    fn cut_group(&self, e: &Expr) -> Option<Brep> {
+        if let Expr::Binary(op, a, b) = e
+            && op == "+"
+        {
+            let mut tool = self.cut_group(a)?;
+            tool.append(&self.cut_group(b)?);
+            Some(tool)
+        } else {
+            self.cuts.get(e.name().ok()?).cloned()
+        }
     }
     fn through_depth(&self, p: Plane) -> Result<f64> {
         let b = measure::bbox(self.body()?);
@@ -85,14 +110,98 @@ impl Part {
         a: &Args,
         d: &mut Details,
     ) -> Result<()> {
+        let result = self.apply_feature(id, k, a, d);
+        if result.is_ok() {
+            self.history.push(id.to_owned())
+        }
+        result
+    }
+    fn apply_feature(&mut self, id: &str, k: &str, a: &Args, d: &mut Details) -> Result<()> {
         match k {
+            "split" => {
+                a.validate(0..=0, &["by", "half"])?;
+                let plane = self.plane(a.get("by")?)?;
+                let positive = match a.get("half")?.scalar()? {
+                    0. => false,
+                    1. => true,
+                    _ => return Err(Diagnostic::new("expected half 0 or 1")),
+                };
+                let (above, below) = boolean::split(self.body()?, plane.origin, plane.z)?;
+                if above.solid_ids().next().is_none() || below.solid_ids().next().is_none() {
+                    return Err(Diagnostic::new("split plane must pass through the solid"));
+                }
+                let mut kept = if positive { above } else { below };
+                kept.rename_faces(|n| {
+                    let mut f = n.clone();
+                    if f.feature == "half" && !self.features.contains_key("half") {
+                        f.feature = id.to_owned()
+                    }
+                    [f]
+                });
+                self.features.insert(
+                    id.into(),
+                    Feature {
+                        bounds: measure::bbox(&kept),
+                        caps: None,
+                        tool: None,
+                    },
+                );
+                self.solid = Some(kept);
+                Ok(())
+            }
+            "cut" if a.opt("surface").is_some() => {
+                let tool = self.surface_tool(id, a)?;
+                d.warnings.push(
+                    "Surface cut uses a tensor-product interpolant through the sampled grid."
+                        .into(),
+                );
+                self.apply(id, tool, true, None)
+            }
+            "cut" if a.opt("loft").is_some() => {
+                a.validate(0..=0, &["loft", "ruled"])?;
+                let tool = self.loft(id, a.get("loft")?, a.flag("ruled")?)?;
+                self.cuts.insert(id.into(), tool.clone());
+                self.apply(id, tool, true, None)
+            }
+            "cut" if a.pos.is_empty() && a.opt("along").is_some() => {
+                self.apply(id, paths::tube(id, a, &mut d.warnings)?, true, None)
+            }
+            "cut" if a.flag("outside")? => {
+                a.validate(1..=1, &["outside"])?;
+                let mut s = self.get_sketch(&a.pos[0])?.clone();
+                let b = measure::bbox(self.body()?);
+                let high = extremum(&b, s.plane.z) + 1.;
+                let low = -extremum(&b, -s.plane.z) - 1.;
+                s.plane = s
+                    .plane
+                    .translated(s.plane.z * (low - s.plane.origin.dot(s.plane.z)));
+                let tools = s
+                    .profiles
+                    .iter()
+                    .map(|p| sweep::extrude(p, &s.plane, high - low, id))
+                    .collect::<springrep::Result<Vec<_>>>()?;
+                let trimmed = boolean::intersection(self.body()?, &stack(tools)?)?;
+                if trimmed.solid_ids().next().is_none() {
+                    return Err(Diagnostic::new("outside cut removed entire part"));
+                }
+                self.features.insert(
+                    id.into(),
+                    Feature {
+                        bounds: measure::bbox(&trimmed),
+                        tool: None,
+                        caps: None,
+                    },
+                );
+                self.solid = Some(trimmed);
+                Ok(())
+            }
             "cut" if a.opt("axis").is_some() => self.revolve(id, a, true),
             "extrude" | "cut" => {
                 let remove = k == "cut";
                 a.validate(
                     if remove { 1..=1 } else { 2..=2 },
                     if remove {
-                        &["depth", "both", "along", "from"]
+                        &["depth", "both", "along", "from", "outside"]
                     } else {
                         &["down", "both"]
                     },
@@ -135,28 +244,62 @@ impl Part {
                 }
                 self.linear(id, sketch, h, remove)
             }
+            "flange" => {
+                d.warnings.push("Flush bend assumes an inside radius of one thickness and K = 0.45 for end relief. Verify against tooling.".into());
+                self.flange(id, a)
+            }
             "revolve" => self.revolve(id, a, false),
             "loft" => {
                 a.validate(1..=1, &["ruled"])?;
-                let mut sections = Vec::new();
-                for e in a.pos[0].list()? {
-                    let s = self.get_sketch(e)?;
-                    let [p] = s.profiles.as_slice() else {
-                        return Err(Diagnostic::new(
-                            "loft requires a single profile per section",
-                        ));
-                    };
-                    sections.push(loft::Section::new(p.clone(), s.plane));
-                }
-                self.apply(
-                    id,
-                    loft::loft(&sections, a.flag("ruled")?, id)?,
-                    false,
-                    None,
-                )
+                self.apply(id, self.loft(id, &a.pos[0], a.flag("ruled")?)?, false, None)
             }
             "mirror" => {
                 a.validate(1..=1, &["across"])?;
+                fn names(e: &Expr, out: &mut Vec<String>) -> Result<()> {
+                    if let Expr::Binary(op, l, r) = e
+                        && op == "+"
+                    {
+                        names(l, out)?;
+                        names(r, out)
+                    } else {
+                        out.push(e.name()?.to_string());
+                        Ok(())
+                    }
+                }
+                let mut refs = vec![];
+                names(&a.pos[0], &mut refs)?;
+                let add = if refs.len() > 1 && self.history == refs {
+                    Some(self.body()?.clone())
+                } else if refs.len() == 1 {
+                    self.additions.get(&refs[0]).cloned()
+                } else {
+                    None
+                };
+                if let Some(mut stock) = add {
+                    let v = axes(a.get("across")?.name()?, 0.)?.z;
+                    stock.transform_similar(
+                        [
+                            [1. - 2. * v.x.abs(), 0., 0.],
+                            [0., 1. - 2. * v.y.abs(), 0.],
+                            [0., 0., 1. - 2. * v.z.abs()],
+                        ],
+                        Vec3::ZERO,
+                    )?;
+                    return self.apply(id, stock, false, None);
+                }
+                if let Some(mut tool) = self.cut_group(&a.pos[0]) {
+                    let v = axes(a.get("across")?.name()?, 0.)?.z;
+                    tool.transform_similar(
+                        [
+                            [1. - 2. * v.x.abs(), 0., 0.],
+                            [0., 1. - 2. * v.y.abs(), 0.],
+                            [0., 0., 1. - 2. * v.z.abs()],
+                        ],
+                        Vec3::ZERO,
+                    )?;
+                    self.cuts.insert(id.into(), tool.clone());
+                    return self.apply(id, tool, true, None);
+                }
                 let (mut s, h, cut) = self
                     .features
                     .get(a.pos[0].name()?)
@@ -169,22 +312,31 @@ impl Part {
             }
             "hole" => self.hole(id, a, d),
             "chamfer" | "fillet" => {
-                a.validate(2..=2, &[])?;
-                let (name, selectors) = a.pos[0].call()?;
-                if name != "edges" {
-                    return Err(Diagnostic::new("expected edges()"));
-                }
-                let edges = self.select(selectors)?;
-                let distance = a.pos[1].positive()?;
-                let body = self.body()?;
-                self.solid = Some(if k == "chamfer" {
-                    blend::chamfer_edges(body, &edges, distance, id)?
-                } else {
-                    blend::fillet_edges(body, &edges, distance, id)?
-                });
+                a.validate(2..=2, &["along"])?;
+                self.solid = Some(self.finish_edges(id, k, a)?);
+                self.features.insert(
+                    id.into(),
+                    Feature {
+                        bounds: measure::bbox(self.body()?),
+                        caps: None,
+                        tool: None,
+                    },
+                );
                 Ok(())
             }
-            "tube" => self.apply(id, paths::tube(id, a, &mut d.warnings)?, false, None),
+            "shell" => {
+                self.solid = Some(self.shell(id, a)?);
+                Ok(())
+            }
+            "draft" => {
+                self.solid = Some(self.draft(a)?);
+                Ok(())
+            }
+            "tube" => {
+                let shape = paths::tube(id, a, &mut d.warnings)?;
+                self.additions.insert(id.into(), shape.clone());
+                self.apply(id, shape, false, None)
+            }
             "thread" => {
                 let tool = paths::thread(id, a, &self.features, &mut d.warnings)?;
                 self.apply(id, tool, true, None)
@@ -211,6 +363,9 @@ impl Part {
             .iter()
             .map(|p| sweep::revolve(p, &f, origin, dir, angle, id))
             .collect::<springrep::Result<Vec<_>>>()?;
+        if self.solid.is_none() && !remove && (angle - TAU).abs() < 1e-10 && parts.len() == 1 {
+            self.revolution = Some(a.clone());
+        }
         self.apply(id, stack(parts)?, remove, None)
     }
     fn hole(&mut self, id: &str, a: &Args, d: &mut Details) -> Result<()> {
@@ -224,10 +379,33 @@ impl Part {
                 "counterbore_d",
                 "counterbore_depth",
                 "countersink_d",
+                "countersink_angle",
             ],
         )?;
         let f = self.plane(&a.pos[0])?;
-        let points = profile::locations(a.get("at")?)?;
+        let at = a.get("at")?;
+        let coords = at.list().ok();
+        let points = if coords.is_some_and(|v| v.len() == 3 && matches!(v[0], Expr::Num(..))) {
+            let local = f.to_local(vector(at, false)?);
+            if local.z.abs() > 1e-6 {
+                return Err(Diagnostic::new("drill point must be on the selected plane"));
+            }
+            vec![super::Vec2::new(local.x, local.y)]
+        } else {
+            let mut locations = profile::locations(at)?;
+            if self.reverse_y(&a.pos[0]) {
+                for p in &mut locations {
+                    p.y = -p.y;
+                }
+            }
+            locations
+        };
+        if matches!(&a.pos[0],Expr::Call(k,_) if k.ends_with(".near")) {
+            let face = self.face(&a.pos[0])?;
+            for p in &points {
+                self.check_drilling(face, f.at(p.x, p.y))?;
+            }
+        }
         let diameter = match (a.opt("thread"), a.opt("d")) {
             (None, Some(d)) => d.positive()?,
             (Some(t), None) => {
@@ -255,29 +433,77 @@ impl Part {
             Some(h) => h.positive()?,
             None => self.through_depth(f)?,
         };
+        if a.opt("countersink_angle").is_some() && a.opt("countersink_d").is_none() {
+            return Err(Diagnostic::new("countersink_angle requires countersink_d"));
+        }
         let seat = match (
             a.opt("counterbore_d"),
             a.opt("counterbore_depth"),
             a.opt("countersink_d"),
         ) {
             (Some(d), Some(depth), None) => Some((d.positive()?, depth.positive()?, false)),
-            (None, None, Some(d)) => Some((d.positive()?, (d.positive()? - diameter) * 0.5, true)),
+            (None, None, Some(d)) => {
+                let angle = a
+                    .opt("countersink_angle")
+                    .map(Expr::angle)
+                    .transpose()?
+                    .unwrap_or(std::f64::consts::FRAC_PI_2);
+                if angle <= 0. || angle >= std::f64::consts::PI {
+                    return Err(Diagnostic::new("invalid countersink angle"));
+                }
+                Some((
+                    d.positive()?,
+                    (d.positive()? - diameter) * 0.5 / (angle * 0.5).tan(),
+                    true,
+                ))
+            }
             (None, None, None) => None,
             _ => return Err(Diagnostic::new("invalid recess arguments")),
         };
         if seat.is_some_and(|(d, depth, _)| d <= diameter || depth >= h) {
             return Err(Diagnostic::new("invalid recess depth or diameter"));
         }
+        let mut overlap = false;
         for (i, p) in points.iter().enumerate() {
             for q in &points[..i] {
                 if p.dist(*q) <= diameter {
-                    return Err(Diagnostic::new("overlapping pilot holes"));
+                    overlap = true;
                 }
                 if seat.is_some_and(|(d, _, _)| p.dist(*q) < d) {
                     d.warnings.push("Intersecting head recesses cut sequentially. Check fastener head clearance.".into())
                 }
             }
         }
+        if overlap {
+            // A later blind cut can enlarge the mouths of an existing pattern.
+            // Keep rejecting intersections of the pilots themselves.
+            let counterbore = seat.is_none()
+                && a.opt("depth").is_some()
+                && self.drills.iter().any(|(k, axes)| {
+                    let (previous, depth) = self.pilot_sizes[k];
+                    previous < diameter
+                        && depth > h
+                        && axes.len() == points.len()
+                        && axes.iter().zip(&points).all(|(axis, p)| {
+                            axis.origin.dist(f.at(p.x, p.y)) < 1e-7 && axis.z.dot(f.z) > 1. - 1e-9
+                        })
+                });
+            if !counterbore {
+                return Err(Diagnostic::new("overlapping pilot holes"));
+            }
+            d.warnings.push(
+                "Intersecting recesses above a matching pilot pattern. Verify fastener clearance."
+                    .into(),
+            );
+        }
+        self.pilot_sizes.insert(id.into(), (diameter, h));
+        self.drills.insert(
+            id.into(),
+            points
+                .iter()
+                .map(|p| f.translated(f.at(p.x, p.y) - f.origin))
+                .collect(),
+        );
         let mut tools = Vec::new();
         for &p in &points {
             let axis = Plane::new(f.at(p.x, p.y), -f.z, f.x)?;
@@ -292,7 +518,7 @@ impl Part {
             }
             tools.push(tool);
         }
-        if seat.is_none() {
+        if seat.is_none() && !overlap {
             self.apply(id, stack(tools)?, true, None)
         } else {
             for b in tools {
@@ -301,11 +527,35 @@ impl Part {
             Ok(())
         }
     }
-    fn selected(&self, b: &Brep, f: FaceId, e: &Expr) -> Result<bool> {
+    pub(super) fn selected(&self, b: &Brep, f: FaceId, e: &Expr) -> Result<bool> {
         if let Expr::Binary(op, a, c) = e
             && op == "+"
         {
             return Ok(self.selected(b, f, a)? || self.selected(b, f, c)?);
+        }
+        if let Expr::Call(name, args) = e
+            && let Some(id) = name.strip_suffix(".side")
+        {
+            args.validate(1..=1, &[])?;
+            let side = args.pos[0].name()?;
+            let Some((s, _, _)) = self.features.get(id).and_then(|f| f.tool.as_ref()) else {
+                return Err(Diagnostic::new("expected a linear feature"));
+            };
+            if !side.starts_with("edge[")
+                || !s
+                    .profiles
+                    .iter()
+                    .flat_map(|p| &p.loops)
+                    .flat_map(|l| &l.segments)
+                    .any(|seg| seg.names.contains(side))
+            {
+                return Err(Diagnostic::new("unknown polygon edge"));
+            }
+            return Ok(b
+                .face(f)
+                .names
+                .iter()
+                .any(|n| n.feature == id && n.face == side));
         }
         let s = e.name()?;
         let (id, selector) = s.split_once('.').unwrap_or((s, ""));
@@ -335,29 +585,46 @@ impl Part {
             }
         })
     }
-    fn select(&self, a: &Args) -> Result<Vec<EdgeId>> {
+    pub(super) fn select(&self, a: &Args) -> Result<Vec<EdgeId>> {
         a.validate(0..=3, &["near"])?;
         let b = self.body()?;
         let mut selected = Vec::new();
         let mut terms = &a.pos[..];
-        let convex = if terms
-            .last()
-            .is_some_and(|e| matches!(e,Expr::Name(n) if n=="convex"))
-        {
-            terms = &terms[..terms.len() - 1];
-            Some(pick::convex_edges(b)?)
-        } else {
-            None
+        let convex = match terms.last() {
+            Some(Expr::Name(n)) if n == "concave" || n == "convex" => {
+                terms = &terms[..terms.len() - 1];
+                Some(n == "convex")
+            }
+            _ => None,
         };
         if terms.len() > 2 || (terms.is_empty() && a.opt("near").is_none() && convex.is_none()) {
             return Err(Diagnostic::new("invalid edge selector"));
         }
         for ed in b.edge_ids() {
-            if b.edge(ed).is_degenerate() || convex.as_ref().is_some_and(|c| !c.contains(&ed)) {
+            let edge = b.edge(ed);
+            if edge.is_degenerate() {
                 continue;
             }
             let [u, v] = b.edge_uses(ed) else { continue };
             let (l, r) = (b.coedge_face(*u), b.coedge_face(*v));
+            if let Some(want_convex) = convex {
+                let Some(curve) = edge.curve.as_ref() else {
+                    continue;
+                };
+                let (pt, vel) = curve.d1((edge.range.0 + edge.range.1) * 0.5);
+                let normal = |id| {
+                    let face = b.face(id);
+                    let uv = face.surface.project(pt);
+                    let v = face.surface.normal(uv.x, uv.y);
+                    if face.reversed { -v } else { v }
+                };
+                let Some(dir) = vel.unit() else { continue };
+                let dir = if b.coedge(*u).reversed { -dir } else { dir };
+                let turn = normal(l).cross(dir).dot(normal(r));
+                if !turn.is_finite() || turn.abs() < 1e-7 || (turn < 0.) != want_convex {
+                    continue;
+                }
+            }
             let on = |f, i| self.selected(b, f, &terms[i]);
             let ok = match terms.len() {
                 0 => true,

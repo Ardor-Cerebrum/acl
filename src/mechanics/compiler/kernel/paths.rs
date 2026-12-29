@@ -175,7 +175,14 @@ pub(super) fn tube(id: &str, a: &Args, warnings: &mut Vec<String>) -> Result<Bre
             return Err(Diagnostic::new("bend requires a polyline"));
         }
         if k == "helix" {
-            return coil(id, &profile, b, warnings);
+            let mut settings = b.clone();
+            let about = settings.named.remove("about");
+            let mut result = coil(id, &profile, &settings, warnings)?;
+            if let Some(e) = about {
+                let plane = super::Part::default().plane(&e)?;
+                result.transform(&plane.to_transform());
+            }
+            return Ok(result);
         }
         if k == "spline" {
             b.validate(1..=1, &[])?;

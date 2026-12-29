@@ -74,7 +74,7 @@ impl Project {
         }
         let bytes = match name.rsplit('.').next() {
             Some("part" | "asm" | "acl") => document::read(&path)?.into_bytes(),
-            Some("step" | "stp") => {
+            Some("step" | "stp" | "stl") => {
                 let mut b = Vec::new();
                 fs::File::open(path)
                     .map_err(Diagnostic::new)?
@@ -93,9 +93,9 @@ impl Project {
         self.files.insert(name.into(), data.clone());
         Ok(data)
     }
-    pub fn step(&mut self, name: &str) -> Result<Rc<[u8]>> {
-        if !name.ends_with(".step") && !name.ends_with(".stp") {
-            return Err(Diagnostic::new("expected a STEP file"));
+    pub fn asset(&mut self, name: &str) -> Result<Rc<[u8]>> {
+        if !name.ends_with(".step") && !name.ends_with(".stp") && !name.ends_with(".stl") {
+            return Err(Diagnostic::new("expected a STEP or STL file"));
         }
         self.file(name)
     }

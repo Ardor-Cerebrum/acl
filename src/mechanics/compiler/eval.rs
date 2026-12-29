@@ -180,6 +180,19 @@ fn math(name: &str, a: Args) -> Result<Expr> {
                 Scalar,
             )
         }
+        "atan" | "asin" | "acos" => {
+            a.validate(1..=1, &[])?;
+            let t = a.pos[0].scalar()?;
+            finite(
+                match name {
+                    "atan" => t.atan(),
+                    "asin" => t.asin(),
+                    _ => t.acos(),
+                }
+                .to_degrees(),
+                Angle,
+            )
+        }
         "atan2" => {
             a.validate(2..=2, &[])?;
             let (y, u) = a.pos[0].number()?;
@@ -244,6 +257,31 @@ fn expand(e: &Expr, scope: &Scope, budget: &mut usize, depth: usize) -> Result<E
             .map(|v| sub(v, budget))
             .collect::<Result<_>>()
             .map(Expr::List),
+        Expr::Call(name, a) if name == "plot" => {
+            // The body is evaluated in the scope of each sample, never at the call site.
+            a.validate(1..=1, &["from", "to", "at", "count"])?;
+            let key = a.pos[0].name()?;
+            let (lo, unit) = sub(a.get("from")?, budget)?.number()?;
+            let hi = sub(a.get("to")?, budget)?.value(unit)?;
+            let n = sub(a.get("count")?, budget)?.count()?;
+            if n < 2 || key.contains(['.', '[']) {
+                return Err(Diagnostic::new(
+                    "plot expects a variable and at least two samples",
+                ));
+            }
+            let mut local = Scope::new();
+            for (k, v) in scope {
+                local.insert(k.clone(), copy_value(v, budget)?);
+            }
+            let body = a.get("at")?;
+            let mut points = Vec::with_capacity(n);
+            for i in 0..n {
+                let u = i as f64 / (n - 1) as f64;
+                local.insert(key.into(), Expr::Num(lo * (1. - u) + hi * u, unit));
+                points.push(expand(body, &local, budget, depth + 1)?);
+            }
+            Ok(Expr::List(points))
+        }
         Expr::Call(name, a) => {
             let a = a.expand(scope, budget, depth)?;
             if let Some(Expr::Call(k, f)) = scope.get(name)
@@ -263,6 +301,18 @@ fn expand(e: &Expr, scope: &Scope, budget: &mut usize, depth: usize) -> Result<E
         }
         Expr::Binary(op, l, r) => {
             let (l, r) = (sub(l, budget)?, sub(r, budget)?);
+            if op == "[]" {
+                let index = r.scalar()?;
+                if index < 0. || index.fract() != 0. {
+                    return Err(Diagnostic::new("invalid list index"));
+                }
+                return copy_value(
+                    l.list()?
+                        .get(index as usize)
+                        .ok_or_else(|| Diagnostic::new("index out of bounds"))?,
+                    budget,
+                );
+            }
             if matches!(op.as_str(), "+" | "-" | "*" | "/")
                 && matches!(l, Expr::Num(..))
                 && matches!(r, Expr::Num(..))
@@ -340,7 +390,7 @@ pub(super) fn parameter(
         if range.is_some_and(|[lo, hi]| n < lo || n > hi) {
             return Err(Diagnostic::new(format!("{name} outside range")));
         }
-        if kind == "count" && (n < 0. || n.fract() != 0.) {
+        if kind == "count" && (n.fract() != 0. || n < 0. && !range.is_some_and(|[lo, _]| lo < 0.)) {
             return Err(Diagnostic::new("invalid count"));
         }
         Ok(n)

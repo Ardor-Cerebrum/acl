@@ -35,6 +35,7 @@ fn coordinates(joints: &[(String, Expr)], pose: &Args) -> Result<BTreeMap<String
                 2..=2,
                 &[
                     "same_way", "limit", "at", "follows", "ratio", "offset", "angle", "gap",
+                    "offset_a",
                 ],
             )?;
             let u = match kind {
@@ -119,25 +120,169 @@ fn coordinates(joints: &[(String, Expr)], pose: &Args) -> Result<BTreeMap<String
     Ok(values)
 }
 
-impl Plan {
-    pub fn build(
-        self,
-        components: &BTreeMap<String, Component>,
-        pose: Option<&str>,
-        details: &mut Details,
-    ) -> Result<Geometry> {
+fn place(
+    instances: &BTreeMap<String, &super::Design>,
+    children: &BTreeSet<&str>,
+    bindings: &[(String, Expr)],
+    values: &BTreeMap<String, Coordinate>,
+    frames: &mut BTreeMap<String, Frame>,
+) -> Result<BTreeMap<String, Geometry>> {
+    let mut placed = BTreeMap::<String, Geometry>::new();
+    for (id, d) in instances {
+        if children.contains(id.as_str()) {
+            continue;
+        }
+        for (name, f) in &d.details.frames {
+            frames.insert(format!("{id}.{name}"), f.clone());
+        }
+        placed.insert(id.clone(), d.geometry.clone());
+    }
+    while placed.len() < instances.len() {
+        let before = placed.len();
+        for (id, e) in bindings {
+            let (_, a) = e.call()?;
+            let (owner, name) = a.pos[1].name()?.split_once('.').unwrap();
+            if placed.contains_key(owner) {
+                continue;
+            }
+            let Some(parent) = frames.get(a.pos[0].name()?) else {
+                continue;
+            };
+            let d = instances[owner];
+            let from = d
+                .details
+                .frames
+                .get(name)
+                .ok_or_else(|| Diagnostic::new(format!("unknown frame '{owner}.{name}'")))?;
+            let v = &values[id];
+            let adjusted;
+            let parent = if let Some(e) = a.opt("offset_a") {
+                adjusted = parent.local_offset(e)?;
+                &adjusted
+            } else {
+                parent
+            };
+            let transform = from.mate(parent, a.flag("same_way")?, v.travel, v.angle)?;
+            for (name, f) in &d.details.frames {
+                frames.insert(format!("{owner}.{name}"), f.placed(&transform)?);
+            }
+            placed.insert(owner.into(), d.geometry.placed(&transform));
+        }
+        if before == placed.len() {
+            return Err(Diagnostic::new(
+                "unknown joint parent frame or cyclic assembly",
+            ));
+        }
+    }
+    Ok(placed)
+}
+fn collisions(placed: &BTreeMap<String, Geometry>) -> Result<Vec<String>> {
+    let mut pairs = Vec::new();
+    for (i, (name, g)) in placed.iter().enumerate() {
+        for (other, h) in placed.iter().skip(i + 1) {
+            if g.collides(h)? {
+                pairs.push(format!("({name}, {other})"))
+            }
+        }
+    }
+    Ok(pairs)
+}
+// Retain the joint graph of each subassembly. A parent pose can drive
+// independent child joints without mutating cached or sibling instances.
+pub(super) struct Mechanism {
+    plan: Plan,
+    components: BTreeMap<String, Component>,
+    frames: BTreeMap<String, Frame>,
+}
+impl Mechanism {
+    pub fn new(
+        plan: Plan,
+        components: BTreeMap<String, Component>,
+        frames: BTreeMap<String, Frame>,
+    ) -> Self {
+        Self {
+            plan,
+            components,
+            frames,
+        }
+    }
+    pub fn build(&self, pose: Option<&str>, details: &mut Details) -> Result<Geometry> {
         let defaults = Args::default();
         let active = match pose {
             Some(n) => self
+                .plan
                 .poses
                 .get(n)
                 .ok_or_else(|| Diagnostic::new(format!("unknown pose '{n}'")))?,
             None => &defaults,
         };
-        for values in self.poses.values() {
-            coordinates(&self.joints, values)?;
+        for values in self.plan.poses.values() {
+            self.validate(values)?;
         }
-        let values = coordinates(&self.joints, active)?;
+        self.plan.place_pose(&self.components, active, details)
+    }
+    fn child(&self, id: &str) -> Result<&Self> {
+        self.components
+            .get(id)
+            .filter(|c| c.copies == 1)
+            .and_then(|c| c.design.mechanism.as_ref())
+            .ok_or_else(|| Diagnostic::new(format!("expected one subassembly '{id}'")))
+    }
+    fn validate(&self, args: &Args) -> Result<()> {
+        let (own, children) = split_pose(args);
+        coordinates(&self.plan.joints, &own)?;
+        for (id, args) in children {
+            self.child(&id)?.validate(&args)?;
+        }
+        Ok(())
+    }
+}
+fn split_pose(args: &Args) -> (Args, BTreeMap<String, Args>) {
+    let mut own = Args::default();
+    let mut children = BTreeMap::<String, Args>::new();
+    for (key, value) in &args.named {
+        if let Some((id, sub)) = key.split_once('.') {
+            children
+                .entry(id.into())
+                .or_default()
+                .named
+                .insert(sub.into(), value.clone());
+        } else {
+            own.named.insert(key.clone(), value.clone());
+        }
+    }
+    (own, children)
+}
+impl Plan {
+    fn place_pose(
+        &self,
+        components: &BTreeMap<String, Component>,
+        pose: &Args,
+        details: &mut Details,
+    ) -> Result<Geometry> {
+        let (active, children) = split_pose(pose);
+        let values = coordinates(&self.joints, &active)?;
+        let mut posed = BTreeMap::new();
+        for (id, args) in children {
+            let m = components
+                .get(&id)
+                .and_then(|c| c.design.mechanism.as_ref())
+                .ok_or_else(|| Diagnostic::new("missing subassembly"))?;
+            let mut child = super::Design::default();
+            child.details.assembly = true;
+            child.details.frames = m.frames.clone();
+            child.geometry = m
+                .plan
+                .place_pose(&m.components, &args, &mut child.details)
+                .map_err(|mut e| {
+                    e.message = format!("{id}: {}", e.message);
+                    e
+                })?;
+            details
+                .warnings
+                .extend(child.details.warnings.iter().cloned());
+            posed.insert(id, child);
+        }
         if details
             .frames
             .insert("world".into(), Frame::world())
@@ -149,7 +294,7 @@ impl Plan {
         let mut parts = Vec::new();
         for id in &self.order {
             let c = &components[id];
-            let d = &c.design;
+            let d = posed.get(id).unwrap_or(&c.design);
             parts.push(json!({"id":id,"file":c.file,"copies":c.copies,"nested":d.details.assembly,"frames":d.details.frames.keys().collect::<Vec<_>>() }));
             if instances.len() + c.copies > 1024 {
                 return Err(Diagnostic::new("too many assembly instances"));
@@ -160,12 +305,69 @@ impl Plan {
                 } else {
                     format!("{id}[{ix}]")
                 };
-                instances.insert(name, d.as_ref());
+                instances.insert(name, d);
+            }
+        }
+        // A group of hole axes drives the corresponding copies in drilling order.
+        // Retain a single independent joint coordinate for the entire group.
+        let mut bindings = Vec::new();
+        for (joint, e) in &self.joints {
+            let (_, a) = e.call()?;
+            let left = a.pos[0].name()?;
+            let right = a.pos[1].name()?;
+            let (child, frame) = right
+                .split_once('.')
+                .ok_or_else(|| Diagnostic::new("expected child.frame"))?;
+            let copies = components.get(child).map(|c| c.copies).unwrap_or(1);
+            let n = left
+                .split_once('.')
+                .and_then(|(owner, key)| instances.get(owner)?.details.frame_sets.get(key))
+                .map(Vec::len)
+                .unwrap_or(1);
+            if n != copies {
+                return Err(Diagnostic::new(
+                    "frame count does not match component copies",
+                ));
+            }
+            let mut offsets = BTreeMap::new();
+            if let Some(Expr::List(entries)) = a.opt("offset_a") {
+                for x in entries {
+                    let [idx, v] = x.list()? else {
+                        return Err(Diagnostic::new("expected copy index and placement"));
+                    };
+                    let index = idx.scalar()?;
+                    if index.fract() != 0.
+                        || index < 0.
+                        || index >= n as f64
+                        || offsets.insert(index as usize, v).is_some()
+                    {
+                        return Err(Diagnostic::new("invalid or duplicate offset index"));
+                    }
+                }
+            }
+            for ix in 0..n {
+                let mut bind = e.clone();
+                let Expr::Call(_, opts) = &mut bind else {
+                    unreachable!()
+                };
+                if n > 1 {
+                    opts.pos = vec![
+                        Expr::Name(format!("{left}[{ix}]")),
+                        Expr::Name(format!("{child}[{ix}].{frame}")),
+                    ];
+                }
+                if matches!(a.opt("offset_a"), Some(Expr::List(_))) {
+                    opts.named.remove("offset_a");
+                    if let Some(v) = offsets.get(&ix) {
+                        opts.named.insert("offset_a".into(), (*v).clone());
+                    }
+                }
+                bindings.push((joint.clone(), bind));
             }
         }
         let mut joints = Vec::new();
         let mut children = BTreeSet::new();
-        for (id, e) in &self.joints {
+        for (id, e) in &bindings {
             let (kind, a) = e.call()?;
             let (parent, child) = (a.pos[0].name()?, a.pos[1].name()?);
             let (owner, _) = child
@@ -179,66 +381,50 @@ impl Plan {
             let v = &values[id];
             joints.push(json!({"name":id,"kind":kind,"parent":parent,"child":child,"angle_deg":v.angle,"travel_mm":v.travel}));
         }
-        let mut placed = BTreeMap::<String, Geometry>::new();
-        for (id, d) in &instances {
-            if children.contains(id.as_str()) {
-                continue;
-            }
-            for (name, f) in &d.details.frames {
-                details.frames.insert(format!("{id}.{name}"), f.clone());
-            }
-            placed.insert(id.clone(), d.geometry.clone());
-        }
-        while placed.len() < instances.len() {
-            let before = placed.len();
-            for (id, e) in &self.joints {
-                let (_, a) = e.call()?;
-                let (owner, name) = a.pos[1].name()?.split_once('.').unwrap();
-                if placed.contains_key(owner) {
-                    continue;
-                }
-                let Some(parent) = details.frames.get(a.pos[0].name()?) else {
-                    continue;
-                };
-                let d = instances[owner];
-                let from =
-                    d.details.frames.get(name).ok_or_else(|| {
-                        Diagnostic::new(format!("unknown frame '{owner}.{name}'"))
-                    })?;
-                let v = &values[id];
-                let transform = from.mate(parent, a.flag("same_way")?, v.travel, v.angle)?;
-                for (name, f) in &d.details.frames {
-                    details
-                        .frames
-                        .insert(format!("{owner}.{name}"), f.placed(&transform)?);
-                }
-                placed.insert(owner.into(), d.geometry.placed(&transform));
-            }
-            if before == placed.len() {
-                return Err(Diagnostic::new(
-                    "unknown joint parent frame or cyclic assembly",
-                ));
-            }
-        }
+        let world = details.frames.clone();
+        let placed = place(
+            &instances,
+            &children,
+            &bindings,
+            &values,
+            &mut details.frames,
+        )?;
         let mut relationships = BTreeMap::new();
         for (name, e) in &self.fits {
             let (kind, a) = e.call()?;
             a.validate(
                 2..=2,
-                if kind == "pin_slot" {
-                    &["same_way"]
-                } else {
-                    &[]
+                match kind {
+                    "pin_slot" => &["same_way"],
+                    "pinched" => &["by"],
+                    "threaded" => &["pitch"],
+                    _ => &[],
                 },
             )?;
             let (l, r) = (a.pos[0].name()?, a.pos[1].name()?);
             for k in [l, r] {
-                if !components.contains_key(k) && !placed.contains_key(k) {
+                let nested = k.split_once('.').is_some_and(|(owner, item)| {
+                    instances.get(owner).is_some_and(|v| {
+                        v.details.metadata["components"]
+                            .as_array()
+                            .is_some_and(|cs| cs.iter().any(|c| c["id"] == item))
+                    })
+                });
+                if !components.contains_key(k) && !placed.contains_key(k) && !nested {
                     return Err(Diagnostic::new(format!("unknown fit component '{k}'")));
                 }
             }
             let data = match kind {
-                "threaded" => json!({"kind":kind,"fastener":l,"recipient":r}),
+                "pinched" => {
+                    json!({"kind":kind,"held":l,"holder":r,"interference_mm":a.get("by")?.positive()?})
+                }
+                "threaded" => {
+                    let mut spec = json!({"kind":kind,"fastener":l,"recipient":r});
+                    if let Some(pitch) = a.opt("pitch") {
+                        spec["pitch_mm"] = json!(pitch.positive()?)
+                    }
+                    spec
+                }
                 "pin_slot" => json!({"kind":kind,"slot":l,"pin":r,"same_way":a.flag("same_way")?}),
                 "motor" => json!({"kind":kind,"drive":l,"driven":r}),
                 _ => return Err(Diagnostic::new("unsupported fit")),
@@ -277,19 +463,7 @@ impl Plan {
                         return Err(Diagnostic::new("unknown assembly check"));
                     }
                     a.validate(0..=0, &["sweep"])?;
-                    if let Some(s) = a.opt("sweep")
-                        && !s.list()?.is_empty()
-                    {
-                        return Err(Diagnostic::new("continuous sweeps are unsupported"));
-                    }
-                    let mut pairs = Vec::new();
-                    for (i, (name, g)) in placed.iter().enumerate() {
-                        for (other, h) in placed.iter().skip(i + 1) {
-                            if g.collides(h)? {
-                                pairs.push(format!("({name}, {other})"))
-                            }
-                        }
-                    }
+                    let pairs = collisions(&placed)?;
                     if !pairs.is_empty() {
                         let mut msg = format!(
                             "no_collisions failed: {} colliding pairs: {}",
@@ -305,7 +479,68 @@ impl Plan {
                         }
                         return Err(Diagnostic::new(msg));
                     }
-                    details.checks.push(json!({"kind":k,"name":"no_collisions()","passed":true,"measured":null,"limit":null,"unit":null,"detail":"no component collisions detected"}));
+                    let mut samples = BTreeMap::new();
+                    if let Some(seq) = a.opt("sweep") {
+                        let drivers = seq.list()?;
+                        if drivers.len() > 16
+                            || drivers.len() * 21 * instances.len().pow(2) > 500_000
+                        {
+                            return Err(Diagnostic::new("collision sweep budget exceeded"));
+                        }
+                        for driver in drivers {
+                            let name = driver.name()?;
+                            let joint =
+                                self.joints
+                                    .iter()
+                                    .find(|(id, _)| id == name)
+                                    .ok_or_else(|| {
+                                        Diagnostic::new(format!("unknown sweep joint '{name}'"))
+                                    })?;
+                            let (_, args) = joint.1.call()?;
+                            let u = values[name]
+                                .motion
+                                .ok_or_else(|| Diagnostic::new("cannot sweep a fixed joint"))?;
+                            if args.opt("follows").is_some() || samples.contains_key(name) {
+                                return Err(Diagnostic::new(
+                                    "expected distinct independent sweep joints",
+                                ));
+                            }
+                            let [low, high] = args.get("limit")?.range(u)?;
+                            let mut at = active.clone();
+                            for i in 0..=20 {
+                                let q = if i == 20 {
+                                    high
+                                } else {
+                                    low + (high - low) * (i as f64 / 20.)
+                                };
+                                at.named.insert(name.to_owned(), Expr::Num(q, u));
+                                let sampled = coordinates(&self.joints, &at)?;
+                                let sample = place(
+                                    &instances,
+                                    &children,
+                                    &bindings,
+                                    &sampled,
+                                    &mut world.clone(),
+                                )?;
+                                let hits = collisions(&sample)?;
+                                if !hits.is_empty() {
+                                    return Err(Diagnostic::new(format!(
+                                        "no_collisions failed at {name}={q} {}: {}",
+                                        if u == Unit::Length { "mm" } else { "deg" },
+                                        hits.join(", ")
+                                    )));
+                                }
+                            }
+                            samples.insert(name, 21);
+                        }
+                    }
+                    let detail = if samples.is_empty() {
+                        "no component collisions detected"
+                    } else {
+                        details.warnings.push("Collision sweep samples each joint independently. Collisions between samples or during combined motion can be missed.".into());
+                        "no component collisions at the selected pose and 21 samples per driver"
+                    };
+                    details.checks.push(json!({"kind":k,"name":"no_collisions()","passed":true,"measured":null,"limit":null,"unit":null,"detail":detail,"samples":samples}));
                 }
                 Ok(())
             };

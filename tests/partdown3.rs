@@ -1,0 +1,338 @@
+#![cfg(feature = "brep")]
+
+use ardor_cad::{Model, Overrides, compile, compile_file};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use std::{f64::consts::PI, fs};
+
+fn source(s: &str) -> String {
+    format!("partdown 3 part \"Trial\" {{ {s} }}")
+}
+fn part(s: &str) -> Model {
+    compile(&source(s), &Overrides::new()).unwrap()
+}
+fn invalid(s: &str) {
+    assert!(compile(&source(s), &Overrides::new()).is_err(), "{s}")
+}
+fn close(a: f64, b: f64) {
+    assert!((a - b).abs() < 1e-5, "{a} vs {b}")
+}
+
+#[test]
+fn shell_preserves_outer_shape_and_removes_cavity() {
+    let blank = "sketch p on xy { cell=rect(14 mm,8 mm) } b=extrude(p,6 mm)";
+    for (open, height) in [("", 4.), ("open:b.top,", 5.)] {
+        let m = part(&format!("{blank} pocket=shell({open}wall:1 mm)"));
+        close(m.solid.volume_mm3(), 14. * 8. * 6. - 12. * 6. * height);
+        assert_eq!(m.solid.size_mm(), [14., 8., 6.]);
+    }
+    invalid(&format!("{blank} x=shell(wall:-1 mm)"));
+}
+
+#[test]
+fn area_of_a_semi_circle_and_true_ellipse() {
+    let half = part(
+        "sketch p on xy { curve=path([-4,0],line([4,0]),arc([-4,0],through:[0,4])) } b=extrude(p,5)",
+    );
+    close(half.solid.volume_mm3(), PI * 40.);
+    let oval = part("sketch p on xy { curve=ellipse(10 mm,16 mm) } b=extrude(p,3 mm)");
+    close(oval.solid.volume_mm3(), PI * 120.);
+    invalid("sketch p on xy { line=path([0,0],arc([5,0],through:[3,0])) } b=extrude(p,2)");
+}
+
+#[test]
+fn directed_chamfers_and_drafts_change_volume() {
+    let m = part(
+        "sketch p on xy { a=rect(16,10) } b=extrude(p,9)
+        bevel=chamfer(edges(near:[8,0,9]),[1,3],along:b.top)",
+    );
+    close(m.solid.volume_mm3(), 16. * 10. * 9. - 10. * 1.5);
+    let m = part(
+        "sketch p on xy { a=rect(12,8) } b=extrude(p,3)
+        slope=draft(b.near([6,0,1]),angle:45 deg,from:xy(0))",
+    );
+    close(m.solid.volume_mm3(), (12. - 1.5) * 8. * 3.);
+    invalid(
+        "sketch p on xy { a=rect(8,8) } b=extrude(p,5)
+        bevel=chamfer(edges(b.end),[1,2])",
+    );
+}
+
+#[test]
+fn reversed_cap_retains_coordinates_and_checks_witness() {
+    let p = "sketch s on xz { blank=rect(32,15,center:[0,12]) } body=extrude(s,4,down:true)
+        bores=hole(body.end.near([0,4,11]),at:[[4,7],[-6,14]],d:2)
+        frame seats=axis(bores,at:body.end)";
+    let m = part(p);
+    close(m.solid.volume_mm3(), 32. * 15. * 4. - 8. * PI);
+    let seats = &m.details.frame_sets["seats"];
+    assert_eq!(seats[0].origin_mm, [4., 4., 7.]);
+    assert_eq!(seats[1].origin_mm, [-6., 4., 14.]);
+    invalid(&p.replace("[0,4,11]", "[0,4,33]"));
+    invalid(&p.replace("[-6,14]", "[-18,14]"));
+}
+
+#[test]
+fn countersink_angle_controls_removed_material() {
+    let m = part(
+        "sketch p on xy { box=rect(16,12) } b=extrude(p,8)
+        screw=hole(b.top,at:[0,0],d:2,countersink_d:6,countersink_angle:60 deg)",
+    );
+    let h = 2. * 3_f64.sqrt();
+    close(
+        m.solid.volume_mm3(),
+        16. * 12. * 8. - PI * (8. - h + 13. * h / 3.),
+    );
+}
+
+#[test]
+fn bent_return_includes_the_base_and_an_annular_quarter() {
+    let s = "sketch p on xy { blank=rect(32,15) } b=extrude(p,2)
+        wall=flange(b.front,12,flush:true)";
+    let m = part(s);
+    close(
+        m.solid.volume_mm3(),
+        32. * ((15. - 4.) * 2. + (12. - 4.) * 2. + 3. * PI),
+    );
+    close(m.solid.size_mm()[2], 12.);
+    assert!(!m.details.warnings.is_empty());
+    invalid(&s.replace("12,flush", "3,flush"));
+    invalid(&s.replace("flush:true", "flush:true,inset:17"));
+}
+
+#[test]
+fn indexed_formulas_and_manufacturing_options() {
+    let s = r#"param variant: count = 1 in 0..2
+    let d = [2 mm,6 mm,9 mm][variant]
+    let pitch=atan(1)
+    let max_speed=90 deg/s
+    let torque=0.5 Nm
+    check pitch >= 44 deg
+    made by laser then "polish edges"
+    or made by print(multicolor:true,piece:"clip"), material "PLA", warning "Protect from heat"
+    or bought
+    com [1 mm,2 mm,0]
+    sketch p on xy { disc=circle(d:d) } b=extrude(p,2 mm)"#;
+    let m = part(s);
+    close(m.solid.volume_mm3(), PI * 18.);
+    assert_eq!(
+        m.details.metadata["routes"][1]["warning"],
+        "Protect from heat"
+    );
+    assert_eq!(m.details.metadata["routes"][2]["bought"], true);
+    assert_eq!(m.details.metadata["center_of_mass_mm"][1], 2.);
+    invalid(&s.replace("[variant]", "[7]"));
+}
+
+#[test]
+fn stl_stock_loads_in_three_encodings_and_rejects_broken_meshes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.part");
+    let file = dir.path().join("stock.stl");
+    fs::write(
+        &path,
+        source(r#"b=import("stock.stl",scale:[2,1,3],origin:[2,0,0])"#),
+    )
+    .unwrap();
+    let solid = part("sketch p on xy { box=rect(8,4) } b=extrude(p,3)");
+    let bytes = solid.stl().unwrap();
+    let mut ascii = String::from("solid block\n");
+    for f in bytes[84..].chunks_exact(50) {
+        ascii.push_str("facet normal 0 0 0\nouter loop\n");
+        for p in f[12..48].chunks_exact(12) {
+            ascii.push_str("vertex");
+            for x in p.chunks_exact(4) {
+                ascii.push_str(&format!(" {}", f32::from_le_bytes(x.try_into().unwrap())));
+            }
+            ascii.push('\n');
+        }
+        ascii.push_str("endloop\nendfacet\n")
+    }
+    ascii.push_str("endsolid block\n");
+    let read = || compile_file(&path, &Overrides::new(), None);
+    for data in [
+        bytes.clone(),
+        ascii.into_bytes(),
+        STANDARD.encode(&bytes).into_bytes(),
+    ] {
+        fs::write(&file, data).unwrap();
+        close(read().unwrap().solid.volume_mm3(), 576.);
+    }
+    let mut broken = bytes.clone();
+    broken.truncate(bytes.len() - 50);
+    let count = (broken.len() - 84) / 50;
+    broken[80..84].copy_from_slice(&(count as u32).to_le_bytes());
+    for data in [
+        broken,
+        bytes[..bytes.len() - 1].to_owned(),
+        b"solid x\nendsolid x".to_vec(),
+    ] {
+        fs::write(&file, data).unwrap();
+        assert!(read().is_err());
+    }
+}
+
+#[test]
+fn collision_inside_travel_is_reported_even_when_both_endpoints_clear() {
+    let dir = tempfile::tempdir().unwrap();
+    let unit =
+        source("sketch p on xy { square=rect(4,4) } b=extrude(p,1) frame seat=place(xy,at:[0,0])");
+    fs::write(dir.path().join("unit.part"), unit).unwrap();
+    let path = dir.path().join("travel.asm");
+    let asm = r#"partdown 3 assembly "Travel" {
+        use base=part("unit.part")
+        use plate=part("unit.part")
+        frame start=place(xy(-5 mm),at:[0,0])
+        joint motion=prismatic(start,plate.seat,same_way:true,limit:0..10 mm)
+        pose high=[motion:10 mm]
+        check no_collisions(sweep:[motion])
+    }"#;
+    for pose in [None, Some("high")] {
+        fs::write(&path, asm.replace("sweep:[motion]", "sweep:[]")).unwrap();
+        compile_file(&path, &Overrides::new(), pose).unwrap();
+        fs::write(&path, asm).unwrap();
+        let err = compile_file(&path, &Overrides::new(), pose).unwrap_err();
+        assert!(err.message.contains("motion="), "{err}");
+    }
+    fs::write(&path, asm.replace("xy(-5 mm)", "xy(3 mm)")).unwrap();
+    let clear = compile_file(&path, &Overrides::new(), None).unwrap();
+    assert_eq!(clear.details.checks[0]["samples"]["motion"], 21);
+    assert!(!clear.details.warnings.is_empty());
+}
+
+#[test]
+fn fixed_joint_maps_each_copy_to_its_hole() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("plate.part"),
+        source(
+            "sketch s on xy { p=rect(24,14) } b=extrude(s,3)
+        h=hole(b.top,at:[[4,3],[-8,0]],d:3) frame seats=axis(h,at:b.top)",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("pin.part"),
+        source(
+            "sketch s on xy { p=circle(d:2) } b=extrude(s,4)
+        frame base=place(xy,at:[0,0])",
+        ),
+    )
+    .unwrap();
+    let path = dir.path().join("project.asm");
+    let asm = r#"partdown 3 assembly "Two pins" {
+        use plate=part("plate.part")
+        use pins=part("pin.part",copies:2)
+        joint set=fixed(plate.seats,pins.base,same_way:true)
+    }"#;
+    fs::write(&path, asm).unwrap();
+    let m = compile_file(&path, &Overrides::new(), None).unwrap();
+    assert_eq!(m.details.frames["pins[0].base"].origin_mm, [4., 3., 3.]);
+    assert_eq!(m.details.frames["pins[1].base"].origin_mm, [-8., 0., 3.]);
+    fs::write(&path, asm.replace("copies:2", "copies:3")).unwrap();
+    assert!(compile_file(&path, &Overrides::new(), None).is_err());
+}
+
+#[test]
+fn surface_cut_partitions_the_block_at_the_sampled_paraboloid() {
+    let s = include_str!("../examples/crown.acl");
+    let pad = |s: &str| compile(s, &Overrides::new()).unwrap();
+    let m = pad(s);
+    // Integrate z = 6 - 2 (x/5)^2 - (y/5)^2 over [-4,4] x [-3,3].
+    close(m.solid.volume_mm3(), 261.76);
+    assert!(!m.stl().unwrap().is_empty());
+    assert!(!m.details.warnings.is_empty());
+    let other = pad(&s.replace("[0, 0, 1]", "[0, 0, -1]"));
+    close(m.solid.volume_mm3() + other.solid.volume_mm3(), 480.);
+    let dense = pad(&s.replace("count: 5", "count: 6"));
+    close(dense.solid.volume_mm3(), 261.76);
+    for wrong in [
+        s.replace("count: 5", "count: 1"),
+        s.replace("count: 7", "count: 7000"),
+        s.replace("5 mm * u", "1 mm * u"),
+        s.replace("[0, 0, 1]", "[0, 0, 0]"),
+    ] {
+        assert!(compile(&wrong, &Overrides::new()).is_err());
+    }
+}
+
+#[test]
+fn split_preserves_both_volumes_and_the_selected_side() {
+    let src = "sketch p on xy { b=rect(6,4) } slab=extrude(p,10)
+        split_at=split(by:xy(3),half:0)
+        color slab.near([0,0,2]) \"#ffaa44\"";
+    let a = part(src);
+    let b = part(&src.replace("half:0", "half:1"));
+    close(a.solid.volume_mm3(), 72.);
+    close(a.solid.volume_mm3() + b.solid.volume_mm3(), 240.);
+    assert_eq!(a.details.metadata["color_points"][0]["near_mm"][2], 2.);
+    invalid(&src.replace("half:0", "half:2"));
+    invalid(&src.replace("xy(3)", "xy(-1)"));
+}
+
+#[test]
+fn named_pose_drives_a_nested_joint_and_leaves_other_instances_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("unit.part"),
+        source(
+            "sketch s on xy { b=rect(8,4) } blank=extrude(s,2)
+        frame base=place(xy,at:[0,0])",
+        ),
+    )
+    .unwrap();
+    let child = r#"partdown 3 assembly "Lift" {
+        use unit=part("unit.part")
+        joint rise=prismatic(world,unit.base,same_way:true,limit:0..8 mm)
+    }"#;
+    fs::write(dir.path().join("lift.asm"), child).unwrap();
+    let parent = r#"partdown 3 assembly "Bench" {
+        use left=assembly("lift.asm")
+        use right=assembly("lift.asm")
+        frame end=place(xy,at:[20,0])
+        joint mount=fixed(end,right.world,same_way:true)
+        pose high=[right.rise:6 mm]
+    }"#;
+    let path = dir.path().join("main.asm");
+    fs::write(&path, parent).unwrap();
+    let m = compile_file(&path, &Overrides::new(), Some("high")).unwrap();
+    assert_eq!(m.details.frames["left.unit.base"].origin_mm, [0., 0., 0.]);
+    assert_eq!(m.details.frames["right.unit.base"].origin_mm, [20., 0., 6.]);
+    close(m.solid.size_mm()[2], 8.);
+    for bad in [
+        "right.rise:10 mm",
+        "left.missing:3 mm",
+        "lost.rise:2 mm",
+        "right.rise:2 deg",
+    ] {
+        fs::write(&path, parent.replace("right.rise:6 mm", bad)).unwrap();
+        assert!(compile_file(&path, &Overrides::new(), None).is_err());
+    }
+}
+
+#[test]
+fn polygon_side_is_numbered_before_rounding_and_winding_changes() {
+    for outline in ["[[0,0],[12,0],[12,6],[0,6]]", "[[12,0],[0,0],[0,6],[12,6]]"] {
+        let p = format!(
+            "sketch s on xy {{ shape=polygon({outline}) }} b=extrude(s,4)
+            slope=chamfer(edges(b.top,b.side(edge[0])),1)"
+        );
+        close(part(&p).solid.volume_mm3(), 282.);
+        invalid(&p.replace("edge[0]", "edge[4]"));
+    }
+}
+
+#[test]
+fn plot_has_a_local_variable_and_circular_spread_honours_margin() {
+    let p = part(
+        "let v=6 mm
+        let pts=plot(v,from:-2 mm,to:2 mm,count:3,at:[v,0])
+        sketch p on xy { b=rect(12,v) } block=extrude(p,4)
+        screws=hole(block.top,at:pts,d:1)",
+    );
+    close(p.solid.volume_mm3(), 288. - 3. * PI);
+    let c = part(
+        "sketch p on xy { b=rect(12,12) } block=extrude(p,4)
+        screws=hole(block.top,at:spread(circle(d:10),margin:1,step:4),d:1)",
+    );
+    close(c.solid.volume_mm3(), 576. - 5. * PI);
+}

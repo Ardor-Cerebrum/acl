@@ -46,6 +46,7 @@ struct Design {
     params: Vec<Parameter>,
     material: Option<String>,
     details: Details,
+    mechanism: Option<assembly::Mechanism>,
 }
 struct Component {
     file: String,
@@ -107,7 +108,16 @@ fn material(name: &str, a: &Args) -> Result<Value> {
 fn step_info((name, a): &(String, Args)) -> Result<Value> {
     a.validate(
         0..=0,
-        &["walls", "infill", "layer", "supports", "process", "stock"],
+        &[
+            "walls",
+            "infill",
+            "layer",
+            "supports",
+            "process",
+            "stock",
+            "piece",
+            "multicolor",
+        ],
     )?;
     Ok(
         json!({"operation":name,"process":a.opt("process").map(Expr::text).transpose()?,
@@ -115,6 +125,8 @@ fn step_info((name, a): &(String, Args)) -> Result<Value> {
         "infill_percent":a.opt("infill").map(Expr::scalar).transpose()?,
         "layer_mm":a.opt("layer").map(Expr::positive).transpose()?,
         "supports":a.opt("supports").map(Expr::boolean).transpose()?,
+        "multicolor":a.opt("multicolor").map(Expr::boolean).transpose()?,
+        "piece":a.opt("piece").map(Expr::text).transpose()?,
         "stock":a.opt("stock").map(Expr::text).transpose()?}),
     )
 }
@@ -224,7 +236,24 @@ fn evaluate(
                     );
                 }
                 Kind::Frame(e) => {
-                    let frame = part.frame(&val(&e)?)?;
+                    let value = val(&e)?;
+                    if let Expr::Call(k, a) = &value
+                        && k == "axis"
+                    {
+                        let frames = part.axes_for(a)?;
+                        for (index, f) in frames.iter().enumerate() {
+                            let key = format!("{id}[{index}]");
+                            d.details.frames.insert(key.clone(), f.clone());
+                            part.frames.insert(key, f.clone());
+                        }
+                        if frames.len() == 1 {
+                            d.details.frames.insert(id.clone(), frames[0].clone());
+                            part.frames.insert(id.clone(), frames[0].clone());
+                        }
+                        d.details.frame_sets.insert(id.clone(), frames);
+                        return Ok(());
+                    }
+                    let frame = part.frame(&value)?;
                     d.details.frames.insert(id.clone(), frame.clone());
                     part.frames.insert(id.clone(), frame);
                 }
@@ -239,9 +268,19 @@ fn evaluate(
                     let v = val(&e)?;
                     let (op, a) = v.call()?;
                     if op == "import" {
-                        a.validate(1..=1, &[])?;
+                        a.validate(1..=1, &["scale", "origin"])?;
                         let g = match &a.pos[0] {
-                            Expr::Text(f) => Geometry::read(&project.step(f)?, &id)?,
+                            Expr::Text(f) if f.ends_with(".part") || f.ends_with(".acl") => {
+                                let stock = project.load(f, false, &Scope::new())?;
+                                d.details
+                                    .warnings
+                                    .extend(stock.details.warnings.iter().cloned());
+                                stock.geometry.clone()
+                            }
+                            Expr::Text(f) if f.ends_with(".stl") => {
+                                Geometry::stl_stock(&project.asset(f)?)?
+                            }
+                            Expr::Text(f) => Geometry::read(&project.asset(f)?, &id)?,
                             other => components
                                 .get(other.name()?)
                                 .ok_or_else(|| Diagnostic::new("unknown component"))?
@@ -249,7 +288,7 @@ fn evaluate(
                                 .geometry
                                 .clone(),
                         };
-                        part.import(&id, g)?;
+                        part.import_stock(&id, g, a)?;
                     } else {
                         part.feature(&id, op, a, &mut d.details)?;
                     }
@@ -279,13 +318,51 @@ fn evaluate(
                         meta["color"] = json!(s)
                     } else {
                         for k in targets {
-                            meta["colors"][k] = json!(s)
+                            match k {
+                                Expr::Name(name) => meta["colors"][name] = json!(s),
+                                Expr::Call(name, a) if name.ends_with(".near") => {
+                                    a.validate(1..=1, &[])?;
+                                    let at = val(&a.pos[0])?;
+                                    let [x, y, z] = at.list()? else {
+                                        return Err(Diagnostic::new(
+                                            "expected a 3D colour witness",
+                                        ));
+                                    };
+                                    let feature = name.trim_end_matches(".near");
+                                    if !used.contains(feature) {
+                                        return Err(Diagnostic::new("unknown colour target"));
+                                    }
+                                    if meta["color_points"].is_null() {
+                                        meta["color_points"] = json!([]);
+                                    }
+                                    meta["color_points"].as_array_mut().unwrap().push(json!({
+                                        "feature": feature, "near_mm": [x.mm()?,y.mm()?,z.mm()?], "color": s,
+                                    }));
+                                    d.details
+                                        .warnings
+                                        .push("Point colours are metadata only.".into());
+                                }
+                                _ => return Err(Diagnostic::new("unsupported colour target")),
+                            }
                         }
                     }
                 }
                 Kind::Bought if !asm => meta["bought"] = json!(true),
                 Kind::Designation(s) if !asm => meta["designation"] = json!(s),
-                Kind::Route(steps, m) if !asm => {
+                Kind::Com(e) if !asm => {
+                    let at = val(&e)?;
+                    let [x, y, z] = at.list()? else {
+                        return Err(Diagnostic::new("expected a centre of mass [x,y,z]"));
+                    };
+                    meta["center_of_mass_mm"] = json!([x.mm()?, y.mm()?, z.mm()?]);
+                }
+                Kind::BuyOption if !asm => {
+                    meta["routes"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!({"bought":true}));
+                }
+                Kind::Route(steps, m, warning) if !asm => {
                     let steps = steps.iter().map(step_info).collect::<Result<Vec<_>>>()?;
                     if let Some((name, a)) = &m {
                         material(name, a)?;
@@ -293,7 +370,7 @@ fn evaluate(
                     meta["routes"]
                         .as_array_mut()
                         .unwrap()
-                        .push(json!({"steps":steps,"material":m.map(|p|p.0),"warning":null}));
+                        .push(json!({"steps":steps,"material":m.map(|p|p.0),"warning":warning}));
                 }
                 _ => {
                     return Err(Diagnostic::new(
@@ -318,7 +395,10 @@ fn evaluate(
         return Err(Diagnostic::new(format!("unknown parameter '{k}'")));
     }
     d.geometry = if asm {
-        plan.build(&components, pose, &mut d.details)?
+        let mechanism = assembly::Mechanism::new(plan, components, d.details.frames.clone());
+        let geometry = mechanism.build(pose, &mut d.details)?;
+        d.mechanism = Some(mechanism);
+        geometry
     } else {
         part.finish()?
     };

@@ -9,6 +9,7 @@ ACL implements its own grammar, expression evaluator, project loader, feature co
 | Direct crate | Role | License |
 | --- | --- | --- |
 | [SpringRep 2.6.1](https://crates.io/crates/springrep/2.6.1) | Optional B-rep geometry, STEP, tessellation | MIT or Apache-2.0 |
+| [base64 0.22.1](https://crates.io/crates/base64/0.22.1) | Optional decoding of binary STL assets stored as text | MIT or Apache-2.0 |
 | tempfile | Rust tests only | MIT or Apache-2.0 |
 | earcutr | STL cap triangulation | ISC |
 | serde | Serialization | MIT or Apache-2.0 |

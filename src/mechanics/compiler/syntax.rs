@@ -13,6 +13,8 @@ pub(super) enum Unit {
     Area,
     Density,
     Pressure,
+    Torque,
+    Speed,
 }
 impl Unit {
     fn read(word: &str) -> Option<(Self, f64)> {
@@ -26,6 +28,7 @@ impl Unit {
             "rad" => (Angle, 180. / std::f64::consts::PI),
             "g" => (Mass, 1.),
             "kg" => (Mass, 1000.),
+            "Nm" => (Torque, 1.),
             "MPa" => (Pressure, 1.),
             "GPa" => (Pressure, 1000.),
             _ => return None,
@@ -89,11 +92,13 @@ pub(super) enum Kind {
     Pose(Args),
     Check(Expr),
     Material(String, Args),
-    Color(Vec<String>, String),
+    Color(Vec<Expr>, String),
     Bought,
     Designation(String),
     Mass(Expr),
-    Route(Vec<(String, Args)>, Option<(String, Args)>),
+    Com(Expr),
+    BuyOption,
+    Route(Vec<(String, Args)>, Option<(String, Args)>, Option<String>),
 }
 pub(super) struct Program {
     pub title: String,
@@ -148,7 +153,7 @@ pub(super) fn parse(tokens: &[Token], header: &crate::SourceHeader) -> Result<Pr
                     "fit" => Kind::Fit(p.expr()?),
                     _ => {
                         p.need("[")?;
-                        Kind::Pose(p.args("]", 0)?)
+                        Kind::Pose(p.pose()?)
                     }
                 }
             }
@@ -158,13 +163,20 @@ pub(super) fn parse(tokens: &[Token], header: &crate::SourceHeader) -> Result<Pr
                 Kind::Material(s, a)
             }
             "bought" => Kind::Bought,
+            "or" if p.eat("bought") => Kind::BuyOption,
+            "com" => Kind::Com(p.expr()?),
             "designation" => Kind::Designation(p.string()?),
             "mass" => Kind::Mass(p.expr()?),
             "color" => {
                 let mut subjects = Vec::new();
                 if !p.quoted() {
                     loop {
-                        subjects.push(p.reference()?);
+                        let name = p.reference()?;
+                        subjects.push(if p.at("(") {
+                            Expr::Call(name, p.options()?)
+                        } else {
+                            Expr::Name(name)
+                        });
                         if !p.eat("+") {
                             break;
                         }
@@ -179,18 +191,22 @@ pub(super) fn parse(tokens: &[Token], header: &crate::SourceHeader) -> Result<Pr
                 p.need("by")?;
                 let mut steps = Vec::new();
                 loop {
-                    steps.push((p.ident()?, p.options()?));
+                    let op = if p.quoted() { p.string()? } else { p.ident()? };
+                    steps.push((op, p.options()?));
                     if !p.eat("then") {
                         break;
                     }
                 }
-                let material = if p.eat(",") {
-                    p.need("material")?;
-                    Some(p.material()?)
-                } else {
-                    None
-                };
-                Kind::Route(steps, material)
+                let mut material = None;
+                let mut warning = None;
+                while p.eat(",") {
+                    match p.ident()?.as_str() {
+                        "material" if material.is_none() => material = Some(p.material()?),
+                        "warning" if warning.is_none() => warning = Some(p.string()?),
+                        _ => return Err(p.current().error("expected one material or warning")),
+                    }
+                }
+                Kind::Route(steps, material, warning)
             }
             _ => {
                 name = kw;
@@ -289,6 +305,22 @@ impl<'a> Parser<'a> {
             Ok(Args::default())
         }
     }
+    fn pose(&mut self) -> Result<Args> {
+        let mut values = Args::default();
+        while !self.eat("]") {
+            let t = self.current();
+            let key = self.reference()?;
+            self.need(":")?;
+            if values.named.insert(key.clone(), self.expr()?).is_some() {
+                return Err(t.error(format!("duplicate pose coordinate '{key}'")));
+            }
+            if !self.eat(",") {
+                self.need("]")?;
+                break;
+            }
+        }
+        Ok(values)
+    }
     fn args(&mut self, end: &str, depth: usize) -> Result<Args> {
         let mut a = Args::default();
         while !self.eat(end) {
@@ -349,6 +381,13 @@ impl<'a> Parser<'a> {
             let (mut u, mut factor) = Unit::read(self.current().text)
                 .inspect(|_| self.i += 1)
                 .unwrap_or((Unit::Scalar, 1.));
+            if u == Unit::Angle
+                && self.at("/")
+                && self.tokens.get(self.i + 1).is_some_and(|t| t.text == "s")
+            {
+                u = Unit::Speed;
+                self.i += 2;
+            }
             if u == Unit::Mass
                 && self.at("/")
                 && let Some(scale) = self.tokens.get(self.i + 1).and_then(|t| match t.text {
@@ -372,6 +411,15 @@ impl<'a> Parser<'a> {
             }
         };
         let mut chain = depth;
+        while self.eat("[") {
+            chain += 1;
+            if chain > 48 {
+                return Err(t.error("too many nested index operations"));
+            }
+            let index = self.binary(0, chain)?;
+            self.need("]")?;
+            a = Expr::Binary("[]".into(), Box::new(a), Box::new(index));
+        }
         loop {
             let op = self.current().text;
             let precedence = match op {

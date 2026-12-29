@@ -29,6 +29,15 @@ part "Drilling jig" {
 }
 ```
 
+## Cut a curved surface
+
+[Crowned pad](examples/crown.acl) samples a quadratic roof on a 5 × 7 grid. The top of the pad is 6 mm high at the centre. Integrating over the 8 × 6 mm footprint gives 261.76 mm³. The test also cuts the opposite side to check that both volumes sum to the original block.
+
+```sh
+./target/release/acl info examples/crown.acl
+./target/release/acl build examples/crown.acl --set drop=1 -o pad.step
+```
+
 ## Adjust a spring
 
 [Return spring](examples/spring.acl) uses a variable-pitch helix. Increasing the middle pitch from 4 to 6 mm adds 3 mm to the coil height. The compiler checks the end pitch against the wire diameter and flags the spline approximation.
@@ -95,6 +104,6 @@ The [domain boundaries](docs/modules.md) separate the document header and diagno
 
 For the stock subset, run `cargo build --locked --release --no-default-features --target-dir target/stock`. This build omits SpringRep, general features and assemblies. Test it with `target/stock/release/acl info examples/jig.acl`.
 
-The [file checker](tools/verify.py) reopens STEP in Open Cascade. The [comparison tool](tools/compare.py) runs a separate PartUp executable when requested. Both are optional development tools. See the [file results and reproduction commands](docs/compatibility.md).
+The [file checker](tools/verify.py) reopens STEP in Open Cascade. The [project checker](tools/projects.py) adds 294 pinned inputs to the original 111, including 94 independent pilot cases. The [comparison tool](tools/compare.py) runs a separate PartUp executable when requested. Both are optional development tools. See the [file results and reproduction commands](docs/compatibility.md).
 
 Registry publication is disabled. MIT is the proposed license for a future public release. See [source provenance and release notes](docs/release.md).

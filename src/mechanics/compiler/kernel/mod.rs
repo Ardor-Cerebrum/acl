@@ -1,10 +1,14 @@
 //! Sole bridge to the B-rep library. Neither the parser nor the assembly
 //! solver knows about kernel handles, file formats or tessellation options.
 mod features;
+mod finish;
 mod font;
+mod import;
 mod outlines;
 mod paths;
 mod profile;
+mod sheet;
+mod surface;
 use super::{Args, Details, Diagnostic, Expr, Frame, Result};
 use springrep::{
     math::{Aabb, Frame as Plane, Transform, Vec2, Vec3},
@@ -67,7 +71,18 @@ impl Geometry {
     }
     pub fn stl(&self, size: [f64; 3]) -> std::result::Result<Vec<u8>, String> {
         let chord = (size.into_iter().fold(0., f64::max) / 5000.).clamp(0.0001, 0.05);
-        let m = mesh::tessellate(&self.body, &mesh::MeshOptions::new(chord, 0.08))
+        // A valid face may have a sliver triangle that collapses on conversion
+        // to STL floats. Retessellate more finely and validate the whole mesh.
+        self.tessellate(chord, 0.08).or_else(|err| {
+            if err == crate::mesh::DEGENERATE {
+                self.tessellate(chord * 0.5, 0.04)
+            } else {
+                Err(err)
+            }
+        })
+    }
+    fn tessellate(&self, chord: f64, angle: f64) -> std::result::Result<Vec<u8>, String> {
+        let m = mesh::tessellate(&self.body, &mesh::MeshOptions::new(chord, angle))
             .map_err(|e| e.to_string())?;
         if m.triangles.is_empty() || m.triangles.len() > 3_000_000 {
             return Err("empty or excessive tessellation".into());
@@ -159,6 +174,10 @@ impl Frame {
                 .then(&f.to_transform()),
         ))
     }
+    pub(super) fn local_offset(&self, e: &Expr) -> Result<Self> {
+        let offset = Part::default().frame(e)?;
+        offset.placed(&Placement(self.plane()?.to_transform()))
+    }
     pub(super) fn placed(&self, t: &Placement) -> Result<Self> {
         Ok(self.plane()?.transformed(&t.0).into())
     }
@@ -211,10 +230,31 @@ struct Feature {
 pub(super) struct Part {
     pub frames: BTreeMap<String, Frame>,
     sketches: BTreeMap<String, Sketch>,
+    cuts: BTreeMap<String, Brep>,
+    additions: BTreeMap<String, Brep>,
+    history: Vec<String>,
+    revolution: Option<Args>,
+    pilot_sizes: BTreeMap<String, (f64, f64)>,
+    drills: BTreeMap<String, Vec<Plane>>,
     features: BTreeMap<String, Feature>,
     solid: Option<Brep>,
 }
 impl Part {
+    // A cap keeps the sketch's coordinate labels when the drilling normal
+    // is reversed. Mirror local Y once when constructing a right-handed frame.
+    fn reverse_y(&self, e: &Expr) -> bool {
+        let key = match e {
+            Expr::Name(k) => k.as_str(),
+            Expr::Call(k, _) => k.strip_suffix(".near").unwrap_or(""),
+            _ => return false,
+        };
+        key.split_once('.').is_some_and(|(id, side)| {
+            self.features
+                .get(id)
+                .and_then(|v| v.tool.as_ref())
+                .is_some_and(|(_, h, _)| (side == "end" && *h < 0.) || (side == "start" && *h > 0.))
+        })
+    }
     fn plane(&self, e: &Expr) -> Result<Plane> {
         if let Expr::Name(id) = e {
             if let Some(f) = self.frames.get(id) {
@@ -225,6 +265,11 @@ impl Part {
                     .features
                     .get(part)
                     .ok_or_else(|| Diagnostic::new(format!("unknown feature '{part}'")))?;
+                if face == "floor"
+                    && let Some((sketch, h, true)) = &feature.tool
+                {
+                    return Ok(sketch.plane.translated(sketch.plane.z * *h));
+                }
                 if matches!(face, "start" | "end") {
                     let (a, b) = feature
                         .caps
@@ -237,11 +282,75 @@ impl Part {
             return axes(id, 0.);
         }
         let (name, a) = e.call()?;
+        if let Some(base) = name.strip_suffix(".near") {
+            let face = self.face(e)?;
+            let reference = self.plane(&Expr::Name(base.into()))?;
+            let p = vector(&a.pos[0], false)?;
+            self.check_drilling(face, p)?;
+            return Ok(
+                reference.translated(reference.z * ((p - reference.origin).dot(reference.z)))
+            );
+        }
+        if let Some(id) = name.strip_suffix(".side") {
+            a.validate(1..=1, &[])?;
+            let v = a.pos[0].name()?;
+            let (outline, dir) = v
+                .rsplit_once('.')
+                .ok_or_else(|| Diagnostic::new("expected a profile side"))?;
+            let Some((s, _, _)) = self.features.get(id).and_then(|f| f.tool.as_ref()) else {
+                return Err(Diagnostic::new("expected a linear feature"));
+            };
+            if !s
+                .profiles
+                .iter()
+                .flat_map(|p| &p.loops)
+                .flat_map(|l| &l.segments)
+                .any(|seg| seg.names.contains(outline))
+            {
+                return Err(Diagnostic::new("unknown profile side"));
+            }
+            let (n, x) = match dir {
+                "left" => (-s.plane.x, -s.plane.y),
+                "right" => (s.plane.x, s.plane.y),
+                "bottom" => (-s.plane.y, s.plane.x),
+                "top" => (s.plane.y, -s.plane.x),
+                _ => return Err(Diagnostic::new("expected side direction")),
+            };
+            return Ok(Plane::new(
+                n * extremum(&self.features[id].bounds, n),
+                n,
+                x,
+            )?);
+        }
         if name == "place" {
             return self.frame(e)?.plane();
         }
         a.validate(1..=1, &[])?;
         axes(name, a.pos[0].mm()?)
+    }
+    pub fn axes_for(&self, a: &Args) -> Result<Vec<Frame>> {
+        a.validate(1..=1, &["at", "x"])?;
+        let centers = self
+            .drills
+            .get(a.pos[0].name()?)
+            .ok_or_else(|| Diagnostic::new("unknown drilling feature"))?;
+        let cap = self.plane(a.get("at")?)?;
+        let x = a
+            .opt("x")
+            .map(|e| vector(e, true))
+            .transpose()?
+            .unwrap_or(cap.x);
+        centers
+            .iter()
+            .map(|c| {
+                let scale = c.z.dot(cap.z);
+                if scale.abs() < 1. - 1e-7 {
+                    return Err(Diagnostic::new("hole axis is not normal to face"));
+                }
+                let o = c.origin + c.z * ((cap.origin - c.origin).dot(cap.z) / scale);
+                Ok(Plane::new(o, cap.z, x)?.into())
+            })
+            .collect()
     }
     pub fn frame(&self, e: &Expr) -> Result<Frame> {
         let (k, a) = e.call()?;
@@ -261,7 +370,18 @@ impl Part {
             a.validate(1..=1, &["at", "x"])?;
             let f = self.plane(&a.pos[0])?;
             let at = a.opt("at").map(point).transpose()?.unwrap_or(Vec2::ZERO);
-            (f.at(at.x, at.y), f.z, f.x)
+            (
+                f.at(
+                    at.x,
+                    if self.reverse_y(&a.pos[0]) {
+                        -at.y
+                    } else {
+                        at.y
+                    },
+                ),
+                f.z,
+                f.x,
+            )
         };
         let x = a
             .opt("x")
@@ -277,8 +397,9 @@ impl Part {
         items: Vec<(String, Expr)>,
         warnings: &mut Vec<String>,
     ) -> Result<()> {
+        let reverse = self.reverse_y(plane);
         let plane = self.plane(plane)?;
-        let profiles = profile::sketch(items, warnings)?;
+        let profiles = profile::sketch(items, warnings, reverse)?;
         self.sketches.insert(id.into(), Sketch { plane, profiles });
         Ok(())
     }

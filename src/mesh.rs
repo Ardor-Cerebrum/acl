@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 type Vertex = [f64; 3];
+pub(crate) const DEGENERATE: &str = "degenerate triangle at STL precision";
 
 // Sample each quarter arc with 24 chords. Round xy to STL precision before
 // triangulating so a collapsed edge cannot silently become a zero-area face.
@@ -34,7 +35,7 @@ fn normal(a: Vertex, b: Vertex, c: Vertex) -> Result<Vertex, String> {
     let n = [y * w - z * v, z * u - x * w, x * v - y * u];
     let length = n[0].hypot(n[1]).hypot(n[2]);
     if !length.is_finite() || length == 0. {
-        return Err("degenerate triangle at STL precision".into());
+        return Err(DEGENERATE.into());
     }
     Ok(n.map(|a| a / length))
 }

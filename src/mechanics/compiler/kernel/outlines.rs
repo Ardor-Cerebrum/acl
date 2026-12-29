@@ -2,7 +2,7 @@
 use super::{Args, Diagnostic, Expr, Result, Vec2, point};
 use std::f64::consts::{PI, TAU};
 pub(super) fn gear(a: &Args) -> Result<Vec<Vec2>> {
-    a.validate(1..=1, &["module", "shift", "backlash"])?;
+    a.validate(1..=1, &["module", "shift", "backlash", "turn"])?;
     let teeth = a.pos[0].count()?;
     let module = a.get("module")?.positive()?;
     let shift = a.opt("shift").map(Expr::scalar).transpose()?.unwrap_or(0.);
