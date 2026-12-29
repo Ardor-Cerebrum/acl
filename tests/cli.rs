@@ -8,6 +8,15 @@ fn acl() -> Command {
 
 #[test]
 fn info_is_machine_readable() {
+    let list = acl().args(["modules", "--json"]).output().unwrap();
+    assert!(list.status.success());
+    let modules: Value = serde_json::from_slice(&list.stdout).unwrap();
+    assert_eq!(modules["modules"][0]["name"], "mechanics");
+    assert_eq!(modules["modules"][0]["kinds"][0], "part");
+    assert_eq!(
+        modules["modules"][0]["kinds"].as_array().unwrap().len(),
+        if cfg!(feature = "brep") { 2 } else { 1 }
+    );
     let r = acl()
         .args(["info", "examples/jig.acl", "--set", "pitch=24", "--json"])
         .output()

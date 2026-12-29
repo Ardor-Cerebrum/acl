@@ -1,5 +1,9 @@
 //! Shared model types. The analytic stock compiler can be built on its own.
-use crate::geometry;
+use crate::{
+    Diagnostic, Model,
+    document::{Input, Module, ModuleInfo},
+    geometry, parser,
+};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -66,6 +70,64 @@ impl Body {
             Self::Prism(p) => Some(p.hole_count()),
             #[cfg(feature = "brep")]
             Self::Brep(_) => None,
+        }
+    }
+}
+
+pub(crate) struct Mechanics;
+impl Module for Mechanics {
+    type Output = Model;
+    const INFO: ModuleInfo = ModuleInfo {
+        name: "mechanics",
+        kinds: if cfg!(feature = "brep") {
+            &["part", "assembly"]
+        } else {
+            &["part"]
+        },
+    };
+    fn compile(input: Input<'_>) -> Result<Model, Diagnostic> {
+        let Input {
+            source,
+            tokens,
+            dialect,
+            kind,
+            path,
+            overrides,
+            pose,
+        } = input;
+        if pose.is_some() && kind != "assembly" {
+            return Err(Diagnostic::new("pose requires an assembly"));
+        }
+        #[cfg(not(feature = "brep"))]
+        {
+            let _ = (source, path, dialect);
+            parser::compile(tokens, overrides)
+        }
+        #[cfg(feature = "brep")]
+        {
+            let header = crate::SourceHeader {
+                domain: crate::Domain::Mechanics,
+                dialect,
+                assembly: kind == "assembly",
+            };
+            if !header.assembly {
+                // Keep the original exact prism writer and diagnostics for its grammar.
+                match parser::compile(tokens, overrides) {
+                    Ok(m) => return Ok(m),
+                    Err(e) if parser::prism_syntax(tokens) => return Err(e),
+                    Err(native) if native.message.starts_with("unsupported operation") => {
+                        return build(source, tokens, path, header, overrides, pose).map_err(|e| {
+                            if e.message.starts_with("unsupported solid operation") {
+                                native
+                            } else {
+                                e
+                            }
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            build(source, tokens, path, header, overrides, pose)
         }
     }
 }

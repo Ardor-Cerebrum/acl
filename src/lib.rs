@@ -3,6 +3,8 @@
 
 mod document;
 mod geometry;
+#[cfg(feature = "brep")]
+mod language;
 mod lexer;
 pub mod mechanics;
 mod mesh;
@@ -14,7 +16,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
-pub use document::{Domain, SourceHeader};
+pub use document::{Domain, MODULES, ModuleInfo, SourceHeader};
 pub use mechanics::{Body as Solid, Details, Frame};
 
 pub type Overrides = BTreeMap<String, f64>;
@@ -83,7 +85,7 @@ impl Model {
 
 /// Compile self-contained source. No file access is granted to the program.
 pub fn compile(source: &str, overrides: &Overrides) -> Result<Model, Diagnostic> {
-    document::compile(source, None, overrides, None)
+    document::compile::<mechanics::Mechanics>(source, None, overrides, None)
 }
 
 /// Resolve a file and its sibling dependencies, evaluating one assembly pose.
@@ -93,5 +95,5 @@ pub fn compile_file(
     pose: Option<&str>,
 ) -> Result<Model, Diagnostic> {
     let source = document::read(path)?;
-    document::compile(&source, Some(path), overrides, pose)
+    document::compile::<mechanics::Mechanics>(&source, Some(path), overrides, pose)
 }

@@ -1,14 +1,14 @@
 # ACL domain boundaries
 
-An ACL 1 file starts with a version, an optional module and one named design. `module mechanics` is the default. Unknown domains fail at the header. An imported file has its own dialect. Project files cannot load executable plugins.
+An ACL 1 file starts with a version, an optional module and one named design. `module mechanics` is the default. Unknown domains fail at the header. An imported file has its own dialect. Project files cannot load executable plugins. Run `acl modules --json` to list the linked modules and their design kinds. The standard binary supports `part` and `assembly`. The stock binary lists only `part`.
 
 ## Implemented
 
 | Boundary | Responsibility |
 | --- | --- |
 | [Document](../src/document.rs) | Header, source limits, module selection, typed diagnostics and numeric overrides |
-| [Syntax](../src/mechanics/compiler/syntax.rs) | Direct parsing of ACL 1 and supported Partdown 2 and 3 forms into statements and expressions |
-| [Evaluation](../src/mechanics/compiler/eval.rs) | Units, arithmetic, parameters, formulas and expansion limits |
+| [Syntax](../src/mechanics/compiler/syntax.rs) | Mechanical statements, poses and manufacturing options |
+| [Expression parser](../src/language/mod.rs) and [evaluation](../src/language/eval.rs) | Shared typed values, units, argument validation, arithmetic, parameters, formulas and expansion limits |
 | [Project](../src/mechanics/compiler/project.rs) | Bounded in-memory sibling loading, cycle detection, caching of default instances |
 | [Assembly](../src/mechanics/compiler/assembly.rs) | Component graph, joint limits, followers, named poses, checks and reported frames |
 | [Geometry](../src/mechanics/compiler/kernel/) | Profile and feature construction, geometric queries, STEP exchange and tessellation through the SpringRep API |
@@ -19,7 +19,9 @@ The optional `brep` feature is on by default. All references to SpringRep types 
 
 PartUp runs only as a separate executable launched explicitly by [tools/compare.py](../tools/compare.py). Neither compilation nor the Rust tests require it. ACL parses its own documents directly. A failed build cannot invoke a fallback compiler.
 
-This split keeps the first module statically linked. Adding a second domain will require a domain-specific result alongside the current mechanical `Model`. Keep the existing mechanical entry points for callers. Introduce a shared type only when two domains need the same behaviour.
+The internal `Module` trait has a static descriptor and an associated output type. The host selects a statically linked compiler before evaluation. A module receives the original source, tokens, design kind, overrides and optional file and pose context. The mechanical entry points still return `Model`. A [test-only module](../src/document.rs) reads a length expression, rejects incompatible units and returns a number without constructing a solid. It is absent from release binaries.
+
+A second production module needs a descriptor, statement parser, evaluator, output and tests, plus CLI routing and export formats. The existing expression parser and evaluator can be used without importing the mechanics compiler. File dependency resolution and the stock grammar remain specific to mechanics.
 
 ## Proposed extension sequence
 

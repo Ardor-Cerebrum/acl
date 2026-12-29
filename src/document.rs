@@ -1,9 +1,9 @@
 //! The document envelope is the extension point. A domain owns its grammar,
 //! lowering rules and solvers. No source file can load executable plugins.
 use crate::{
-    Diagnostic, Model, Overrides,
+    Diagnostic, Overrides,
     lexer::{Token, lex},
-    parser,
+    mechanics::Mechanics,
 };
 use serde::Serialize;
 use std::{fs::File, io::Read, path::Path};
@@ -27,31 +27,67 @@ impl SourceHeader {
     }
 
     pub(crate) fn read(tokens: &[Token]) -> Result<Self, Diagnostic> {
-        let word = |i: usize| tokens.get(i).map_or("", |t| t.text);
-        match (word(0), word(1)) {
-            ("acl", "1") | ("partdown", "2" | "3") => {}
-            _ => return Err(tokens[0].error("expected acl 1, partdown 2 or partdown 3")),
-        }
-        let mut i = 2;
-        if word(0) == "acl" && word(i) == "module" {
-            if word(i + 1) != "mechanics" {
-                return Err(
-                    tokens[i + 1].error(format!("unsupported ACL module '{}'", word(i + 1)))
-                );
-            }
-            i += 2;
-        }
-        let assembly = match word(i) {
-            "assembly" => true,
-            "part" => false,
-            _ => return Err(tokens[i].error("expected 'part' or 'assembly'")),
-        };
+        let (dialect, kind) = header::<Mechanics>(tokens)?;
         Ok(Self {
             domain: Domain::Mechanics,
-            dialect: format!("{} {}", word(0), word(1)),
-            assembly,
+            dialect,
+            assembly: kind == "assembly",
         })
     }
+}
+
+/// Metadata and the compiler come from the same statically linked module.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct ModuleInfo {
+    pub name: &'static str,
+    pub kinds: &'static [&'static str],
+}
+pub const MODULES: &[ModuleInfo] = &[Mechanics::INFO];
+
+pub(crate) trait Module {
+    type Output;
+    const INFO: ModuleInfo;
+    fn compile(input: Input<'_>) -> Result<Self::Output, Diagnostic>;
+}
+
+pub(crate) struct Input<'a> {
+    pub source: &'a str,
+    pub tokens: &'a [Token<'a>],
+    pub dialect: String,
+    pub kind: &'a str,
+    pub path: Option<&'a Path>,
+    pub overrides: &'a Overrides,
+    pub pose: Option<&'a str>,
+}
+
+pub(crate) fn body_start(tokens: &[Token]) -> usize {
+    if tokens[2].text == "module" { 5 } else { 3 }
+}
+
+fn header<'a, M: Module>(tokens: &'a [Token<'a>]) -> Result<(String, &'a str), Diagnostic> {
+    let word = |i: usize| tokens.get(i).map_or("", |t| t.text);
+    match (word(0), word(1)) {
+        ("acl", "1") => {}
+        ("partdown", "2" | "3") if word(2) != "module" => {}
+        _ => return Err(tokens[0].error("expected acl 1, partdown 2 or partdown 3")),
+    }
+    let explicit = word(2) == "module";
+    let name = if explicit {
+        word(3)
+    } else {
+        Mechanics::INFO.name
+    };
+    if name != M::INFO.name {
+        return Err(
+            tokens[if explicit { 3 } else { 2 }].error(format!("unsupported ACL module '{name}'"))
+        );
+    }
+    let index = body_start(tokens) - 1;
+    let kind = word(index);
+    if !M::INFO.kinds.contains(&kind) {
+        return Err(tokens[index].error(format!("expected '{}'", M::INFO.kinds.join("' or '"))));
+    }
+    Ok((format!("{} {}", word(0), word(1)), kind))
 }
 
 pub(crate) fn read(path: &Path) -> Result<String, Diagnostic> {
@@ -70,49 +106,57 @@ pub(crate) fn read(path: &Path) -> Result<String, Diagnostic> {
     Ok(text)
 }
 
-pub(crate) fn compile(
+pub(crate) fn compile<M: Module>(
     source: &str,
     path: Option<&Path>,
     overrides: &Overrides,
     pose: Option<&str>,
-) -> Result<Model, Diagnostic> {
+) -> Result<M::Output, Diagnostic> {
     let tokens = lex(source)?;
-    let header = SourceHeader::read(&tokens)?;
-    if pose.is_some() && !header.assembly {
-        return Err(Diagnostic::new("pose requires an assembly"));
-    }
+    let (dialect, kind) = header::<M>(&tokens)?;
     if overrides.values().any(|n| !n.is_finite()) {
         return Err(Diagnostic::new("expected finite overrides"));
     }
-    #[cfg(not(feature = "brep"))]
-    {
-        let _ = path;
-        parser::compile(&tokens, overrides)
-    }
-    #[cfg(feature = "brep")]
-    match header.domain {
-        Domain::Mechanics => {
-            if !header.assembly {
-                // Keep the original exact prism writer and diagnostics for its grammar.
-                match parser::compile(&tokens, overrides) {
-                    Ok(m) => return Ok(m),
-                    Err(e) if parser::prism_syntax(&tokens) => return Err(e),
-                    Err(native) if native.message.starts_with("unsupported operation") => {
-                        return crate::mechanics::build(
-                            source, &tokens, path, header, overrides, pose,
-                        )
-                        .map_err(|e| {
-                            if e.message.starts_with("unsupported solid operation") {
-                                native
-                            } else {
-                                e
-                            }
-                        });
-                    }
-                    _ => {}
-                }
+    M::compile(Input {
+        source,
+        tokens: &tokens,
+        dialect,
+        kind,
+        path,
+        overrides,
+        pose,
+    })
+}
+
+#[cfg(all(test, feature = "brep"))]
+mod tests {
+    use super::*;
+    use crate::language::{Parser, eval};
+
+    #[test]
+    fn a_module_can_return_a_dimension_without_a_solid() {
+        struct Measure;
+        impl Module for Measure {
+            type Output = f64;
+            const INFO: ModuleInfo = ModuleInfo {
+                name: "measure",
+                kinds: &["length"],
+            };
+            fn compile(input: Input<'_>) -> Result<f64, Diagnostic> {
+                let mut parser = Parser::new(input.tokens, body_start(input.tokens));
+                parser.need("{")?;
+                let value = parser.expr()?;
+                parser.need("}")?;
+                parser.need("")?;
+                eval::resolve(&value, &eval::Scope::new(), &mut 100)?.mm()
             }
-            crate::mechanics::build(source, &tokens, path, header, overrides, pose)
         }
+        let run = |source: &str| compile::<Measure>(source, None, &Overrides::new(), None);
+        let source = "acl 1 module measure length { 2 cm + 5 mm }";
+        assert_eq!(run(source).unwrap(), 25.);
+        assert!(run(&source.replace("5 mm", "5 deg")).is_err());
+        assert!(run(&source.replace("measure", "mechanics")).is_err());
+        assert!(run(&source.replace("length", "part")).is_err());
+        assert!(crate::compile(source, &Overrides::new()).is_err());
     }
 }

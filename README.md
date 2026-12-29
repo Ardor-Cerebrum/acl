@@ -10,6 +10,7 @@ Use current stable Rust and Cargo. The first build fetches the registry packages
 
 ```sh
 cargo build --release --locked
+./target/release/acl modules --json
 ./target/release/acl check examples/jig.acl
 ./target/release/acl info examples/jig.acl --set pitch=24 --json
 ./target/release/acl build examples/jig.acl --set pitch=24 -o jig.step
@@ -56,6 +57,7 @@ part "Drilling jig" {
 ./target/release/acl build examples/slider/main.asm --strict -o rest.stl
 ```
 
+- `modules` lists the linked [modules](docs/modules.md) and the design kinds in this binary. Only mechanics is installed.
 - `check` compiles a design and enforces declared checks. `info` includes parameters, poses and check results. Use `--json` for frames, joints, materials, manufacturing routes, dependencies and warnings.
 - `build` writes STEP (`.step` or `.stp`) or binary STL (`.stl`). Existing files are protected. A failed design check blocks export.
 - `--strict` also blocks exports with compiler warnings. Read them when trying the [pinion](examples/pinion.acl), [spring](examples/spring.acl) and [stud](examples/stud.acl).

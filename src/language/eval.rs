@@ -1,14 +1,11 @@
-//! Unit-aware constant evaluation for mechanical programs. Numeric and
+//! Unit-aware constant evaluation for ACL modules. Numeric and
 //! geometric expressions share syntax. Only calls known here are folded.
-use super::{
-    Diagnostic, Result,
-    syntax::{Args, Expr, Unit},
-};
+use super::{Args, Diagnostic, Expr, Result, Unit};
 use crate::Parameter;
 use Unit::*;
 use std::collections::BTreeMap;
 
-pub(super) type Scope = BTreeMap<String, Expr>;
+pub(crate) type Scope = BTreeMap<String, Expr>;
 
 impl Expr {
     pub fn name(&self) -> Result<&str> {
@@ -333,7 +330,7 @@ fn expand(e: &Expr, scope: &Scope, budget: &mut usize, depth: usize) -> Result<E
     }
 }
 
-pub(super) fn copy_value(v: &Expr, budget: &mut usize) -> Result<Expr> {
+pub(crate) fn copy_value(v: &Expr, budget: &mut usize) -> Result<Expr> {
     fn charge(v: &Expr, depth: usize, budget: &mut usize) -> Result<()> {
         let cost = match v {
             Expr::Text(s) | Expr::Name(s) => 1 + s.len() / 16,
@@ -366,11 +363,11 @@ pub(super) fn copy_value(v: &Expr, budget: &mut usize) -> Result<Expr> {
     Ok(v.clone())
 }
 
-pub(super) fn resolve(e: &Expr, scope: &Scope, budget: &mut usize) -> Result<Expr> {
+pub(crate) fn resolve(e: &Expr, scope: &Scope, budget: &mut usize) -> Result<Expr> {
     expand(e, scope, budget, 0)
 }
 
-pub(super) fn parameter(
+pub(crate) fn parameter(
     name: &str,
     ty: Option<&str>,
     value: &Expr,

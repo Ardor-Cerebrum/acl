@@ -8,6 +8,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 const HELP: &str = "ACL • Ardor CAD Language
+  acl modules [--json]
   acl check FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
   acl info  FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
   acl build FILE -o OUTPUT.step|OUTPUT.stl [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
@@ -32,8 +33,22 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
             println!("acl {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
+        "modules" if args.next().is_none() => {
+            if as_json {
+                println!("{}", json!({"ok":true,"modules":ardor_cad::MODULES}));
+            } else {
+                for module in ardor_cad::MODULES {
+                    println!("{}  {}", module.name, module.kinds.join(", "));
+                }
+            }
+            return Ok(());
+        }
         "info" | "check" | "build" => (),
-        _ => return Err(error("expected check, info or build. See acl --help")),
+        _ => {
+            return Err(error(
+                "expected modules, check, info or build. See acl --help",
+            ));
+        }
     }
     let input = args.next().ok_or_else(|| error("missing input file"))?;
     let mut overrides = Overrides::new();

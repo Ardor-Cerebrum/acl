@@ -1,7 +1,7 @@
 //! ACL owns the grammar, evaluation and assembly constraints. Only the
 //! kernel module depends on the solid modelling library.
 mod assembly;
-mod eval;
+use crate::language::{Args, Expr, Unit, eval};
 mod kernel;
 mod project;
 mod syntax;
@@ -18,7 +18,7 @@ use std::{
     path::Path,
     rc::Rc,
 };
-use syntax::{Args, Expr, Kind, Program, Unit};
+use syntax::{Kind, Program};
 type Result<T> = std::result::Result<T, Diagnostic>;
 
 #[derive(Debug, Serialize)]
