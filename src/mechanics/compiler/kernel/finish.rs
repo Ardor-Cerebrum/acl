@@ -105,19 +105,81 @@ impl Part {
         a: &Args,
         details: &mut super::Details,
     ) -> Result<Brep> {
-        if let ("chamfer", Some(Expr::List(v))) = (kind, a.pos.get(1)) {
-            a.validate(2..=2, &["along"])?;
-            let body = self.body()?;
-            let [first, second] = v.as_slice() else {
-                return Err(Diagnostic::new("expected two chamfer distances"));
+        if let Some(length) = a.opt("runout") {
+            a.validate(2..=2, &["runout"])?;
+            let edges = self.edge_set(&a.pos[0])?;
+            let [edge] = edges.as_slice() else {
+                return Err(Diagnostic::new("runout requires a single edge"));
+            };
+            return super::rim::fade(
+                self.body()?,
+                *edge,
+                a.pos[1].positive()?,
+                length.positive()?,
+                kind == "fillet",
+                id,
+            );
+        }
+        if kind == "chamfer"
+            && (a.opt("angle").is_some() || matches!(a.pos.get(1), Some(Expr::List(_))))
+        {
+            a.validate(2..=2, &["along", "angle"])?;
+            let size = if let Some(angle) = a.opt("angle") {
+                blend::ChamferSize::DistanceAngle {
+                    distance: a.pos[1].positive()?,
+                    angle: angle.angle()?,
+                }
+            } else {
+                let [first, second] = a.pos[1].list()? else {
+                    return Err(Diagnostic::new("expected two chamfer distances"));
+                };
+                blend::ChamferSize::Two(first.positive()?, second.positive()?)
             };
             let edges = self.edge_set(&a.pos[0])?;
             let face = self.face(a.get("along")?)?;
             return Ok(blend::chamfer_with(
-                body,
+                self.body()?,
                 blend::Edges::OnFace(&edges, face),
-                blend::ChamferSize::Two(first.positive()?, second.positive()?),
+                size,
                 &Default::default(),
+                id,
+            )?);
+        }
+        if kind == "fillet" && matches!(a.pos.get(1), Some(Expr::List(_))) {
+            a.validate(2..=2, &["from", "law"])?;
+            let [first, second] = a.pos[1].list()? else {
+                return Err(Diagnostic::new("expected two endpoint radii"));
+            };
+            let radius = blend::Radius::Variable {
+                from: vector(a.get("from")?, false)?,
+                r_from: first.positive()?,
+                r_to: second.positive()?,
+            };
+            let law = match a.word("law", "smooth")? {
+                "smooth" => blend::Law::Cubic,
+                "linear" => blend::Law::Linear,
+                _ => return Err(Diagnostic::new("expected smooth or linear fillet law")),
+            };
+            let edges = self.edge_set(&a.pos[0])?;
+            return Ok(blend::fillet_with(
+                self.body()?,
+                blend::Edges::Ids(&edges),
+                radius,
+                &blend::FilletOptions::default().law(law),
+                id,
+            )?);
+        }
+        if kind == "fillet" && a.opt("continuity").is_some() {
+            a.validate(2..=2, &["continuity", "center"])?;
+            if a.get("continuity")?.name()? != "g2" {
+                return Err(Diagnostic::new("expected continuity:g2"));
+            }
+            let edges = self.edge_set(&a.pos[0])?;
+            return Ok(blend::fillet_g2(
+                self.body()?,
+                &edges,
+                a.pos[1].positive()?,
+                a.get("center")?.positive()?,
                 id,
             )?);
         }
@@ -175,7 +237,7 @@ impl Part {
         Ok(finished)
     }
     pub(super) fn shell(&self, id: &str, a: &Args, details: &mut super::Details) -> Result<Brep> {
-        a.validate(0..=0, &["open", "wall", "except"])?;
+        a.validate(0..=0, &["open", "wall", "except", "side"])?;
         let open = a
             .opt("open")
             .map(|e| self.faces(e))
@@ -184,7 +246,9 @@ impl Part {
         let faces: Vec<_> = open.into_iter().collect();
         let wall = a.get("wall")?.positive()?;
         let body = self.body()?;
+        let inward = super::surface::inward(a)?;
         if let Some(exceptions) = a.opt("except") {
+            let sign = if inward { -1. } else { 1. };
             // A removed face stays on its original plane as a cap on the cutter.
             // The other surfaces retreat by the local wall thickness.
             let mut offsets = std::collections::HashMap::new();
@@ -196,19 +260,27 @@ impl Part {
                 };
                 let thickness = thickness.positive()?;
                 for f in self.faces(target)? {
-                    if faces.contains(&f) || offsets.insert(f, -thickness).is_some() {
+                    if faces.contains(&f) || offsets.insert(f, sign * thickness).is_some() {
                         return Err(Diagnostic::new("duplicate or open face in shell except"));
                     }
                 }
             }
             if !offsets.is_empty() {
                 for face in body.face_ids().filter(|f| !faces.contains(f)) {
-                    offsets.entry(face).or_insert(-wall);
+                    offsets.entry(face).or_insert(sign * wall);
                 }
-                let mut inner = edit::offset_faces(body, &offsets)?;
-                inner.rename_faces(|_| [springrep::topo::FaceName::new(id, "inner")]);
-                return Ok(boolean::difference(body, &inner)?);
+                let mut offset = edit::offset_faces(body, &offsets)?;
+                let label = if inward { "inner" } else { "outer" };
+                offset.rename_faces(|_| [springrep::topo::FaceName::new(id, label)]);
+                return Ok(if inward {
+                    boolean::difference(body, &offset)?
+                } else {
+                    boolean::difference(&offset, body)?
+                });
             }
+        }
+        if !inward {
+            return Ok(edit::shell(body, &faces, wall, edit::Wall::Outward, id)?);
         }
         if let [open] = faces.as_slice()
             && let Some(inner) = self.grid_cavity(id, *open, wall)?

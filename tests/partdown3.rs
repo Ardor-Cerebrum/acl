@@ -25,7 +25,12 @@ fn shell_preserves_outer_shape_and_removes_cavity() {
         close(m.solid.volume_mm3(), 14. * 8. * 6. - 12. * 6. * height);
         assert_eq!(m.solid.size_mm(), [14., 8., 6.]);
     }
+    let grown = part(&format!(
+        "{blank} wall=shell(open:b.top,wall:1,side:outside,except:[[b.left,2]])"
+    ));
+    close(grown.solid.volume_mm3(), 17. * 10. * 7. - 14. * 8. * 6.);
     invalid(&format!("{blank} x=shell(wall:-1 mm)"));
+    invalid(&format!("{blank} x=shell(wall:1,side:both)"));
 }
 
 #[test]
@@ -62,6 +67,23 @@ fn directed_chamfers_and_drafts_change_volume() {
         slope=draft(b.near([6,0,1]),angle:45 deg,from:xy(0))",
     );
     close(m.solid.volume_mm3(), (12. - 1.5) * 8. * 3.);
+    let stock = "sketch p on xy { a=rect(16,10) } b=extrude(p,9)";
+    let beveled = |op: &str| part(&format!("{stock} new_edge={op}")).solid.volume_mm3();
+    close(
+        beveled("chamfer(edges(near:[8,0,9]),1,angle:45 deg,along:b.top)"),
+        1435.,
+    );
+    let smooth = beveled("fillet(edges(near:[8,0,9]),[1,2],from:[8,-5,9])");
+    // Integral of (1 + 3t² - 2t³)² over the edge.
+    close(smooth, 1440. - (1. - PI / 4.) * 10. * (2. + 13. / 35.));
+    let g2 = beveled("fillet(edges(near:[8,0,9]),2,continuity:g2,center:1.5)");
+    assert!((1431. ..1440.).contains(&g2));
+    for op in ["fillet", "chamfer"] {
+        let fade = beveled(&format!("{op}(edges(near:[8,0,9]),1,runout:2)"));
+        let plain = beveled(&format!("{op}(edges(near:[8,0,9]),1)"));
+        assert!(fade > plain && fade < 1440.);
+        invalid(&format!("{stock} e={op}(edges(near:[8,0,9]),1,runout:5)"));
+    }
     for op in [
         "chamfer(edges(b.end),[1,2])",
         "chamfer(edges(b.end),1,along:b.top)",
@@ -114,6 +136,38 @@ fn bent_return_includes_the_base_and_an_annular_quarter() {
     assert!(!m.details.warnings.is_empty());
     invalid(&s.replace("12,flush", "3,flush"));
     invalid(&s.replace("flush:true", "flush:true,inset:17"));
+    let stock =
+        "sketch p on xy { blank=rect(32,25) } b=extrude(p,2) drill=hole(b.top,at:[0,3],d:3)";
+    for degrees in [30_f64, 60., 90., 120., 150.] {
+        let angle = degrees.to_radians();
+        let allowance = angle * 2.2;
+        let developed = 25. + 14. - 6.4 * (angle / 2.).tan() + allowance;
+        let folded =
+            format!("{stock} a=flange(b.front,14,flush:true,radius:1.2,k:0.5,angle:{degrees} deg)");
+        let body = part(&folded);
+        let flat = part(&format!("{folded} f=unfold()"));
+        close(
+            body.details.metadata["bends"]["a"]["allowance_mm"]
+                .as_f64()
+                .unwrap(),
+            allowance,
+        );
+        close(flat.solid.size_mm()[1], developed);
+        close(flat.solid.volume_mm3(), 2. * (32. * developed - PI * 2.25));
+        close(flat.solid.volume_mm3(), body.solid.volume_mm3());
+    }
+    let pair = format!(
+        "{stock} a=flange(b.front,14,flush:true,radius:1.2,k:0.5,angle:60 deg)
+                c=flange(a.rim,10,flush:true,radius:2,k:0.5,angle:30 deg)"
+    );
+    close(
+        part(&pair).solid.volume_mm3(),
+        part(&format!("{pair} f=unfold()")).solid.volume_mm3(),
+    );
+    invalid(&pair.replace("0,3", "0,-11"));
+    invalid(&pair.replace("angle:30", "angle:180"));
+    invalid(&format!("{pair} more=hole(b.top,at:[5,0],d:2) f=unfold()"));
+    invalid(&format!("{pair} extra=flange(a.rim,10,flush:true)"));
 }
 
 #[test]
@@ -214,6 +268,31 @@ fn collision_inside_travel_is_reported_even_when_both_endpoints_clear() {
     let clear = compile_file(&path, &Overrides::new(), None).unwrap();
     assert_eq!(clear.details.checks[0]["samples"]["motion"], 21);
     assert!(!clear.details.warnings.is_empty());
+    let run = |src: &str| {
+        fs::write(&path, src).unwrap();
+        compile_file(&path, &Overrides::new(), None)
+    };
+    // At 0 and 5 mm travel the moving plate clears both sides of the base.
+    let short = asm
+        .replace("xy(-5 mm)", "xy(-2 mm)")
+        .replace("0..10 mm", "0..100 mm");
+    run(&short).unwrap();
+    let continuous = short.replace("sweep:[motion]", "sweep:[motion],continuous:true");
+    let err = run(&continuous).unwrap_err();
+    assert!(err.message.contains("path t="), "{err}");
+    let clear = run(&continuous.replace("xy(-2 mm)", "xy(3 mm)")).unwrap();
+    assert!(clear.details.checks[0]["intervals"].as_u64().unwrap() > 0);
+    assert!(run(&continuous.replace("[motion]", "[]")).is_err());
+    let both = asm
+        .replace(
+            "pose high=[motion:10 mm]",
+            "frame left=place(origin:[-5,0,0],z:[1,0,0])
+        joint cross=prismatic(left,base.seat,same_way:true,limit:0..10 mm)",
+        )
+        .replace("[motion]", "[motion,cross]");
+    run(&both).unwrap();
+    let err = run(&both.replace("sweep:", "continuous:true,sweep:")).unwrap_err();
+    assert!(err.message.contains("path t=0.500"), "{err}");
 }
 
 #[test]
@@ -294,7 +373,9 @@ fn skin_uses_grid_order_and_normal_thickness() {
         "{block} c=cut(skin:[[[0,0,4],[0,2,4]],[[3,0,4],[3,2,4]]],thick:1)"
     ));
     close(cut.solid.volume_mm3(), 394.);
-    invalid(&s.replace("inside", "outside"));
+    let outer = part(&s.replace("inside", "outside"));
+    close(outer.solid.volume_mm3(), m.solid.volume_mm3());
+    invalid(&s.replace("inside", "both"));
     let warped = part(&s.replace("[3,3,4]", "[3,3,5]"));
     assert!(
         warped
@@ -313,6 +394,12 @@ fn skin_uses_grid_order_and_normal_thickness() {
     let slope: f64 = 0.4;
     let arc = 5. * (slope.hypot(1.) + slope.asinh() / slope);
     assert!((sheet.solid.volume_mm3() - 3. * (arc - slope.atan())).abs() < 0.003);
+    let outside = parabola.replace("thick:1", "thick:1,side:outside");
+    let checked = format!("face={outside} check thickness(face.surface,face.inner)>=0.99 mm");
+    let m = part(&checked);
+    assert!((m.solid.volume_mm3() - 3. * (arc + slope.atan())).abs() < 0.003);
+    assert_eq!(m.details.checks[0]["kind"], "thickness");
+    invalid(&checked.replace("0.99", "1.01"));
     invalid(&format!("face={}", parabola.replace("thick:1", "thick:15")));
 }
 
@@ -572,4 +659,61 @@ fn rounded_grid_shell_keeps_the_opening_and_scales_its_inner_fillet() {
         solid(34, 28, 6, 15, 3) - solid(32, 26, 5, 14, 2),
     );
     assert_eq!(m.solid.solids(), 1);
+}
+
+#[test]
+fn helical_fits_check_both_profiles_after_placement() {
+    let dir = tempfile::tempdir().unwrap();
+    let male = r#"sketch s on xy { face=circle(r:3) } b=extrude(s,8)
+         t=thread(b.sides,from:b.top,pitch:1,length:6,class:"6g",runout:1.5)
+         frame seat=place(xy(4),at:[0,0])"#;
+    let female = r#"sketch s on xy { face=rect(12,12) } b=extrude(s,4)
+         h=hole(b.top,at:[0,0],thread:"M6",modeled:true,class:"6H")
+         frame seat=place(xy,at:[0,0])"#;
+    let pair = r#"acl 1 assembly "Threaded fit" {
+         use bolt=part("bolt.acl")
+         use nut=part("nut.acl")
+         joint j=fixed(nut.seat,bolt.seat,same_way:true,angle:157.5 deg)
+         fit contact=threaded(bolt,nut,min_engagement:3 mm)
+         check no_collisions()
+    }"#;
+    let path = dir.path().join("pair.acl");
+    fs::write(dir.path().join("nut.acl"), source(female)).unwrap();
+    let run = |s: &str, asm: &str| {
+        fs::write(dir.path().join("bolt.acl"), source(s)).unwrap();
+        fs::write(&path, asm).unwrap();
+        compile_file(&path, &Overrides::new(), None)
+    };
+    let assembled = run(male, pair).unwrap();
+    let fit = &assembled.details.metadata["relationships"]["contact"]["engagement"];
+    close(fit["turns"].as_f64().unwrap(), 4.);
+    close(fit["diametral_clearance_mm"].as_f64().unwrap(), 0.026);
+    for (s, asm, reason) in [
+        (male.to_owned(), pair.replace("157.5", "154.5"), "phase"),
+        (
+            male.to_owned(),
+            pair.replace("3 mm", "5 mm"),
+            "insufficient",
+        ),
+        (
+            male.to_owned(),
+            pair.replace("min_engagement", "pitch:1.25,min_engagement"),
+            "pitch",
+        ),
+        (
+            male.replace("runout:", "hand:left,runout:"),
+            pair.to_owned(),
+            "hand",
+        ),
+        (
+            male.replace("at:[0,0]", "at:[0.2,0]"),
+            pair.to_owned(),
+            "coaxial",
+        ),
+    ] {
+        let Err(err) = run(&s, &asm) else {
+            panic!("unverified {reason}")
+        };
+        assert!(err.message.contains(reason), "{err}");
+    }
 }

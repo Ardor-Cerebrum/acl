@@ -89,6 +89,96 @@ pub(super) fn chamfer_rim(b: &Brep, edges: &[EdgeId], d: f64, id: &str) -> Resul
     Ok(stock)
 }
 
+/// A stopped bevel or round on two planes. Join a constant section to
+/// two lofts whose starting tangents follow the edge, ending on the
+/// original vertices. No planar end face remains on the exposed edge.
+pub(super) fn fade(
+    b: &Brep,
+    e: EdgeId,
+    size: f64,
+    runout: f64,
+    round: bool,
+    id: &str,
+) -> Result<Brep> {
+    use springrep::{
+        boolean,
+        loft::{self, EndCondition, LoftOptions, Section},
+        math::{Frame, Vec2},
+        profile::{NamedSegment as S, Profile},
+        sweep,
+    };
+    use std::f64::consts::FRAC_PI_2;
+    let err =
+        || Diagnostic::new("runout requires a straight square edge longer than twice the runout");
+    let edge = b.edge(e);
+    let [left, right] = b.edge_uses(e) else {
+        return Err(err());
+    };
+    let normal = |co| {
+        let f = b.face(b.coedge_face(co));
+        let Surface::Plane(s) = &f.surface else {
+            return Err(err());
+        };
+        Ok(if f.reversed { -s.frame.z } else { s.frame.z })
+    };
+    let (a, c) = (normal(*left)?, normal(*right)?);
+    let start = b.vertex(b.coedge_start(*left)).point;
+    let end = b.vertex(b.coedge_end(*left)).point;
+    let length = start.dist(end);
+    if !matches!(edge.curve, Some(Curve::Line(_))) || length <= 2. * runout || a.dot(c).abs() > 1e-9
+    {
+        return Err(err());
+    }
+    let axis = (end - start) / length;
+    let convex = a.cross(c).dot(axis) > 0.;
+    let x = if convex { -a } else { a };
+    let y = if convex { -c } else { c };
+    let section = |r: f64| {
+        Profile::outline(vec![
+            S::line(Vec2::ZERO, Vec2::new(r, 0.), "a"),
+            if round {
+                S::arc(Vec2::new(r, r), r, -FRAC_PI_2, -FRAC_PI_2, "round")
+            } else {
+                S::line(Vec2::new(r, 0.), Vec2::new(0., r), "bevel")
+            },
+            S::line(Vec2::new(0., r), Vec2::ZERO, "b"),
+        ])
+    };
+    let base = Frame::new(start + axis * runout, axis, if convex { x } else { y })?;
+    let mut tool = sweep::extrude(&section(size), &base, length - 2. * runout, id)?;
+    for (tip, z) in [(start, -axis), (end, axis)] {
+        let frame = Frame::new(
+            tip - z * runout,
+            z,
+            if z.cross(x).dot(y) > 0. { x } else { y },
+        )?;
+        let stations = [
+            Section::new(section(size), frame),
+            Section::new(section(0.5 * size), frame.translated(z * (runout * 0.5))),
+        ];
+        let options = LoftOptions::default()
+            .start(EndCondition::Normal { magnitude: 1. })
+            .parameters(vec![0., 0.5, 1.]);
+        let stop = loft::loft_with(&stations, Some(tip), false, &options, id)?;
+        tool = boolean::union(&tool, &stop)?;
+    }
+    let out = if convex {
+        boolean::difference(b, &tool)?
+    } else {
+        boolean::union(b, &tool)?
+    };
+    let delta = measure::volume(&out) - measure::volume(b);
+    let wanted = measure::volume(&tool);
+    if out.solid_ids().count() != b.solid_ids().count()
+        || (delta.abs() - wanted).abs() > 1e-6 * wanted.max(1.)
+    {
+        return Err(Diagnostic::new(
+            "runout crosses other material or exceeds its supports",
+        ));
+    }
+    super::surface::checked(out)
+}
+
 /// Terminate a concave quarter round at the limits of the selected
 /// planar supports. Resolve all edges on the original body before adding
 /// material. Reject overlapping rounds or any change in solid count.

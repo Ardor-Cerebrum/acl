@@ -12,8 +12,8 @@ Six files now pass strict export. They are `4/screen_words`, `7/eyes`, `7/upper_
 | Surface grid interpolation | 4 → 0 | In these files, every row and column passes a third-difference check for a quadratic. Sparse or non-quadratic samples still warn. This check says nothing about a subsequent offset. |
 | Ellipse clipping | 2 → 0 | Clip a circle in scaled coordinates and restore analytic conics for ellipse/rectangle operations. General combinations still warn on polygonisation. |
 | Mitered strokes | 3 → 1 | Flat-cap stroke area is checked against width times length. The tight turn in `p4/lock_cam` trims a join. Its volume agrees with the published STEP at 1,554.44 mm³. |
-| Tapped holes | 9 → 9 | Report each pilot diameter in JSON. The source files use the default pilot. An explicitly modelled helical cut has a separate warning for class and runout. |
-| Thread engagement in assemblies | 3 → 3 | Mini-dog, headband and gauge have 23, 10 and 3 declared contacts. Check remaining material after excluding the coaxial fit envelope. Full contact geometry is unverified. |
+| Tapped holes | 9 → 9 | Report each pilot diameter in JSON. The source files use the default pilot. Helical cuts warn when the class or a required runout is unspecified. |
+| Thread engagement in assemblies | 3 → 3 | Mini-dog, headband and gauge have 23, 10 and 3 declared contacts. Check remaining material after excluding the coaxial fit envelope. The three assemblies use pilots. Directly modelled pairs have a separate [engagement check](language.md#thread-geometry). |
 | Recesses above pilots | 3 → 3 | `7/femur` and its parents report 0.2 mm of projected recess overlap. Verify actual head diameters. |
 | Other head recesses | 2 → 2 | `p4/plinth` and `p4/scale_plate` report 0.6 and 0.8 mm. The recess overlap alone cannot establish fastener interference. |
 | External spur gears | 7 → 7 | Four straight chords per involute flank reproduce the tested pinion. Check undercut, backlash and meshing independently. |
@@ -41,16 +41,18 @@ The [comparison procedure](compatibility.md#reproduce-the-comparisons) checks ST
 | Corner shelf | 20 / 20 |
 | Destacking | 114 / 114 |
 | Glueing | 31 / 31 |
-| Robotic gripper | 33 / 34 |
+| Robotic gripper | 34 / 34 |
 
 The initial tube sweep missed the extents of five installed hoses by up to 1.09 mm. The six port normals of three distinct paths agree with a natural cubic at chord-length parameters. The new sweeps pass the component checks, including the hollow adhesive hose. A separate regression checks a symmetric bend with known endpoint slopes.
 
-The [ring cutter](https://github.com/sergiudanstan/robotic-gripper/blob/9b884be1c850bbd46358aa21b575eabab88762df/model/ring_gear.part.txt) has 48 teeth. The radial limits (23 and 25.25 mm) and five stations per flank agree with the published assembly. A flank angle differs by about 0.020737°. The resulting ring measures 8,804.781 versus 8,784.003 mm³, a 0.237% difference that disappears in the aggregate tolerance. A second independent internal gear with a different tooth count or backlash would help identify the convention. No case-specific angular correction is applied.
+The [ring cutter](https://github.com/sergiudanstan/robotic-gripper/blob/9b884be1c850bbd46358aa21b575eabab88762df/model/ring_gear.part.txt) has 48 teeth. The uncorrected cutter produced 8,804.781 mm³ instead of 8,784.003 mm³. At all five roll stations the flank was offset by 0.020737°. Chording an internal involute narrows the space. In units of base radius, normal acceleration equals the roll parameter u. For equal roll steps h, use the linear interpolation bound u_max h²/8 as angular relief on each flank. It falls by a factor of four when the number of segments doubles. This gives 8,784.002535 mm³ in both the new STEP and the author's assembly. The regression exercises the formula without reading the author file at runtime.
 
-The other published discrepancy is the [standalone PulsePhone camera](compatibility.md#original-files). The input gives the installed geometry. Twelve self-intersecting meshes and their parent remain blocked. See [crossing witnesses](../tools/mesh-crossings.json).
+A separate [36-tooth cutter](https://github.com/Houraiji9/nirvana-phoenix/blob/467b8b9ab4af63ef9c360819c3a9cdc2702caea6/source/3d-builds/dr_01.part.txt) uses fitted arcs. Its volume is 3,380.129392 mm³ against 3,379.997996 mm³ in the [published STEP](https://github.com/Houraiji9/nirvana-phoenix/blob/467b8b9ab4af63ef9c360819c3a9cdc2702caea6/cad/parts/NV-DR-01_Heart_dial_ring_gear.step). This Partdown 2 case is outside the 500-source count.
+
+The remaining published discrepancy is the [standalone PulsePhone camera](compatibility.md#original-files). The input gives the installed geometry. Twelve self-intersecting meshes and their parent remain blocked. See [crossing witnesses](../tools/mesh-crossings.json).
 
 ### What would establish wider compatibility
 
-1. Expand the [four curved skin checks](compatibility.md#parameter-endpoints-and-curved-skins) to outward and high-curvature offsets. Compare [thread geometry](language.md#thread-geometry) with author exports. Profile shift on internal gears, general sheet-metal angles and arbitrary thread designations remain open.
-2. Verify blends and curved offsets against local sections and minimum thickness. Exercise coupled joints over continuous travel. Sampled motion, a successful build and the absence of warnings cannot prove these properties.
+1. Compare tapered helical profiles and curved offsets with more independent author exports. Local face checks cannot rule out every thin region. The [sheet development](language.md#sheet-development) currently starts from a rectangular blank and cannot transfer cuts across a bend.
+2. Check local continuity at the interrupted circular chamfers and the side-profile rounds in the warning table. A tapered runout on a straight edge requires an explicit length. A joint sweep bounds the chosen synchronized path only. Other timings, elastic deformation and strength need separate analysis.
 3. Obtain additional versioned author exports, parameter variants and negative cases. The [community pilots](https://github.com/pzfreo/partdown-conformance) and [independent preview](https://github.com/pzfreo/partup/blob/main/docs/guide/partdown-3/index.md) provide useful tests. The [Claude 3D Builds guide](https://support.claude.com/en/articles/19151300-get-started-with-claude-3d-builds) describes product features. These sources provide no exhaustive official language grammar or pass criterion. Physics and stress analysis are separate product capabilities.

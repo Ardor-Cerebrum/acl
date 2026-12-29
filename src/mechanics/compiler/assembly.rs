@@ -1,5 +1,6 @@
 //! Resolve coordinates and place each component exactly once. A fit
 //! declaration never exempts a pair from a requested interference check.
+mod motion;
 use super::{Args, Component, Details, Diagnostic, Expr, Frame, Geometry, Result, Unit, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -471,7 +472,7 @@ impl Plan {
                 match kind {
                     "pin_slot" => &["same_way"],
                     "pinched" => &["by"],
-                    "threaded" => &["pitch"],
+                    "threaded" => &["pitch", "min_engagement"],
                     _ => &[],
                 },
             )?;
@@ -493,10 +494,24 @@ impl Plan {
                     json!({"kind":kind,"held":l,"holder":r,"interference_mm":a.get("by")?.positive()?})
                 }
                 "threaded" => {
-                    threads.insert((l.to_owned(), r.to_owned()));
                     let mut spec = json!({"kind":kind,"fastener":l,"recipient":r});
-                    if let Some(pitch) = a.opt("pitch") {
-                        spec["pitch_mm"] = json!(pitch.positive()?)
+                    let pitch = a.opt("pitch").map(Expr::positive).transpose()?;
+                    if let Some(p) = pitch {
+                        spec["pitch_mm"] = json!(p);
+                    }
+                    let required = a.opt("min_engagement").map(Expr::positive).transpose()?;
+                    match (placed.get(l), placed.get(r)) {
+                        (Some(bolt), Some(nut)) if bolt.has_threads() && nut.has_threads() => {
+                            spec["engagement"] = bolt.engagement(nut, pitch, required)?;
+                        }
+                        _ if required.is_some() => {
+                            return Err(Diagnostic::new(
+                                "min_engagement requires two modeled components",
+                            ));
+                        }
+                        _ => {
+                            threads.insert((l.to_owned(), r.to_owned()));
+                        }
                     }
                     spec
                 }
@@ -537,7 +552,8 @@ impl Plan {
                     if k != "no_collisions" {
                         return Err(Diagnostic::new("unknown assembly check"));
                     }
-                    a.validate(0..=0, &["sweep"])?;
+                    a.validate(0..=0, &["sweep", "continuous"])?;
+                    let continuous = a.flag("continuous")?;
                     let Interferences { pairs, engagements } = collisions(&placed, &threads)?;
                     if !pairs.is_empty() {
                         let mut msg = format!(
@@ -555,6 +571,7 @@ impl Plan {
                         return Err(Diagnostic::new(msg));
                     }
                     let mut samples = BTreeMap::new();
+                    let mut drives = BTreeMap::new();
                     if let Some(seq) = a.opt("sweep") {
                         let drivers = seq.list()?;
                         if drivers.len() > 16
@@ -575,12 +592,16 @@ impl Plan {
                             let u = values[name]
                                 .motion
                                 .ok_or_else(|| Diagnostic::new("cannot sweep a fixed joint"))?;
-                            if args.opt("follows").is_some() || samples.contains_key(name) {
+                            if args.opt("follows").is_some() || drives.contains_key(name) {
                                 return Err(Diagnostic::new(
                                     "expected distinct independent sweep joints",
                                 ));
                             }
                             let [low, high] = args.get("limit")?.range(u)?;
+                            drives.insert(name.to_owned(), (u, [low, high]));
+                            if continuous {
+                                continue;
+                            }
                             let mut at = active.clone();
                             for i in 0..=20 {
                                 let q = if i == 20 {
@@ -611,6 +632,18 @@ impl Plan {
                     }
                     if !engagements.is_empty() {
                         details.warnings.push("Threaded fits account for interference confined to coaxial shank and pilot envelopes. Verify the thread form and material before manufacture.".into());
+                    }
+                    if continuous {
+                        let path = motion::Path {
+                            plan: self,
+                            instances: &instances,
+                            children: &children,
+                            bindings: &bindings,
+                            world: &world,
+                        };
+                        let intervals = path.verify(&active, &drives)?;
+                        details.checks.push(json!({"kind":k,"name":"no_collisions()","passed":true,"continuous":true,"intervals":intervals,"drivers":drives.keys().collect::<Vec<_>>(),"detail":"positive separation over synchronized linear travel from lower to upper limits","thread_engagements":engagements}));
+                        return Ok(());
                     }
                     let detail = if samples.is_empty() {
                         if engagements.is_empty() {

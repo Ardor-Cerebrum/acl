@@ -116,7 +116,7 @@ fn offset_skin(
         }
         Ok((p - normal * depth, normal))
     };
-    let tolerance = (depth * 0.001).min(0.002);
+    let tolerance = (depth.abs() * 0.001).min(0.002);
     loop {
         let mut points = Vec::with_capacity(u.len() * v.len());
         for &a in &u {
@@ -132,7 +132,10 @@ fn offset_skin(
             for &b in &fine_v {
                 let (target, normal) = offset(a, b)?;
                 let (p, du, dv) = inner.d1(a, b);
-                if du.cross(dv).dot(normal) <= 0. {
+                // A double inversion preserves the normal but reverses both
+                // principal stretches. Test their sum as well as their product.
+                let (_, x, y) = surface.d1(a, b);
+                if du.cross(dv).dot(normal) <= 0. || (du.cross(y) + x.cross(dv)).dot(normal) <= 0. {
                     return Err(Diagnostic::new("skin offset folds at this thickness"));
                 }
                 error = error.max(p.dist(target));
@@ -175,7 +178,22 @@ fn curved_skin(
         faces.push(Piece::whole(wall, "wall")?);
     }
     faces.extend([outer, inner]);
-    Ok(sew::sew(&faces, 1e-7, id)?)
+    checked(sew::sew(&faces, 1e-7, id)?)
+}
+
+pub(super) fn checked(body: Brep) -> Result<Brep> {
+    if !springrep::check::self_crossings(&body).is_empty() {
+        return Err(Diagnostic::new("offset produces a self-intersecting wall"));
+    }
+    Ok(body)
+}
+
+pub(super) fn inward(a: &Args) -> Result<bool> {
+    match a.word("side", "inside")? {
+        "inside" => Ok(true),
+        "outside" => Ok(false),
+        _ => Err(Diagnostic::new("expected side:inside or side:outside")),
+    }
 }
 
 // The two grid directions orient the exposed face. Preserve this order
@@ -188,10 +206,7 @@ pub(super) fn skin(id: &str, a: &Args, cut: bool, warnings: &mut Vec<String>) ->
         a.validate(1..=1, &["side", "thick"])?;
         &a.pos[0]
     };
-    if a.word("side", "inside")? != "inside" {
-        return Err(Diagnostic::new("only inward skin thickness is supported"));
-    }
-    let depth = a.get("thick")?.positive()?;
+    let depth = a.get("thick")?.positive()? * if inward(a)? { 1. } else { -1. };
     let (points, nu, nv) = samples(grid)?;
     let origin = points[0];
     let du = points[(nu - 1) * nv] - origin;

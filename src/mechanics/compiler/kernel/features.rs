@@ -1,6 +1,6 @@
 use super::{
     Args, Brep, Details, Diagnostic, Expr, Feature, Geometry, Part, Plane, Result, Sketch, Vec3,
-    axes, extremum, measure, paths, profile, vector,
+    axes, extremum, measure, paths, profile, threads, vector,
 };
 use springrep::{
     boolean, distance, loft, primitive, sweep,
@@ -34,7 +34,7 @@ impl Part {
         self.revolution = None;
         self.apply(id, g.body, false, None)
     }
-    fn apply(
+    pub(super) fn apply(
         &mut self,
         id: &str,
         shape: Brep,
@@ -266,10 +266,8 @@ impl Part {
                 }
                 self.linear(id, sketch, h, remove)
             }
-            "flange" => {
-                d.warnings.push("Flush bend assumes an inside radius of one thickness and K = 0.45 for end relief. Verify against tooling.".into());
-                self.flange(id, a)
-            }
+            "flange" => self.flange(id, a, d),
+            "unfold" => self.unfold(id, a),
             "revolve" => self.revolve(id, a, false),
             "loft" => {
                 a.validate(1..=1, &["ruled"])?;
@@ -346,7 +344,16 @@ impl Part {
                 Ok(())
             }
             "shell" => {
-                self.solid = Some(self.shell(id, a, d)?);
+                let body = super::surface::checked(self.shell(id, a, d)?)?;
+                self.features.insert(
+                    id.into(),
+                    Feature {
+                        bounds: measure::bbox(&body),
+                        caps: None,
+                        tool: None,
+                    },
+                );
+                self.solid = Some(body);
                 Ok(())
             }
             "draft" => {
@@ -358,10 +365,7 @@ impl Part {
                 self.additions.insert(id.into(), shape.clone());
                 self.apply(id, shape, false, None)
             }
-            "thread" => {
-                let tool = paths::thread(id, a, &self.features, &mut d.warnings)?;
-                self.apply(id, tool, true, None)
-            }
+            "thread" => self.thread(id, a, d),
             _ => Err(Diagnostic::new(format!(
                 "unsupported solid operation '{k}'"
             ))),
@@ -398,6 +402,8 @@ impl Part {
                 "depth",
                 "thread",
                 "modeled",
+                "class",
+                "runout",
                 "hand",
                 "counterbore_d",
                 "counterbore_depth",
@@ -424,24 +430,36 @@ impl Part {
             }
         }
         let modeled = a.flag("modeled")?;
-        if !modeled && a.opt("hand").is_some() {
-            return Err(Diagnostic::new("hand requires a modeled thread"));
+        let runout = a
+            .opt("runout")
+            .map(Expr::positive)
+            .transpose()?
+            .unwrap_or(0.);
+        if runout > 0. && (!modeled || a.opt("depth").is_none()) {
+            return Err(Diagnostic::new("runout requires a modeled blind thread"));
+        }
+        if !modeled && (a.opt("hand").is_some() || a.opt("class").is_some()) {
+            return Err(Diagnostic::new("hand or class requires a modeled thread"));
         }
         let mut tap = None;
         let diameter = match (a.opt("thread"), a.opt("d")) {
             (None, Some(d)) if a.opt("modeled").is_none() => d.positive()?,
             (Some(t), None) => {
                 let spec = t.text()?;
-                let thread = paths::Metric::parse(spec)?;
+                let thread = threads::Metric::parse(spec)?;
                 d.metadata["threads"][id] = serde_json::json!(spec);
                 if modeled {
                     let sign = paths::hand(a)?;
+                    let class = a.opt("class").map(Expr::text).transpose()?;
+                    threads::tolerance(thread.major, thread.pitch, class, true)?;
                     tap = Some((thread, sign));
                     d.metadata["thread_geometry"][id] = serde_json::json!({
-                        "major_mm":thread.major, "minor_mm":thread.minor(), "pitch_mm":thread.pitch,
+                        "class":class,"runout_mm":runout,"major_mm":thread.major, "minor_mm":thread.minor(), "pitch_mm":thread.pitch,
                         "hand":if sign > 0. { "right" } else { "left" }
                     });
-                    d.warnings.push("Internal thread uses a basic 60 degree profile without tolerance class or runout.".into());
+                    if class.is_none() || (a.opt("depth").is_some() && runout == 0.) {
+                        d.warnings.push("Internal thread uses a basic 60 degree profile with unspecified class or abrupt runout.".into());
+                    }
                     thread.minor()
                 } else {
                     d.metadata["pilot_diameters_mm"][id] = serde_json::json!(thread.drill);
@@ -553,7 +571,19 @@ impl Part {
                 } else {
                     h
                 };
-                grooves.push(thread.tap(id, &axis, depth, sign)?);
+                grooves.push(thread.tap(id, &axis, depth, sign, runout)?);
+                let extent =
+                    extremum(&measure::bbox(self.body()?), axis.z) - axis.origin.dot(axis.z);
+                self.threads.push(threads::Thread {
+                    axis,
+                    major: thread.major,
+                    pitch: thread.pitch,
+                    inside: true,
+                    hand: sign,
+                    allowance: 0.,
+                    start: 0.,
+                    end: extent.min(depth - if runout > 0. { runout } else { thread.pitch }),
+                });
             }
             tools.push(tool);
         }
@@ -618,7 +648,7 @@ impl Part {
                 .names
                 .iter()
                 .any(|n| n.feature == id && n.face == "end"),
-            "start" | "end" => face
+            "start" | "end" | "inner" | "outer" | "surface" => face
                 .names
                 .iter()
                 .any(|n| n.feature == id && n.face == selector),
@@ -705,7 +735,18 @@ impl Part {
         let Expr::Binary(op, l, r) = e else {
             return Err(Diagnostic::new("expected a numeric design check"));
         };
-        let (a, u) = l.number()?;
+        let (a, u, kind) = if let Expr::Call(k, args) = l.as_ref()
+            && k == "thickness"
+        {
+            args.validate(2..=2, &[])?;
+            let body = self.body()?;
+            let pick = |e| self.face(e).map(distance::Selection::face);
+            let gap = distance::closest(body, &pick(&args.pos[0])?, body, &pick(&args.pos[1])?)?;
+            (gap.distance, super::super::Unit::Length, "thickness")
+        } else {
+            let (a, u) = l.number()?;
+            (a, u, "comparison")
+        };
         let b = r.value(u)?;
         let passed = match op.as_str() {
             "<" => a < b,
@@ -719,7 +760,7 @@ impl Part {
                 "design check failed: {a} {op} {b}"
             )));
         }
-        d.checks.push(serde_json::json!({"kind":"comparison","passed":true,"measured":a,"limit":b,"unit":format!("{u:?}"),"name":op}));
+        d.checks.push(serde_json::json!({"kind":kind,"passed":true,"measured":a,"limit":b,"unit":format!("{u:?}"),"name":op}));
         Ok(())
     }
 }

@@ -1,82 +1,142 @@
 //! Numerical constructions specific to ACL, in sketch millimetres.
 use super::{Args, Diagnostic, Expr, Result, Vec2, point};
+use springrep::profile::{NamedSegment, Profile, region::Region};
 use std::f64::consts::{PI, TAU};
-pub(super) fn gear(a: &Args) -> Result<Vec<Vec2>> {
-    a.validate(1..=1, &["module", "shift", "backlash", "turn", "inside"])?;
+
+pub(super) fn gear(a: &Args, warnings: &mut Vec<String>) -> Result<Region> {
+    a.validate(
+        1..=1,
+        &[
+            "module",
+            "shift",
+            "backlash",
+            "turn",
+            "inside",
+            "pressure_angle",
+            "arcs",
+            "segments",
+        ],
+    )?;
     let teeth = a.pos[0].count()?;
     let module = a.get("module")?.positive()?;
     let shift = a.opt("shift").map(Expr::scalar).transpose()?.unwrap_or(0.);
     let backlash = a.length("backlash", 0.)?;
-    if !(3..=128).contains(&teeth) {
-        return Err(Diagnostic::new("expected 3 to 128 gear teeth"));
-    }
+    let pressure = a
+        .opt("pressure_angle")
+        .map(Expr::angle)
+        .transpose()?
+        .unwrap_or(20_f64.to_radians());
     let inside = a.flag("inside")?;
-    if inside && shift != 0. {
-        return Err(Diagnostic::new(
-            "profile shift on an internal gear is unsupported",
-        ));
+    let arcs = a.flag("arcs")?;
+    let steps = a.opt("segments").map(Expr::count).transpose()?.unwrap_or(4);
+    let invalid = || Diagnostic::new("invalid gear dimensions");
+    if !(3..=128).contains(&teeth)
+        || steps > 32
+        || teeth * (steps + 2) * 2 > 4096
+        || !(0. < pressure && pressure < PI / 2.)
+        || backlash < 0.
+        || shift.abs() > 1.
+    {
+        return Err(invalid());
     }
-    shifted_gear(teeth, module, shift, backlash, inside)
-        .ok_or_else(|| Diagnostic::new("invalid gear dimensions"))
-}
-// Spur gear, 20 degree pressure angle, positive or negative profile shift.
-// Four chords per flank in roll-angle space, as observed in a ShapeKit export.
-// No claim about a hob, the root fillet or meshing under load.
-fn shifted_gear(
-    teeth: usize,
-    module: f64,
-    shift: f64,
-    backlash: f64,
-    inside: bool,
-) -> Option<Vec<Vec2>> {
     let n = teeth as f64;
-    let pressure = 20_f64.to_radians();
     let radius = n * module / 2.;
-    // An internal profile is the cutter for the space between teeth.
-    // Backlash widens that space. Its outer radius reaches the dedendum.
-    let (root, tip) = if inside {
-        (radius - module, radius + 1.25 * module)
-    } else {
-        (
-            radius + module * (shift - 1.25),
-            radius + module * (1. + shift),
-        )
-    };
+    // The inside profile is a space cutter. Positive shift raises both radii.
+    // The specified transverse backlash opens a space and narrows a tooth.
+    let (dedendum, addendum) = if inside { (1., 1.25) } else { (1.25, 1.) };
+    let root = radius + module * (shift - dedendum);
+    let tip = radius + module * (shift + addendum);
     let base = radius * pressure.cos();
-    if root <= 0. || tip <= base || backlash < 0. || shift.abs() > 1. || (inside && root < base) {
-        return None;
+    if root <= 0. || tip <= base || (inside && root < base) {
+        return Err(invalid());
     }
-    let backlash = if inside { -backlash } else { backlash };
-    let half =
-        (PI / 2. + 2. * shift * pressure.tan() - backlash / module) / n + pressure.tan() - pressure;
+    let relief = if inside { backlash } else { -backlash };
     let roll = |r: f64| ((r / base).powi(2) - 1.).max(0.).sqrt();
-    let angle = |u: f64| half - u + u.atan();
     let (lo, hi) = (roll(root), roll(tip));
+    // A chord intrudes into the tooth space. In roll coordinates the
+    // involute's normal acceleration is rb * u and the linear interpolation
+    // error is bounded by rb * max(u) * step² / 8. A rotation by epsilon
+    // adds rb * epsilon of normal relief. External teeth already lose
+    // material to chording, so only open the internal cutter.
+    let step = (hi - lo) / steps as f64;
+    let compensation = if inside && !arcs {
+        hi * step * step / 8.
+    } else {
+        0.
+    };
+    let half = (PI / 2. + 2. * shift * pressure.tan() + relief / module) / n + pressure.tan()
+        - pressure
+        + compensation;
+    let angle = |u: f64| half - u + u.atan();
     if angle(lo) >= PI / n || angle(hi) <= 0. {
-        return None;
+        return Err(invalid());
     }
-    let mut outline = Vec::new();
+    let mut pts = Vec::new();
+    let mut curves = Vec::new();
+    let gap = TAU / n - 2. * angle(lo);
     for tooth in 0..teeth {
         let axis = TAU * tooth as f64 / n;
         for side in [-1., 1.] {
             let point = |r: f64, u: f64| {
                 let a = axis + side * angle(u);
-                [r * a.cos(), r * a.sin()]
+                Vec2::new(r * a.cos(), r * a.sin())
+            };
+            let involute = |u: f64| point(base * u.hypot(1.), u);
+            let station = |i: usize| {
+                let j = if side < 0. { i } else { steps - i };
+                lo + (hi - lo) * (j as f64 / steps as f64)
             };
             if root < base && side < 0. {
-                outline.push(point(root, lo));
+                if !arcs {
+                    pts.push(point(root, lo));
+                } else {
+                    curves.push(NamedSegment::line(point(root, lo), involute(lo), "root"));
+                }
             }
-            for i in 0..=4 {
-                let fraction = (if side < 0. { i } else { 4 - i }) as f64 / 4.;
-                let u = lo + (hi - lo) * fraction;
-                outline.push(point(base * u.hypot(1.), u));
+            for i in 0..=steps {
+                let u = station(i);
+                let p = involute(u);
+                if !arcs {
+                    pts.push(p);
+                } else if i < steps {
+                    let v = station(i + 1);
+                    let q = involute(v);
+                    let (c, _) = super::profile::through(p, involute((u + v) / 2.), q)?;
+                    let (x, y) = (p - c, q - c);
+                    let sweep = x.cross(y).atan2(x.dot(y));
+                    curves.push(NamedSegment::arc(
+                        c,
+                        x.norm(),
+                        x.y.atan2(x.x),
+                        sweep,
+                        "flank",
+                    ));
+                }
             }
             if root < base && side > 0. {
-                outline.push(point(root, lo));
+                if !arcs {
+                    pts.push(point(root, lo));
+                } else {
+                    curves.push(NamedSegment::line(involute(lo), point(root, lo), "root"));
+                }
+            }
+            if arcs {
+                curves.push(if side < 0. {
+                    NamedSegment::arc(Vec2::ZERO, tip, axis - angle(hi), 2. * angle(hi), "tip")
+                } else {
+                    NamedSegment::arc(Vec2::ZERO, root, axis + angle(lo), gap, "root")
+                });
             }
         }
     }
-    Some(outline.into_iter().map(|[x, y]| Vec2::new(x, y)).collect())
+    let method = if arcs { "fitted arcs" } else { "chords" };
+    let kind = if inside { "Internal" } else { "Spur" };
+    warnings.push(format!("{kind} gear uses {steps} {method} per involute flank. Check tooth thickness, undercut and backlash."));
+    if arcs {
+        Ok(Region::of(&Profile::outline(curves))?)
+    } else {
+        Ok(Region::polygon(&pts))
+    }
 }
 pub(super) fn stroke(a: &Args, warnings: &mut Vec<String>) -> Result<Vec<Vec2>> {
     a.validate(1..=1, &["width"])?;

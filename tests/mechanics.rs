@@ -204,14 +204,24 @@ fn variable_pitch_and_profile_shift_produce_solids_and_disclose_approximations()
     }"#;
     let volume = |s: &str| compile(s, &Overrides::new()).unwrap().solid.volume_mm3();
     assert!(volume(ring) < volume(&ring.replace("0.05", "0")));
-    assert!(
-        compile(
-            &ring.replace("inside:true", "inside:true,shift:1"),
-            &Overrides::new()
-        )
-        .is_err()
+    assert!(volume(&ring.replace("inside:true", "inside:true,shift:0.25")) < volume(ring));
+    let arc = ring.replace(
+        "inside:true",
+        "inside:true,pressure_angle:22 deg,arcs:true,segments:3",
     );
+    let curved = compile(&arc, &Overrides::new()).unwrap();
+    assert!(curved.step().matches("CYLINDRICAL_SURFACE").count() > 80);
+    // Independent component volume from the published gripper STEP.
+    let reference = ring
+        .replace("d:50", "d:57.8")
+        .replace("40,module", "48,module")
+        .replace("0.05", "0.08,turn:3.75 deg")
+        .replace("p,3", "p,11");
+    close(volume(&reference), 8784.002534768);
     for src in [
+        ring.replace("inside:true", "inside:true,shift:-1"),
+        ring.replace("inside:true", "inside:true,segments:0"),
+        ring.replace("inside:true", "inside:true,pressure_angle:90 deg"),
         spring.replace("0.5, 1, 0.5", "0.5, 0, 0.5"),
         gear.replace("shift: 0.25", "shift: 0.25, extra: 12"),
         gear.replace("shift: 0.25", "shift: 0.25, shift: 0.2"),
@@ -234,7 +244,24 @@ fn external_thread_removes_material_and_rejects_unsupported_options() {
     let other = compile(&placed, &Overrides::new()).unwrap();
     close(other.solid.volume_mm3(), m.solid.volume_mm3());
     assert!(compile(&src.replace("shaft.top", "shaft.right"), &Overrides::new()).is_err());
+    let sized = src.replace("length: 5 mm", r#"length:5,class:"6g""#);
+    let tight = compile(&sized, &Overrides::new()).unwrap();
+    close(
+        tight.details.metadata["thread_geometry"]["teeth"]["major_mm"]
+            .as_f64()
+            .unwrap(),
+        7.972,
+    );
+    let tapered = compile(
+        &sized.replace("length:5", "length:5,runout:2"),
+        &Overrides::new(),
+    )
+    .unwrap();
+    assert!(tight.solid.volume_mm3() < m.solid.volume_mm3());
+    assert!(tapered.solid.volume_mm3() > tight.solid.volume_mm3());
     for replacement in [
+        r#"length:5,class:"6H""#,
+        "length:5,runout:4",
         "length: 20 mm",
         "length: 5 mm, unknown: 2",
         "length: 0 mm",
@@ -269,7 +296,19 @@ fn metric_holes_distinguish_drills_from_helical_flanks() {
             .iter()
             .any(|w| w.contains("Internal thread"))
     );
+    let blind = block.replace(r#""M12""#, r#""M6",modeled:true,class:"6H",runout:1.5"#);
+    let cut = compile(&blind, &Overrides::new()).unwrap();
+    assert!(
+        cut.solid.volume_mm3()
+            > compile(&blind.replace("1.5", "1"), &Overrides::new())
+                .unwrap()
+                .solid
+                .volume_mm3()
+    );
     for bad in [
+        blind.replace("6H", "6g"),
+        blind.replace("depth:3,", ""),
+        blind.replace("1.5", "2.5"),
         tapped.replace("M8×1", "M8x0"),
         tapped.replace("depth:3", "depth:0.2"),
         tapped.replace("modeled:true", "modeled:false"),

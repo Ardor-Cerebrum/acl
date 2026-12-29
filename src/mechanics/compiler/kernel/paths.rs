@@ -1,14 +1,12 @@
 //! Paths are computed from evaluated dimensions. They can be parameterized
 //! just like the rest of the feature tree.
-use super::{
-    Args, Brep, Diagnostic, Expr, Feature, Plane, Result, Sketch, Vec2, Vec3, axes, vector,
-};
+use super::{Args, Brep, Diagnostic, Expr, Plane, Result, Sketch, Vec2, Vec3, vector};
 use springrep::{
     geom::{BSpline, Curve},
-    profile::{Profile, Segment},
+    profile::Profile,
     sweep::{self, Helix, Leg},
 };
-use std::{collections::BTreeMap, f64::consts::TAU};
+use std::f64::consts::TAU;
 pub(super) fn hand(a: &Args) -> Result<f64> {
     match a.word("hand", "right")? {
         "left" => Ok(-1.),
@@ -16,7 +14,7 @@ pub(super) fn hand(a: &Args) -> Result<f64> {
         _ => Err(Diagnostic::new("unknown winding direction")),
     }
 }
-fn helix(pitch: f64, sign: f64) -> Helix {
+pub(super) fn helix(pitch: f64, sign: f64) -> Helix {
     Helix {
         origin: Vec3::ZERO,
         axis: Vec3::Z,
@@ -24,7 +22,7 @@ fn helix(pitch: f64, sign: f64) -> Helix {
         sign,
     }
 }
-fn turns(v: f64) -> Result<f64> {
+pub(super) fn turns(v: f64) -> Result<f64> {
     if v <= 0. || v > 100. {
         return Err(Diagnostic::new("invalid number of turns"));
     }
@@ -50,179 +48,6 @@ pub(super) fn screw(id: &str, sketch: &Sketch, e: &Expr) -> Result<Brep> {
         id,
     )?)
 }
-pub(super) fn thread(
-    id: &str,
-    a: &Args,
-    features: &BTreeMap<String, Feature>,
-    warnings: &mut Vec<String>,
-) -> Result<Brep> {
-    a.validate(1..=1, &["from", "pitch", "length", "hand"])?;
-    let stock = a.pos[0]
-        .name()?
-        .strip_suffix(".sides")
-        .ok_or_else(|| Diagnostic::new("expected cylinder.sides"))?;
-    let invalid = || Diagnostic::new("expected an end of the extruded cylinder");
-    let (sketch, height, cut) = features
-        .get(stock)
-        .and_then(|f| f.tool.as_ref())
-        .ok_or_else(invalid)?;
-    if *cut {
-        return Err(invalid());
-    }
-    let [profile] = sketch.profiles.as_slice() else {
-        return Err(invalid());
-    };
-    let [lp] = profile.loops.as_slice() else {
-        return Err(invalid());
-    };
-    let [seg] = lp.segments.as_slice() else {
-        return Err(invalid());
-    };
-    let Segment::Circle { center, radius, .. } = seg.segment else {
-        return Err(invalid());
-    };
-    let (_, cap) = a
-        .get("from")?
-        .name()?
-        .split_once('.')
-        .filter(|(name, _)| *name == stock)
-        .ok_or_else(invalid)?;
-    let plane = sketch.plane;
-    let start = plane.at(center.x, center.y);
-    let forward = plane.z * height.signum();
-    let end = match cap {
-        "start" => false,
-        "end" => true,
-        "top" | "bottom" | "front" | "back" | "left" | "right" => {
-            let dot = axes(cap, 0.)?.z.dot(forward);
-            if dot.abs() < 1. - 1e-9 {
-                return Err(invalid());
-            }
-            dot > 0.
-        }
-        _ => return Err(invalid()),
-    };
-    let axis = if end {
-        Plane::new(start, forward, plane.x)?
-    } else {
-        Plane::new(start + plane.z * *height, -forward, plane.x)?
-    };
-    let height = height.abs();
-    let pitch = a.get("pitch")?.positive()?;
-    let length = a.get("length")?.positive()?;
-    let depth = 17. * 3_f64.sqrt() * pitch / 48.;
-    if length > height || length < pitch / 2. || depth >= radius {
-        return Err(Diagnostic::new("invalid thread dimensions"));
-    }
-    let z = height - length + pitch * 7. / 16.;
-    let (outer, inner) = (radius + 0.05 * pitch, radius - depth);
-    let half_width = pitch * (7. / 16. + 0.05 / 3_f64.sqrt());
-    let cutter = flanks(z, (outer, half_width), (inner, pitch / 12.));
-    warnings.push(
-        "External thread uses a flat-root 60 degree helical cut without tolerance class or runout."
-            .into(),
-    );
-    groove(id, &axis, &cutter, pitch, length, hand(a)?)
-}
-
-fn flanks(z: f64, (outer, a): (f64, f64), (inner, b): (f64, f64)) -> Profile {
-    Profile::polygon(
-        &[
-            Vec2::new(outer, z - a),
-            Vec2::new(inner, z - b),
-            Vec2::new(inner, z + b),
-            Vec2::new(outer, z + a),
-        ],
-        &["flank"; 4],
-    )
-}
-
-fn groove(
-    id: &str,
-    axis: &Plane,
-    cutter: &Profile,
-    pitch: f64,
-    length: f64,
-    sign: f64,
-) -> Result<Brep> {
-    let mut tool = sweep::helix(
-        cutter,
-        &axes("xz", 0.)?,
-        &helix(pitch, sign),
-        turns(length / pitch)?,
-        id,
-    )?;
-    tool.transform(&axis.to_transform());
-    Ok(tool)
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct Metric {
-    pub major: f64,
-    pub pitch: f64,
-    pub drill: f64,
-}
-
-impl Metric {
-    pub fn parse(spec: &str) -> Result<Self> {
-        let (size, step) = spec
-            .split_once(['x', '×'])
-            .map_or((spec, None), |(size, step)| (size, Some(step)));
-        let invalid = || Diagnostic::new("unsupported metric thread designation");
-        let (major, coarse, drill) = match size {
-            "M1.6" => (1.6, 0.35, 1.25),
-            "M2" => (2., 0.4, 1.6),
-            "M2.5" => (2.5, 0.45, 2.05),
-            "M3" => (3., 0.5, 2.5),
-            "M4" => (4., 0.7, 3.3),
-            "M5" => (5., 0.8, 4.2),
-            "M6" => (6., 1., 5.),
-            "M8" => (8., 1.25, 6.8),
-            "M10" => (10., 1.5, 8.5),
-            "M12" => (12., 1.75, 10.2),
-            "M14" => (14., 2., 12.),
-            "M16" => (16., 2., 14.),
-            "M18" => (18., 2.5, 15.5),
-            "M20" => (20., 2.5, 17.5),
-            "M22" => (22., 2.5, 19.5),
-            "M24" => (24., 3., 21.),
-            _ => return Err(invalid()),
-        };
-        let pitch = match step {
-            None => coarse,
-            Some(s) => s.parse::<f64>().map_err(|_| invalid())?,
-        };
-        let drill = match (size, pitch) {
-            (_, p) if p == coarse => drill,
-            ("M6", 0.75) => 5.25,
-            ("M8", 1.) => 7.,
-            ("M10", 1.25) => 8.75,
-            ("M12", 1.5) => 10.5,
-            _ => return Err(invalid()),
-        };
-        Ok(Self {
-            major,
-            pitch,
-            drill,
-        })
-    }
-    pub fn minor(self) -> f64 {
-        self.major - 5. * 3_f64.sqrt() * self.pitch / 8.
-    }
-    pub fn tap(self, id: &str, axis: &Plane, depth: f64, sign: f64) -> Result<Brep> {
-        let p = self.pitch;
-        if depth < p {
-            return Err(Diagnostic::new("thread needs at least one pitch of depth"));
-        }
-        // The 60° flanks cross the basic minor diameter at ±3P/8.
-        // Extend slightly into the bore to give the boolean a clean overlap.
-        let (outer, inner) = (self.major / 2., self.minor() / 2. - 0.04 * p);
-        let (a, b) = (p / 16., p * (3. / 8. + 0.04 / 3_f64.sqrt()));
-        let cutter = flanks(-0.5 * p, (outer, a), (inner, b));
-        groove(id, axis, &cutter, p, depth, sign)
-    }
-}
-
 // Free tube ends have zero second derivative. Chord length sets the
 // parameter scale, so adding a long span need not tilt a distant port.
 fn tube_path(points: &[Vec3]) -> Result<BSpline> {

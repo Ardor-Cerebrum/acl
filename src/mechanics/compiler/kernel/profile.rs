@@ -171,6 +171,18 @@ fn slot(a: &Args) -> Result<Region> {
     Ok(Region::of(&path)?)
 }
 
+pub(super) fn through(p: Vec2, m: Vec2, q: Vec2) -> Result<(Vec2, f64)> {
+    let u = m - p;
+    let v = q - p;
+    let det = u.cross(v);
+    if det.abs() < 1e-12 || det.abs() < 1e-10 * u.norm() * v.norm() {
+        return Err(Diagnostic::new("collinear arc points"));
+    }
+    let sign = det.signum();
+    let center = p + (u.perp() * v.dot(v) - v.perp() * u.dot(u)) * (0.5 / det);
+    Ok((center, sign))
+}
+
 fn arc(p: Vec2, q: Vec2, b: &Args) -> Result<(Vec2, f64, f64)> {
     b.validate(1..=1, &["center", "radius", "way", "through"])?;
     let mut sign = match b.word("way", "ccw")? {
@@ -181,14 +193,9 @@ fn arc(p: Vec2, q: Vec2, b: &Args) -> Result<(Vec2, f64, f64)> {
     let c = if let Some(v) = b.opt("through") {
         b.validate(1..=1, &["through"])?;
         let m = point(v)?;
-        let u = m - p;
-        let v = q - p;
-        let det = u.cross(v);
-        if det.abs() < 1e-12 || det.abs() < 1e-10 * u.norm() * v.norm() {
-            return Err(Diagnostic::new("collinear arc points"));
-        }
-        sign = det.signum();
-        p + (u.perp() * v.dot(v) - v.perp() * u.dot(u)) * (0.5 / det)
+        let (c, orientation) = through(p, m, q)?;
+        sign = orientation;
+        c
     } else {
         match (b.opt("center"), b.opt("radius")) {
             (Some(c), None) => point(c)?,
@@ -698,18 +705,9 @@ impl SketchBuilder {
             "path" => path(a, w),
             "text" => font::text(a),
             "gear" => {
-                let vertices = outlines::gear(a)?;
-                w.push(if a.flag("inside")? {
-                    "Internal gear uses four chords per flank and widens the tooth space by the pitch-circle backlash. Check tooth thickness and fit."
-                } else {
-                    "Spur gear uses four chords per involute flank. Verify undercut and backlash."
-                }.into());
+                let region = outlines::gear(a, w)?;
                 let angle = a.opt("turn").map(Expr::angle).transpose()?.unwrap_or(0.);
-                Ok(map(
-                    polygon(vertices, None)?,
-                    |p| turn(p, Vec2::ZERO, angle),
-                    false,
-                ))
+                Ok(map(region, |p| turn(p, Vec2::ZERO, angle), false))
             }
             "stroke" if a.pos.len() > 1 => arc_stroke(a),
             "stroke" => polygon(outlines::stroke(a, w)?, None),

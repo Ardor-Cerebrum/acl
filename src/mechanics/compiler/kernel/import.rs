@@ -90,7 +90,7 @@ impl Geometry {
         let body = mesh::solid(&points, &tris)?;
         let g = Self {
             body,
-            groups: vec![],
+            ..Self::default()
         };
         g.measure()?;
         Ok(g)

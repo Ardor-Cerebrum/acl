@@ -11,6 +11,7 @@ mod profile;
 mod rim;
 mod sheet;
 mod surface;
+mod threads;
 use super::{Args, Details, Diagnostic, Expr, Frame, Result};
 use springrep::{
     math::{Aabb, Frame as Plane, Transform, Vec2, Vec3},
@@ -28,6 +29,7 @@ impl From<springrep::Error> for Diagnostic {
 pub(super) struct Geometry {
     body: Brep,
     groups: Vec<(String, Brep)>,
+    threads: Vec<threads::Thread>,
 }
 pub(super) struct Placement(Transform);
 impl Geometry {
@@ -113,6 +115,16 @@ impl Geometry {
         let mut matrix = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
         matrix[index][index] = -1.;
         self.body.transform_similar(matrix, Vec3::ZERO)?;
+        for thread in &mut self.threads {
+            let mirror = |v: Vec3| {
+                let mut p = v.to_array();
+                p[index] *= -1.;
+                Vec3::from_array(p)
+            };
+            let a = thread.axis;
+            thread.axis = Plane::new(mirror(a.origin), mirror(a.z), mirror(a.x))?;
+            thread.hand *= -1.;
+        }
         for frame in details
             .frames
             .values_mut()
@@ -128,6 +140,14 @@ impl Geometry {
         let mut body = self.body.clone();
         body.transform(&t.0);
         Self {
+            threads: self
+                .threads
+                .iter()
+                .map(|th| threads::Thread {
+                    axis: th.axis.transformed(&t.0),
+                    ..*th
+                })
+                .collect(),
             body,
             ..Self::default()
         }
@@ -139,9 +159,14 @@ impl Geometry {
         let mut result = Self::default();
         for (name, g) in placed {
             result.body.append(&g.body);
+            result.threads.extend(g.threads);
             result.groups.push((name, g.body));
         }
         Ok(result)
+    }
+    pub fn reach(&self, axis: &Frame) -> f64 {
+        let b = measure::bbox(&self.body);
+        b.center().dist(Vec3::from_array(axis.origin_mm)) + (b.max - b.min).norm() * 0.5
     }
     pub fn clearance(&self, b: &Self) -> Result<f64> {
         Ok(match overlap::between(&self.body, &b.body)? {
@@ -254,6 +279,9 @@ pub(super) struct Part {
     rounded_grid: Option<f64>,
     side_trim: Option<(Sketch, f64, Brep)>,
     lower_round: Option<f64>,
+    bends: Vec<sheet::Bend>,
+    blank: Option<Brep>,
+    threads: Vec<threads::Thread>,
     stopped_at: Option<usize>,
     pilot_sizes: BTreeMap<String, (f64, f64)>,
     drills: BTreeMap<String, Vec<Plane>>,
@@ -408,6 +436,7 @@ impl Part {
                 .solid
                 .ok_or_else(|| Diagnostic::new("part has no solid"))?,
             groups: vec![],
+            threads: self.threads,
         })
     }
 }
