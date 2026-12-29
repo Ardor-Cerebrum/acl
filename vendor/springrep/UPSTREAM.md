@@ -15,7 +15,7 @@ Review the changes and test the vendored source from the ACL root.
 
 ```sh
 git diff 10fc6d0 -- vendor/springrep/src
-cargo test --release --locked --manifest-path vendor/springrep/Cargo.toml --lib blend::
+cargo test --release --offline --manifest-path vendor/springrep/Cargo.toml --lib blend::
 cargo test --release --locked
 ```
 

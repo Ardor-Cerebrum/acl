@@ -38,13 +38,23 @@ The [project manifest](../tools/partdown3-projects.json) adds 294 sources from e
 
 `info` constructs and measures the model. The export column requires both STEP and STL output and an independent integration of the STL triangle volume. STEP readback is a separate test. None of these figures gives a percentage of the language supported.
 
+### SpringRep update
+
+With [SpringRep at cc3d43a](../vendor/springrep/UPSTREAM.md), 377 of 389 parts and 15 of 16 assemblies exported at their default positions. All 392 passed STEP readback and STL volume checks. Of these, 39 emitted warnings. The same 13 inputs failed as in [ACL at f8c232c](https://github.com/Ardor-Cerebrum/acl/commit/f8c232c15fc7e516ebc25a0314d653ac508591e2).
+
+On macOS arm64, 390 models produced byte-identical STEP and STL files across the two builds. Only `3/ekor.part` and `3/main.asm` changed. Both retained their solid counts and extents, with absolute volume changes below 0.0000001 mm³. Building those two models with the new kernel and the previous ACL code reproduced the new files byte for byte.
+
+The gauge's alternate pose and all four robot poses passed both export checks. The two poses of `0/main.asm` failed on the same invalid meshes as its default. Separately, all 16 files under `examples/` and both named assembly poses passed both checks.
+
+### Published models and numeric checks
+
 - The [94 community pilot cases](https://github.com/pzfreo/partdown-conformance/tree/519df1871859f841778da10e022df07e566f4578/pilots/v3) passed Open Cascade STEP readback and STL checks. All 67 cases with numerical controls passed volume checks at 0.00001 relative or 0.00001 mm³ absolute tolerance. For 30 cases with centroid targets the distance was below 0.001 mm. The other 27 cases test construction and export consistency only.
 - All 17 [RAVEN-AMPS sources](https://github.com/HermiTech-L3C/RAVEN-AMPS/tree/55382f33c08f02253f73a452b16b0f205963dd6b/cad) passed readback. All 13 available comparisons passed, including the 30-solid assembly. Summed volume differs by about 0.003%. The front panel, rear panel and power key have measurable differences inside tolerance. No per-face identity is claimed.
 - The 49-solid [Mini-dog assembly](https://github.com/shlayb/Mini-dog-robot) also matches its published STEP under the stated criteria. Total volume differs by about 0.00062% and the centroid by 0.00037 mm. Across both manifests 34 of 35 publisher comparisons pass. A match checks the aggregate measures only.
 
 ### Nine parts and their parent assemblies
 
-With the previous ACL code and unmodified upstream SpringRep at `701a817`, only abdomen built among these nine parts. The remaining work involved both ACL and the [local kernel changes](../vendor/springrep/UPSTREAM.md). No input edits, hidden parts or substitutions of published STEP data are used.
+With the previous ACL code and unmodified upstream SpringRep at `701a817`, only abdomen built among these nine parts. The remaining work involved both ACL and the [blend fixes](../vendor/springrep/UPSTREAM.md) submitted in [SpringRep #1103](https://github.com/springcraft-ai/springrep/pull/1103). No input edits, hidden parts or substitutions of published STEP data are used.
 
 | Group | Parts that build | Assembly at default | Checks and limitations |
 | --- | --- | ---: | --- |
@@ -115,13 +125,14 @@ The complete comparison returns a nonzero status while any default build or comp
 python3 tools/projects.py ../projects --fetch --report ../info.json
 python3 tools/projects.py ../projects --mode exports --report ../exports.json
 python3 tools/mesh_witnesses.py ../projects
-../acl-check/bin/python tools/projects.py ../projects --mode readback --integration gauss --case 3/ekor.part --case 3/kaki.part --case 3/kepala.part --case 3/tutup.part --case 3/main.asm --case 4/front_band.part --case 4/rear_band.part --case 4/main.asm --case 6/mount.part --case 6/cap.part --case 6/main.asm --case 7/abdomen.part.txt --case 7/cap.part.txt --case 7/main.asm.txt --report ../nine-and-parents.json
 ../acl-check/bin/python tools/projects.py ../projects --mode readback --group 1 --group 2 --report ../controls.json
-../acl-check/bin/python tools/projects.py ../projects --mode readback --group 5 --report ../dispenser.json
-../acl-check/bin/python tools/projects.py ../projects --mode readback --group 4 --group 7 --case 7/arm.asm.txt --case 7/upper_arm.part.txt --case 7/egg.part.txt --case 4/dock.part --case 4/speaker_body.part --report ../focused.json
+../acl-check/bin/python tools/projects.py ../projects --mode readback --integration gauss --group 3 --group 4 --group 5 --group 6 --group 7 --report ../assemblies-and-parts.json
+../acl-check/bin/python tools/projects.py ../projects --mode readback --integration gauss --group 0 --report ../meshes.json
 ```
 
-The group numbers match the table. The optional `--integration gauss` selects adaptive Gauss integration for expensive trimmed surfaces. The default uses Gauss–Kronrod with knot subdivision. Both request 1e-7 relative error and apply the same readback thresholds. A case filter narrows evaluation while retaining sibling assets. All required files are hash-checked before evaluation. The tool exits nonzero if any selected case fails and saves the full diagnostics in the report. Use `--acl path/to/acl` to evaluate the same files with an earlier build.
+The group numbers match the table. Commands that include group 0 exit nonzero for the 13 rejected inputs. Each report retains the diagnostics. Use `--case 3/ekor.part` to select one source with its sibling assets or `--acl path/to/acl` to test a different build. The tool verifies all input hashes before evaluation.
+
+The optional `--integration gauss` selects adaptive Gauss integration for expensive trimmed surfaces. The default uses Gauss–Kronrod with knot subdivision. Both request 1e-7 relative error and apply the same readback thresholds.
 
 ### Optional compiler comparisons
 
