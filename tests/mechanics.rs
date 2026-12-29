@@ -235,3 +235,19 @@ fn assembly_failure_cannot_be_hidden_by_a_fit_name() {
     assert!(result.message.contains("no_collisions"), "{result}");
     assert!(result.message.contains("pair"), "{result}");
 }
+
+#[test]
+fn board_and_chip_envelope_enforce_lid_clearance() {
+    let path = Path::new("examples/pcb-fit/main.acl");
+    let at = |h, pose| compile_file(path, &Overrides::from([("lid_height".into(), h)]), pose);
+    let assembly = at(4., None).unwrap();
+    assert_eq!(assembly.solid.solids(), 3);
+    assert_eq!(
+        assembly.details.frames["chip.base"].origin_mm,
+        [7., 1., 1.6]
+    );
+    close(assembly.details.checks[0]["measured"].as_f64().unwrap(), 1.);
+    assert!(at(3.2, None).unwrap_err().message.contains("clearance"));
+    let open = at(3.2, Some("open")).unwrap();
+    close(open.details.checks[0]["measured"].as_f64().unwrap(), 15.2);
+}

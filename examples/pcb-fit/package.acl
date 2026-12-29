@@ -1,0 +1,11 @@
+acl 1
+module mechanics
+part "IC package envelope" {
+  bought
+  designation "Mechanical envelope only"
+  color "#252d33"
+  param height = 1.4 mm in 0.8..2 mm
+  sketch plan on xy { outline = rect(7 mm, 7 mm, corner: 0.25 mm) }
+  body = extrude(plan, height)
+  frame base = place(origin: [0,0,0], z: [0,0,1])
+}

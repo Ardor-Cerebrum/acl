@@ -1,0 +1,9 @@
+acl 1
+module mechanics
+part "Top cover" {
+  color "#8b99ae"
+  material "Aluminium"
+  sketch plan on xy { outline = rect(54 mm, 38 mm, corner: 3 mm) }
+  cover = extrude(plan, 2 mm)
+  frame underside = place(origin: [0,0,0], z: [0,0,1])
+}

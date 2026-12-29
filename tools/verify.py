@@ -60,7 +60,9 @@ def properties(shape):
     box = Bnd_Box()
     BRepBndLib.AddOptimal_s(shape, box)
     props = GProp_GProps()
-    error = BRepGProp.VolumePropertiesGK_s(shape, props, 1e-7, False, True)
+    # Integrate both volume and first moments over knot spans. Without
+    # CGFlag, CentreOfMass can return the reference point of the integration.
+    error = BRepGProp.VolumePropertiesGK_s(shape, props, 1e-7, False, True, True)
     if not 0 <= error < 0.0001:
         raise ValueError(f"volume integration failed ({error})")
     return {

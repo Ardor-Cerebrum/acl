@@ -45,6 +45,16 @@ part "Drilling jig" {
 - Use `-` for self-contained parts. Load projects from disk. Repeat `--set name=value` to override parameters in mm, degrees, grams or unitless numbers.
 - With `--json`, successes go to stdout. Errors go to stderr with a nonzero exit status. Some imported or expanded statements report coordinates in the translated document.
 
+## Check a board under a lid
+
+The [sensor assembly](examples/pcb-fit/main.acl) places a package on a 1.6 mm board and checks the gap beneath the lid. The package is a 3D envelope with no pin or electrical model. With the lid at 4 mm the clearance is 1 mm. Lowering it to 3.2 mm leaves just 0.2 mm and fails the required 0.5 mm clearance. Opening the lid adds 15 mm of travel.
+
+```sh
+./target/release/acl info examples/pcb-fit/main.acl --strict
+./target/release/acl info examples/pcb-fit/main.acl --pose open --strict
+./target/release/acl check examples/pcb-fit/main.acl --set lid_height=3.2  # expected failure
+```
+
 ## Embed in Rust
 
 ```rust
