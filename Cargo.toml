@@ -1,0 +1,20 @@
+[package]
+name = "ardor-cad-language"
+version = "0.1.0-dev"
+edition = "2024"
+rust-version = "1.93"
+description = "Ardor CAD Language — a native parametric solid compiler"
+repository = "https://github.com/Ardor-Cerebrum/acl"
+publish = false
+
+[lib]
+name = "ardor_cad"
+
+[[bin]]
+name = "acl"
+path = "src/main.rs"
+
+[dependencies]
+earcutr = "0.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

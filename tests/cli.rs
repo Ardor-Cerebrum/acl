@@ -1,0 +1,59 @@
+use serde_json::Value;
+use std::fs;
+use std::process::Command;
+
+fn acl() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_acl"))
+}
+
+#[test]
+fn info_is_machine_readable() {
+    let r = acl()
+        .args(["info", "examples/jig.acl", "--set", "pitch=24", "--json"])
+        .output()
+        .unwrap();
+    assert!(r.status.success());
+    let report: Value = serde_json::from_slice(&r.stdout).unwrap();
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["size_mm"][0], 38.);
+    assert_eq!(report["holes"], 2);
+}
+
+#[test]
+fn check_reports_errors_on_stderr() {
+    let r = acl()
+        .args(["check", "examples/washer.part", "--json", "--set", "bore=0"])
+        .output()
+        .unwrap();
+    assert!(!r.status.success());
+    assert!(r.stdout.is_empty());
+    let report: Value = serde_json::from_slice(&r.stderr).unwrap();
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["error"]["line"], 4);
+    assert_eq!(report["error"]["file"], "examples/washer.part");
+}
+
+#[test]
+fn builds_do_not_clobber_existing_files_or_write_invalid_parts() {
+    let dir = std::env::temp_dir().join(format!("acl-test-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    for ext in ["stl", "step"] {
+        let path = dir.join(format!("example.{ext}"));
+        let build = |value: &str| {
+            acl()
+                .args(["build", "examples/pad.acl", "--set", value, "-o"])
+                .arg(&path)
+                .output()
+                .unwrap()
+        };
+        assert!(!build("width=2").status.success());
+        assert!(!path.exists());
+        assert!(build("width=30").status.success());
+        let bytes = fs::read(&path).unwrap();
+        assert!(bytes.len() > 84);
+        assert!(!build("width=42").status.success());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        fs::remove_file(path).unwrap();
+    }
+    fs::remove_dir(dir).unwrap();
+}

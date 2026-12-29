@@ -1,0 +1,6 @@
+acl 1
+part "Pad" {
+  param width = 24 mm in 12..50 mm
+  sketch plan on xy { outline = rect(width, 12 mm) }
+  body = extrude(plan, 4 mm)
+}

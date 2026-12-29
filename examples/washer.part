@@ -1,0 +1,9 @@
+partdown 3
+part "Washer" {
+  param outer = 2 cm in 1..4 cm
+  param bore = 6 mm in 3..9 mm
+  param thickness = 2 mm in 1..5 mm
+  sketch plan on xy { rim = circle(d: outer) }
+  blank = extrude(plan, thickness, both: true)
+  hole1 = hole(blank.top, at: [0, 0], d: bore)
+}

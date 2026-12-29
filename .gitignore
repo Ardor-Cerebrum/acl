@@ -1,0 +1,7 @@
+/target/
+*.stl
+*.step
+*.stp
+.DS_Store
+.env
+.env.*

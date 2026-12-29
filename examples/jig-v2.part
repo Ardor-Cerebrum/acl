@@ -1,0 +1,16 @@
+partdown 2
+part "Drilling jig" {
+  param pitch: length = 30 in 16..30 "Hole spacing"
+  param margin: length = 7 in 5..14 "Edge offset"
+  param width: length = 18 in 14..32 "Width"
+  param height: length = 6 in 3..12 "Thickness"
+  param dia: length = 5 in 2..8 "Drill diameter"
+
+  let span = pitch + 2 * margin
+  let holes = [[-pitch / 2, 0], [pitch / 2, 0]]
+  sketch plan on xy {
+    outline = rect(span, width, corner: 2)
+  }
+  plate = extrude(plan, height)
+  bores = hole(plate.top, at: holes, d: dia)
+}

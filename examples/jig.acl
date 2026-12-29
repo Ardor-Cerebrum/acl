@@ -1,0 +1,17 @@
+acl 1
+part "Drilling jig" {
+  material "Aluminium"
+  param pitch = 30 mm in 16..30 mm "Hole spacing"
+  param margin = 7 mm in 5..14 mm "Edge offset"
+  param width = 18 mm in 14..32 mm
+  param height = 6 mm in 3..12 mm
+  param dia = 5 mm in 2..8 mm
+
+  let span = pitch + 2 * margin
+  let holes = [[-pitch / 2, 0], [pitch / 2, 0]]
+  sketch plan on xy {
+    outline = rect(span, width, corner: 2 mm)
+  }
+  plate = extrude(plan, height)
+  bores = hole(plate.top, at: holes, d: dia)
+}
