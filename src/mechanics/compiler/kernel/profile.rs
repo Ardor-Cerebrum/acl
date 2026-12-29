@@ -703,10 +703,8 @@ impl SketchBuilder {
 pub(super) fn sketch(
     items: Vec<(String, Expr)>,
     warnings: &mut Vec<String>,
-    reverse: bool,
 ) -> Result<Vec<Profile>> {
-    if !reverse
-        && let [(id, Expr::Call(k, a))] = items.as_slice()
+    if let [(id, Expr::Call(k, a))] = items.as_slice()
         && k == "path"
         && a.pos
             .iter()
@@ -718,8 +716,7 @@ pub(super) fn sketch(
         }
         return Ok(vec![Profile::outline(segments)]);
     }
-    if !reverse
-        && let [(id, Expr::Binary(op, left, right))] = items.as_slice()
+    if let [(id, Expr::Binary(op, left, right))] = items.as_slice()
         && op == "&"
         && let Expr::Call(k, a) = left.as_ref()
         && k == "ellipse"
@@ -757,10 +754,7 @@ pub(super) fn sketch(
         a.validate(2..=2, &["center"])?;
         let u = a.pos[0].positive()? * 0.5;
         let v = a.pos[1].positive()? * 0.5;
-        let mut center = center(a)?;
-        if reverse {
-            center.y = -center.y
-        }
+        let center = center(a)?;
         let mut p = Profile::circle(center, u * 2.);
         if (u - v).abs() > 1e-10 {
             p.loops[0].segments[0].segment = springrep::profile::Segment::Ellipse {
@@ -824,10 +818,5 @@ pub(super) fn sketch(
         return Err(Diagnostic::new("empty sketch result"));
     }
     r.check_simple()?;
-    let r = if reverse {
-        map(r, |v| Vec2::new(v.x, -v.y), true)
-    } else {
-        r
-    };
     Ok(r.profiles()?)
 }

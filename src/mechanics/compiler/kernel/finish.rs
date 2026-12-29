@@ -7,7 +7,7 @@ use springrep::{
 };
 use std::collections::BTreeSet;
 
-fn distance_to(b: &Brep, f: FaceId, p: Vec3) -> Result<f64> {
+pub(super) fn distance_to(b: &Brep, f: FaceId, p: Vec3) -> Result<f64> {
     Ok(distance::Nearest::of(b, &distance::Selection::face(f))?
         .to(p)?
         .distance)
@@ -98,7 +98,13 @@ impl Part {
         };
         self.select(selectors)
     }
-    pub(super) fn finish_edges(&self, id: &str, kind: &str, a: &Args) -> Result<Brep> {
+    pub(super) fn finish_edges(
+        &mut self,
+        id: &str,
+        kind: &str,
+        a: &Args,
+        details: &mut super::Details,
+    ) -> Result<Brep> {
         let body = self.body()?;
         if kind == "chamfer"
             && let Expr::List(v) = &a.pos[1]
@@ -121,13 +127,49 @@ impl Part {
         let edges = self.edge_set(&a.pos[0])?;
         let distance = a.pos[1].positive()?;
         Ok(if kind == "chamfer" {
-            blend::chamfer_edges(body, &edges, distance, id)?
+            match blend::chamfer_edges(body, &edges, distance, id) {
+                Ok(s) => s,
+                Err(e) => {
+                    if let Ok(s) = super::rim::chamfer_rim(body, &edges, distance, id) {
+                        return Ok(s);
+                    }
+                    if !matches!(e, springrep::Error::Unsupported(_)) {
+                        return Err(e.into());
+                    }
+                    let s = super::rim::sectors(body, body.clone(), &edges, distance, false, id)
+                        .map_err(|_| e)?;
+                    details.warnings.push(format!("{id}: circular chamfers have square ends at the cylinder setback limits. Check the joints with adjacent blends."));
+                    s
+                }
+            }
         } else {
-            blend::fillet_edges(body, &edges, distance, id)?
+            let finished = match blend::fillet_edges(body, &edges, distance, id) {
+                Ok(s) => s,
+                Err(e @ springrep::Error::Unsupported(_)) => {
+                    if let Ok(s) = self.trimmed_round(body, &edges, distance, id) {
+                        details.warnings.push(format!("{id}: rounded the extended side profile and clipped it to the stock. Inspect the intersections with the end rounds."));
+                        return Ok(s);
+                    }
+                    let s = super::rim::stopped_round(body, &edges, distance, id).map_err(|_| e)?;
+                    details.warnings.push(format!("{id}: inside fillet stops at the ends of the selected straight edge. Check the flat ends against adjacent rounds."));
+                    s
+                }
+                Err(e) => return Err(e.into()),
+            };
+            if self.history.len() == 2 && !edges.is_empty() {
+                if self.grid_edges(body) == edges {
+                    self.rounded_grid = Some(distance);
+                } else if self.side_trim.is_some()
+                    && super::rim::bottom(body, &self.history[0]) == edges
+                {
+                    self.lower_round = Some(distance);
+                }
+            }
+            finished
         })
     }
-    pub(super) fn shell(&self, id: &str, a: &Args) -> Result<Brep> {
-        a.validate(0..=0, &["open", "wall"])?;
+    pub(super) fn shell(&self, id: &str, a: &Args, details: &mut super::Details) -> Result<Brep> {
+        a.validate(0..=0, &["open", "wall", "except"])?;
         let open = a
             .opt("open")
             .map(|e| self.faces(e))
@@ -136,6 +178,39 @@ impl Part {
         let faces: Vec<_> = open.into_iter().collect();
         let wall = a.get("wall")?.positive()?;
         let body = self.body()?;
+        if let Some(exceptions) = a.opt("except") {
+            // A removed face stays on its original plane as a cap on the cutter.
+            // The other surfaces retreat by the local wall thickness.
+            let mut offsets = std::collections::HashMap::new();
+            for entry in exceptions.list()? {
+                let [target, thickness] = entry.list()? else {
+                    return Err(Diagnostic::new(
+                        "expected [face, thickness] in shell except",
+                    ));
+                };
+                let thickness = thickness.positive()?;
+                for f in self.faces(target)? {
+                    if faces.contains(&f) || offsets.insert(f, -thickness).is_some() {
+                        return Err(Diagnostic::new("duplicate or open face in shell except"));
+                    }
+                }
+            }
+            if !offsets.is_empty() {
+                for face in body.face_ids().filter(|f| !faces.contains(f)) {
+                    offsets.entry(face).or_insert(-wall);
+                }
+                let mut inner = edit::offset_faces(body, &offsets)?;
+                inner.rename_faces(|_| [springrep::topo::FaceName::new(id, "inner")]);
+                return Ok(boolean::difference(body, &inner)?);
+            }
+        }
+        if let [open] = faces.as_slice()
+            && let Some(inner) = self.grid_cavity(id, *open, wall)?
+        {
+            let out = boolean::difference(body, &inner)?;
+            details.warnings.push("Rounded height-field shell uses a sampled inward normal offset. Check local wall thickness before manufacture.".into());
+            return Ok(out);
+        }
         match edit::shell(body, &faces, wall, edit::Wall::Inward, id) {
             Ok(stock) => Ok(stock),
             Err(err) => {

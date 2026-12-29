@@ -118,3 +118,102 @@ pub(crate) fn encode(solid: &Solid) -> Result<Vec<u8>, String> {
     }
     write_mesh(&vertices, &faces)
 }
+
+/// STL stores coordinates in binary32. A tiny edge of a curved patch can
+/// become a point in that representation. Contract only an existing edge
+/// with exactly equal endpoints. The link test prevents merging distinct
+/// shells, pinches and the disappearance of a tetrahedron. No other
+/// positions move. Recheck every triangle and oriented edge on output.
+#[cfg(feature = "brep")]
+pub(crate) fn write_quantized(
+    vertices: &[Vertex],
+    faces: &mut Vec<[usize; 3]>,
+) -> Result<Vec<u8>, String> {
+    use std::collections::BTreeSet;
+    let mut pairs = BTreeSet::new();
+    for &[i, j, k] in faces.iter() {
+        for (a, b) in [(i, j), (j, k), (k, i)] {
+            if vertices[a] == vertices[b] {
+                pairs.insert((a.min(b), a.max(b)));
+            }
+        }
+    }
+    if pairs.len() > 128 {
+        return Err(DEGENERATE.into());
+    }
+    for (a, b) in pairs {
+        if a == b {
+            return Err(DEGENERATE.into());
+        }
+        let mut adjacent = [BTreeSet::new(), BTreeSet::new()];
+        let mut links = [BTreeSet::new(), BTreeSet::new()];
+        let mut opposite = Vec::new();
+        for face in faces.iter() {
+            for (i, v) in [a, b].into_iter().enumerate() {
+                if let Some(at) = face.iter().position(|&n| n == v) {
+                    let (x, y) = (face[(at + 1) % 3], face[(at + 2) % 3]);
+                    adjacent[i].extend([x, y]);
+                    links[i].insert((x.min(y), x.max(y)));
+                }
+            }
+            if face.contains(&a) && face.contains(&b) {
+                opposite.push(*face.iter().find(|&&v| v != a && v != b).ok_or(DEGENERATE)?);
+            }
+        }
+        opposite.sort_unstable();
+        if opposite.len() != 2
+            || opposite[0] == opposite[1]
+            || !links[0].is_disjoint(&links[1])
+            || !adjacent[0].intersection(&adjacent[1]).eq(opposite.iter())
+        {
+            return Err(DEGENERATE.into());
+        }
+        faces.retain_mut(|face| {
+            if face.contains(&a) && face.contains(&b) {
+                return false;
+            }
+            for v in face {
+                if *v == b {
+                    *v = a;
+                }
+            }
+            true
+        });
+    }
+    write_mesh(vertices, faces)
+}
+
+#[cfg(all(test, feature = "brep"))]
+mod quantization {
+    use super::*;
+    #[test]
+    fn exact_edge_contraction_preserves_closed_shells() {
+        let p = [
+            [0., 0., 0.],
+            [1., 0., 0.],
+            [0., 1., 0.],
+            [0., 0., 1.],
+            [0., 0., 0.],
+        ];
+        let mut split = vec![
+            [0, 2, 4],
+            [4, 2, 1],
+            [0, 4, 3],
+            [4, 1, 3],
+            [0, 3, 2],
+            [1, 2, 3],
+        ];
+        let bytes = write_quantized(&p, &mut split).unwrap();
+        assert_eq!(bytes.len(), 84 + 4 * 50);
+        // Identical coordinates on an independent body stay independent.
+        let mut q = p.to_vec();
+        q.extend(p);
+        let mut both = split.clone();
+        both.extend(split.iter().map(|f| f.map(|i| i + p.len())));
+        assert_eq!(write_quantized(&q, &mut both).unwrap().len(), 84 + 8 * 50);
+        // A collapsed tetrahedron has no representable interior.
+        let mut flat = p;
+        flat[1] = flat[0];
+        assert!(write_quantized(&flat, &mut split).is_err());
+    }
+}

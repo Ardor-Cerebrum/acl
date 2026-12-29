@@ -38,6 +38,16 @@ impl Part {
                 samples.push(vector(e, false)?);
             }
         }
+        self.grid_tool(id, n, samples, nu, nv)
+    }
+    fn grid_tool(
+        &self,
+        id: &str,
+        n: Vec3,
+        mut samples: Vec<Vec3>,
+        nu: usize,
+        nv: usize,
+    ) -> Result<Brep> {
         let bounds = measure::bbox(self.body()?);
         let flat = |p: Vec3| p - n * p.dot(n);
         let o = flat(samples[0]);
@@ -153,5 +163,119 @@ impl Part {
             faces.push(patch(knots, &linear, len, 2, wall, "wall")?);
         }
         Ok(sew::sew(&faces, 1e-7, id)?)
+    }
+}
+
+use springrep::{
+    blend, boolean,
+    geom::Surface,
+    profile::region::Region,
+    sweep,
+    topo::{EdgeId, FaceId, FaceName},
+};
+
+impl Part {
+    pub(super) fn grid_edges(&self, b: &Brep) -> Vec<EdgeId> {
+        let surface = |f: FaceId| {
+            b.face(f)
+                .names
+                .iter()
+                .any(|n| n.feature == self.history[1] && n.face == "surface")
+        };
+        b.edge_ids()
+            .filter(|&e| {
+                b.edge_uses(e)
+                    .iter()
+                    .filter(|&&c| surface(b.coedge_face(c)))
+                    .count()
+                    == 1
+            })
+            .collect()
+    }
+
+    /// For a prism capped by a sampled surface and rounded around its entire
+    /// rim, the inner shape is the inset profile capped by a parallel surface
+    /// with the rolling radius reduced by the wall. Rebuild in that order to
+    /// avoid trying to move the seam curves of the individual blend patches.
+    pub(super) fn grid_cavity(&self, id: &str, open: FaceId, wall: f64) -> Result<Option<Brep>> {
+        let Some(radius) = self.rounded_grid else {
+            return Ok(None);
+        };
+        if self.history.len() != 3 || radius <= wall {
+            return Ok(None);
+        }
+        let b = self.body()?;
+        let (base, cap) = (&self.history[0], &self.history[1]);
+        let Some((sketch, h, false)) = self.features.get(base).and_then(|f| f.tool.as_ref()) else {
+            return Ok(None);
+        };
+        if !b.face(open).names.contains(&FaceName::new(base, "start"))
+            || sketch.profiles.len() != 1
+            || b.face_ids()
+                .any(|f| b.face(f).names.contains(&FaceName::new(base, "end")))
+        {
+            return Ok(None);
+        }
+        let mut grid = b
+            .face_ids()
+            .filter(|&f| b.face(f).names.contains(&FaceName::new(cap, "surface")));
+        let Some(f) = grid.next() else {
+            return Ok(None);
+        };
+        let Surface::Nurbs(s) = &b.face(f).surface else {
+            return Ok(None);
+        };
+        if grid.next().is_some() {
+            return Ok(None);
+        }
+        let dir = sketch.plane.z * h.signum();
+        let (u, v) = {
+            let flat = |p: Vec3| p - dir * p.dot(dir);
+            let o = s.eval(0., 0.);
+            (flat(s.eval(1., 0.) - o), flat(s.eval(0., 1.) - o))
+        };
+        if u.norm() <= 4. * wall || v.norm() <= 4. * wall || u.dot(v).abs() > 1e-6 {
+            return Ok(None);
+        }
+        const N: usize = 11;
+        let mut samples = Vec::with_capacity(N * N);
+        for i in 0..N {
+            for j in 0..N {
+                // Leave one wall of margin for the normal's lateral shift.
+                let at = |k: usize, d: Vec3| {
+                    let m = wall / d.norm();
+                    m + (1. - 2. * m) * k as f64 / (N - 1) as f64
+                };
+                let (a, c) = (at(i, u), at(j, v));
+                let target = s.eval(a, c);
+                let (mut x, mut y) = (a, c);
+                for step in 0..24 {
+                    let (p, dx, dy) = s.d1(x, y);
+                    let normal = axis(dx.cross(dy))?;
+                    let inward = p - normal * wall.copysign(normal.dot(dir));
+                    let error = target - inward;
+                    if (error - dir * error.dot(dir)).norm() < 1e-9 {
+                        samples.push(inward);
+                        break;
+                    }
+                    x += error.dot(u) / u.dot(u);
+                    y += error.dot(v) / v.dot(v);
+                    if step == 23 || !(0.0..=1.).contains(&x) || !(0.0..=1.).contains(&y) {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        let cutter = self.grid_tool(cap, dir, samples, N, N)?;
+        let inset = Region::of(&sketch.profiles[0])?.offset(-wall)?.profiles()?;
+        let [profile] = inset.as_slice() else {
+            return Ok(None);
+        };
+        let blank = sweep::extrude(profile, &sketch.plane, *h, base)?;
+        let clipped = boolean::difference(&blank, &cutter)?;
+        let edges = self.grid_edges(&clipped);
+        let mut inner = blend::fillet_edges(&clipped, &edges, radius - wall, "rim")?;
+        inner.rename_faces(|_| [FaceName::new(id, "inner")]);
+        Ok(Some(inner))
     }
 }

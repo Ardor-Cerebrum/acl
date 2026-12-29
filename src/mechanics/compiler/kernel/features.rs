@@ -19,11 +19,15 @@ fn stack(parts: Vec<Brep>) -> Result<Brep> {
     Ok(out)
 }
 fn caps(p: Plane, h: f64) -> Result<(Plane, Plane)> {
+    // Look at each cap from outside. A reversed vertical face keeps
+    // world up, so horizontal coordinates flip. The underside of an
+    // XY sketch keeps X, and its local Y points the other way.
+    let cap = |origin, normal: Vec3| {
+        let reverse = normal.dot(p.z) < 0. && p.y.z.abs() > 1. - 1e-9;
+        Plane::new(origin, normal, if reverse { -p.x } else { p.x })
+    };
     let z = p.z * h.signum();
-    Ok((
-        Plane::new(p.origin, -z, p.x)?,
-        Plane::new(p.origin + p.z * h, z, p.x)?,
-    ))
+    Ok((cap(p.origin, -z)?, cap(p.origin + p.z * h, z)?))
 }
 impl Part {
     pub(in crate::mechanics::compiler) fn import(&mut self, id: &str, g: Geometry) -> Result<()> {
@@ -180,7 +184,11 @@ impl Part {
                     .iter()
                     .map(|p| sweep::extrude(p, &s.plane, high - low, id))
                     .collect::<springrep::Result<Vec<_>>>()?;
-                let trimmed = boolean::intersection(self.body()?, &stack(tools)?)?;
+                let tool = stack(tools)?;
+                let trimmed = boolean::intersection(self.body()?, &tool)?;
+                if self.history.len() == 1 && s.profiles.len() == 1 {
+                    self.side_trim = Some((s.plane.z, tool));
+                }
                 if trimmed.solid_ids().next().is_none() {
                     return Err(Diagnostic::new("outside cut removed entire part"));
                 }
@@ -313,7 +321,7 @@ impl Part {
             "hole" => self.hole(id, a, d),
             "chamfer" | "fillet" => {
                 a.validate(2..=2, &["along"])?;
-                self.solid = Some(self.finish_edges(id, k, a)?);
+                self.solid = Some(self.finish_edges(id, k, a, d)?);
                 self.features.insert(
                     id.into(),
                     Feature {
@@ -325,7 +333,7 @@ impl Part {
                 Ok(())
             }
             "shell" => {
-                self.solid = Some(self.shell(id, a)?);
+                self.solid = Some(self.shell(id, a, d)?);
                 Ok(())
             }
             "draft" => {
@@ -392,13 +400,7 @@ impl Part {
             }
             vec![super::Vec2::new(local.x, local.y)]
         } else {
-            let mut locations = profile::locations(at)?;
-            if self.reverse_y(&a.pos[0]) {
-                for p in &mut locations {
-                    p.y = -p.y;
-                }
-            }
-            locations
+            profile::locations(at)?
         };
         if matches!(&a.pos[0],Expr::Call(k,_) if k.ends_with(".near")) {
             let face = self.face(&a.pos[0])?;
@@ -572,6 +574,10 @@ impl Part {
                 .names
                 .iter()
                 .any(|n| n.feature == id && !matches!(n.face.as_str(), "start" | "end")),
+            "floor" if matches!(self.features[id].tool, Some((_, _, true))) => face
+                .names
+                .iter()
+                .any(|n| n.feature == id && n.face == "end"),
             "start" | "end" => face
                 .names
                 .iter()

@@ -1,5 +1,6 @@
 //! Sole bridge to the B-rep library. Neither the parser nor the assembly
 //! solver knows about kernel handles, file formats or tessellation options.
+mod contact;
 mod features;
 mod finish;
 mod font;
@@ -7,6 +8,7 @@ mod import;
 mod outlines;
 mod paths;
 mod profile;
+mod rim;
 mod sheet;
 mod surface;
 use super::{Args, Details, Diagnostic, Expr, Frame, Result};
@@ -92,12 +94,35 @@ impl Geometry {
             .iter()
             .map(|v| v.to_array().map(|n| (n as f32) as f64))
             .collect::<Vec<_>>();
-        let faces = m
+        let mut faces = m
             .triangles
             .iter()
             .map(|t| t.map(|n| n as usize))
             .collect::<Vec<_>>();
-        crate::mesh::write_mesh(&points, &faces)
+        crate::mesh::write_quantized(&points, &mut faces)
+    }
+    /// Reflect a private copy. Keep the two declared frame axes and derive
+    /// the third from their cross product when solving a mate.
+    pub fn reflect(&mut self, plane: &str, details: &mut Details) -> Result<()> {
+        let index = match plane {
+            "yz" => 0,
+            "xz" => 1,
+            "xy" => 2,
+            _ => return Err(Diagnostic::new("expected xy, xz or yz as mirror plane")),
+        };
+        let mut matrix = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        matrix[index][index] = -1.;
+        self.body.transform_similar(matrix, Vec3::ZERO)?;
+        for frame in details
+            .frames
+            .values_mut()
+            .chain(details.frame_sets.values_mut().flatten())
+        {
+            frame.origin_mm[index] *= -1.;
+            frame.x[index] *= -1.;
+            frame.z[index] *= -1.;
+        }
+        Ok(())
     }
     pub fn placed(&self, t: &Placement) -> Self {
         let mut body = self.body.clone();
@@ -123,14 +148,6 @@ impl Geometry {
             overlap::Meeting::Shared(_) | overlap::Meeting::Touching => 0.,
             overlap::Meeting::Apart(d) => d,
         })
-    }
-    pub fn collides(&self, b: &Self) -> Result<bool> {
-        let a = overlap::Body::new(self.body.clone())?;
-        let b = overlap::Body::new(b.body.clone())?;
-        Ok(matches!(
-            overlap::overlap(&a, &b, &Transform::IDENTITY)?,
-            overlap::Overlap::Shared(_)
-        ))
     }
 }
 
@@ -234,27 +251,15 @@ pub(super) struct Part {
     additions: BTreeMap<String, Brep>,
     history: Vec<String>,
     revolution: Option<Args>,
+    rounded_grid: Option<f64>,
+    side_trim: Option<(Vec3, Brep)>,
+    lower_round: Option<f64>,
     pilot_sizes: BTreeMap<String, (f64, f64)>,
     drills: BTreeMap<String, Vec<Plane>>,
     features: BTreeMap<String, Feature>,
     solid: Option<Brep>,
 }
 impl Part {
-    // A cap keeps the sketch's coordinate labels when the drilling normal
-    // is reversed. Mirror local Y once when constructing a right-handed frame.
-    fn reverse_y(&self, e: &Expr) -> bool {
-        let key = match e {
-            Expr::Name(k) => k.as_str(),
-            Expr::Call(k, _) => k.strip_suffix(".near").unwrap_or(""),
-            _ => return false,
-        };
-        key.split_once('.').is_some_and(|(id, side)| {
-            self.features
-                .get(id)
-                .and_then(|v| v.tool.as_ref())
-                .is_some_and(|(_, h, _)| (side == "end" && *h < 0.) || (side == "start" && *h > 0.))
-        })
-    }
     fn plane(&self, e: &Expr) -> Result<Plane> {
         if let Expr::Name(id) = e {
             if let Some(f) = self.frames.get(id) {
@@ -370,18 +375,7 @@ impl Part {
             a.validate(1..=1, &["at", "x"])?;
             let f = self.plane(&a.pos[0])?;
             let at = a.opt("at").map(point).transpose()?.unwrap_or(Vec2::ZERO);
-            (
-                f.at(
-                    at.x,
-                    if self.reverse_y(&a.pos[0]) {
-                        -at.y
-                    } else {
-                        at.y
-                    },
-                ),
-                f.z,
-                f.x,
-            )
+            (f.at(at.x, at.y), f.z, f.x)
         };
         let x = a
             .opt("x")
@@ -397,9 +391,8 @@ impl Part {
         items: Vec<(String, Expr)>,
         warnings: &mut Vec<String>,
     ) -> Result<()> {
-        let reverse = self.reverse_y(plane);
         let plane = self.plane(plane)?;
-        let profiles = profile::sketch(items, warnings, reverse)?;
+        let profiles = profile::sketch(items, warnings)?;
         self.sketches.insert(id.into(), Sketch { plane, profiles });
         Ok(())
     }

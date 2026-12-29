@@ -35,7 +35,7 @@ fn coordinates(joints: &[(String, Expr)], pose: &Args) -> Result<BTreeMap<String
                 2..=2,
                 &[
                     "same_way", "limit", "at", "follows", "ratio", "offset", "angle", "gap",
-                    "offset_a",
+                    "offset_a", "motor",
                 ],
             )?;
             let u = match kind {
@@ -176,16 +176,41 @@ fn place(
     }
     Ok(placed)
 }
-fn collisions(placed: &BTreeMap<String, Geometry>) -> Result<Vec<String>> {
-    let mut pairs = Vec::new();
+type Threads = BTreeSet<(String, String)>;
+#[derive(Default)]
+struct Interferences {
+    pairs: Vec<String>,
+    engagements: Vec<serde_json::Value>,
+}
+fn collisions(placed: &BTreeMap<String, Geometry>, threads: &Threads) -> Result<Interferences> {
+    let mut result = Interferences::default();
+    let bodies = placed
+        .iter()
+        .map(|(id, g)| Ok((id, g.contact_body()?)))
+        .collect::<Result<BTreeMap<_, _>>>()?;
+    let owns = |key: &str, name: &str| {
+        key == name || name.split_once('[').is_some_and(|(base, _)| base == key)
+    };
     for (i, (name, g)) in placed.iter().enumerate() {
-        for (other, h) in placed.iter().skip(i + 1) {
-            if g.collides(h)? {
-                pairs.push(format!("({name}, {other})"))
+        'pair: for (other, h) in placed.iter().skip(i + 1) {
+            let shared = bodies[name].shared(&bodies[other])?;
+            if shared == 0. {
+                continue;
             }
+            for (bolt, pilot, fastener, recipient) in [(name, other, g, h), (other, name, h, g)] {
+                if threads.iter().any(|(a, b)| owns(a, bolt) && owns(b, pilot))
+                    && fastener.thread_contact(recipient, &bodies[pilot])?
+                {
+                    result
+                        .engagements
+                        .push(json!({"fastener":bolt,"recipient":pilot,"shared_mm3":shared}));
+                    continue 'pair;
+                }
+            }
+            result.pairs.push(format!("({name}, {other})"))
         }
     }
-    Ok(pairs)
+    Ok(result)
 }
 // Retain the joint graph of each subassembly. A parent pose can drive
 // independent child joints without mutating cached or sibling instances.
@@ -263,6 +288,21 @@ impl Plan {
         let (active, children) = split_pose(pose);
         let values = coordinates(&self.joints, &active)?;
         let mut posed = BTreeMap::new();
+        for (id, c) in components {
+            if let Some(plane) = &c.mirror {
+                let mut child = super::Design {
+                    geometry: c.design.geometry.clone(),
+                    details: Details {
+                        frames: c.design.details.frames.clone(),
+                        frame_sets: c.design.details.frame_sets.clone(),
+                        ..Details::default()
+                    },
+                    ..super::Design::default()
+                };
+                child.geometry.reflect(plane, &mut child.details)?;
+                posed.insert(id.clone(), child);
+            }
+        }
         for (id, args) in children {
             let m = components
                 .get(&id)
@@ -295,7 +335,7 @@ impl Plan {
         for id in &self.order {
             let c = &components[id];
             let d = posed.get(id).unwrap_or(&c.design);
-            parts.push(json!({"id":id,"file":c.file,"copies":c.copies,"nested":d.details.assembly,"frames":d.details.frames.keys().collect::<Vec<_>>() }));
+            parts.push(json!({"id":id,"file":c.file,"copies":c.copies,"mirror":c.mirror,"nested":d.details.assembly,"frames":d.details.frames.keys().collect::<Vec<_>>() }));
             if instances.len() + c.copies > 1024 {
                 return Err(Diagnostic::new("too many assembly instances"));
             }
@@ -378,8 +418,16 @@ impl Plan {
                     "unknown or multiply placed child '{owner}'"
                 )));
             }
+            let motor = a.opt("motor").map(Expr::name).transpose()?;
+            if let Some(m) = motor
+                && (kind != "revolute" || !instances.contains_key(m) || m == owner)
+            {
+                return Err(Diagnostic::new(
+                    "expected a separate motor component for a revolute joint",
+                ));
+            }
             let v = &values[id];
-            joints.push(json!({"name":id,"kind":kind,"parent":parent,"child":child,"angle_deg":v.angle,"travel_mm":v.travel}));
+            joints.push(json!({"name":id,"kind":kind,"parent":parent,"child":child,"angle_deg":v.angle,"motor":motor,"travel_mm":v.travel}));
         }
         let world = details.frames.clone();
         let placed = place(
@@ -390,6 +438,7 @@ impl Plan {
             &mut details.frames,
         )?;
         let mut relationships = BTreeMap::new();
+        let mut threads = Threads::new();
         for (name, e) in &self.fits {
             let (kind, a) = e.call()?;
             a.validate(
@@ -419,6 +468,7 @@ impl Plan {
                     json!({"kind":kind,"held":l,"holder":r,"interference_mm":a.get("by")?.positive()?})
                 }
                 "threaded" => {
+                    threads.insert((l.to_owned(), r.to_owned()));
                     let mut spec = json!({"kind":kind,"fastener":l,"recipient":r});
                     if let Some(pitch) = a.opt("pitch") {
                         spec["pitch_mm"] = json!(pitch.positive()?)
@@ -463,7 +513,7 @@ impl Plan {
                         return Err(Diagnostic::new("unknown assembly check"));
                     }
                     a.validate(0..=0, &["sweep"])?;
-                    let pairs = collisions(&placed)?;
+                    let Interferences { pairs, engagements } = collisions(&placed, &threads)?;
                     if !pairs.is_empty() {
                         let mut msg = format!(
                             "no_collisions failed: {} colliding pairs: {}",
@@ -522,7 +572,7 @@ impl Plan {
                                     &sampled,
                                     &mut world.clone(),
                                 )?;
-                                let hits = collisions(&sample)?;
+                                let hits = collisions(&sample, &threads)?.pairs;
                                 if !hits.is_empty() {
                                     return Err(Diagnostic::new(format!(
                                         "no_collisions failed at {name}={q} {}: {}",
@@ -534,13 +584,20 @@ impl Plan {
                             samples.insert(name, 21);
                         }
                     }
+                    if !engagements.is_empty() {
+                        details.warnings.push("Threaded fits account for interference confined to coaxial shank and pilot envelopes. Verify the thread form and material before manufacture.".into());
+                    }
                     let detail = if samples.is_empty() {
-                        "no component collisions detected"
+                        if engagements.is_empty() {
+                            "no component collisions detected"
+                        } else {
+                            "no collisions outside declared thread envelopes"
+                        }
                     } else {
                         details.warnings.push("Collision sweep samples each joint independently. Collisions between samples or during combined motion can be missed.".into());
                         "no component collisions at the selected pose and 21 samples per driver"
                     };
-                    details.checks.push(json!({"kind":k,"name":"no_collisions()","passed":true,"measured":null,"limit":null,"unit":null,"detail":detail,"samples":samples}));
+                    details.checks.push(json!({"kind":k,"name":"no_collisions()","passed":true,"measured":null,"limit":null,"unit":null,"detail":detail,"samples":samples,"thread_engagements":engagements}));
                 }
                 Ok(())
             };

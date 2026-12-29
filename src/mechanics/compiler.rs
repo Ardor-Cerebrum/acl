@@ -52,6 +52,7 @@ struct Component {
     file: String,
     design: Rc<Design>,
     copies: usize,
+    mirror: Option<String>,
 }
 
 pub(crate) fn build(
@@ -215,6 +216,16 @@ fn evaluate(
                     } else {
                         1
                     };
+                    let mirror = if asm && kind == "part" {
+                        settings
+                            .remove("mirror")
+                            .as_ref()
+                            .map(Expr::name)
+                            .transpose()?
+                            .map(str::to_owned)
+                    } else {
+                        None
+                    };
                     let child = project.load(file, kind == "assembly", &settings)?;
                     for (k, v) in &child.scope {
                         if !k.contains('.') && matches!(v, Expr::Num(..) | Expr::List(_)) {
@@ -232,6 +243,7 @@ fn evaluate(
                             design: child,
                             file: file.into(),
                             copies,
+                            mirror,
                         },
                     );
                 }

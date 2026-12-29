@@ -58,15 +58,15 @@ fn directed_chamfers_and_drafts_change_volume() {
 }
 
 #[test]
-fn reversed_cap_retains_coordinates_and_checks_witness() {
+fn reversed_vertical_cap_keeps_world_up_and_checks_witness() {
     let p = "sketch s on xz { blank=rect(32,15,center:[0,12]) } body=extrude(s,4,down:true)
         bores=hole(body.end.near([0,4,11]),at:[[4,7],[-6,14]],d:2)
         frame seats=axis(bores,at:body.end)";
     let m = part(p);
     close(m.solid.volume_mm3(), 32. * 15. * 4. - 8. * PI);
     let seats = &m.details.frame_sets["seats"];
-    assert_eq!(seats[0].origin_mm, [4., 4., 7.]);
-    assert_eq!(seats[1].origin_mm, [-6., 4., 14.]);
+    assert_eq!(seats[0].origin_mm, [-4., 4., 7.]);
+    assert_eq!(seats[1].origin_mm, [6., 4., 14.]);
     invalid(&p.replace("[0,4,11]", "[0,4,33]"));
     invalid(&p.replace("[-6,14]", "[-18,14]"));
 }
@@ -335,4 +335,165 @@ fn plot_has_a_local_variable_and_circular_spread_honours_margin() {
         screws=hole(block.top,at:spread(circle(d:10),margin:1,step:4),d:1)",
     );
     close(c.solid.volume_mm3(), 576. - 5. * PI);
+}
+
+#[test]
+fn drill_positions_use_outward_cap_axes() {
+    for (plane, centre, point, expected) in [
+        ("yz", "-12,7", "12,7", [0., -12., 7.]),
+        ("xz", "-12,7", "12,7", [-12., 0., 7.]),
+        ("xy", "12,-7", "12,7", [12., -7., 0.]),
+    ] {
+        let m = part(&format!(
+            "sketch s on {plane} {{ a=rect(8,8,center:[{centre}]) }}
+         b=extrude(s,4) hole_a=hole(b.start,at:[{point}],d:2)
+         frame axis_a=axis(hole_a,at:b.start)
+         frame surface=place(b.start,at:[{point}])"
+        ));
+        close(m.solid.volume_mm3(), 256. - 4. * PI);
+        for id in ["axis_a", "surface"] {
+            assert_eq!(m.details.frames[id].origin_mm, expected);
+        }
+    }
+    let m = part(
+        "sketch p on xy { b=rect(8,8,center:[2,10]) } base=extrude(p,4,down:true)
+          sketch s on base.end { bore=circle(d:2,center:[2,-10]) } drill=cut(s)",
+    );
+    close(m.solid.volume_mm3(), 256. - 4. * PI);
+}
+
+#[test]
+fn variable_shell_offsets_override_positive_surviving_walls_only() {
+    let base = "sketch p on xy { blank=rect(30,20) } b=extrude(p,10)";
+    let shell = |v: &str| format!("{base} h=shell(open:b.bottom,wall:2,except:[{v}])");
+    let s = part(&shell("[b.top,3]"));
+    close(s.solid.volume_mm3(), 6000. - 26. * 16. * 7.);
+    for v in [
+        "[b.top,-1]",
+        "[b.bottom,3]",
+        "[b.top,2],[b.top,3]",
+        "[b.top]",
+        "[b.missing,2]",
+        "[b.top,90 deg]",
+    ] {
+        invalid(&shell(v))
+    }
+}
+
+#[test]
+fn mirror_component_keeps_both_copies_and_revolute_drive_independent() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("piece.part"),
+        source(
+            "sketch p on xy { a=rect(4,6,center:[6,0]) }
+     b=extrude(p,4) h=hole(b.top,at:[[5,1],[7,-1]],d:1)
+     frame seats=axis(h,at:b.top)
+     frame origin=place(origin:[0,0,0],z:[0,0,1],x:[0,1,0])
+     frame pin=place(origin:[6,0,1],z:[1,0,0],x:[0,1,0])",
+        ),
+    )
+    .unwrap();
+    let entry = tmp.path().join("test.asm");
+    let base = r#"partdown 3 assembly "Sides" {
+        use drive=part("piece.part")
+        use limb=part("piece.part",mirror:yz)
+        joint turn=revolute(drive.origin,limb.origin,same_way:true,motor:drive,limit:-90..90 deg,at:0 deg)
+        pose raised=[turn:90 deg]
+        check no_collisions()
+    }"#;
+    let build = |s: &str, pose: Option<&str>| {
+        fs::write(&entry, s).unwrap();
+        compile_file(&entry, &Overrides::new(), pose)
+    };
+    let m = build(base, None).unwrap();
+    assert_eq!(m.details.frames["drive.pin"].origin_mm, [6., 0., 1.]);
+    assert_eq!(m.details.frames["limb.pin"].origin_mm, [-6., 0., 1.]);
+    assert_eq!(m.details.frames["limb.pin"].z, [-1., 0., 0.]);
+    assert_eq!(m.details.frames["limb.seats[1]"].origin_mm, [-7., -1., 4.]);
+    assert_eq!(m.details.metadata["joints"][0]["motor"], "drive");
+    close(m.solid.size_mm()[0], 16.);
+    let raised = build(base, Some("raised")).unwrap();
+    close(raised.solid.volume_mm3(), m.solid.volume_mm3());
+    close(raised.details.frames["limb.pin"].origin_mm[1], -6.);
+    assert!(build(&base.replace("motor:drive", "motor:missing"), None).is_err());
+    assert!(build(&base.replace("mirror:yz", "mirror:nope"), None).is_err());
+}
+
+#[test]
+fn thread_engagement_leaves_the_head_axis_and_bore_depth_checked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let body = "sketch a on xy { p=rect(20,20) } base=extrude(a,12)
+              tap=hole(base.top,at:[0,0],d:2.5,depth:8)
+              frame start=place(base.top,at:[0,0])";
+    let bolt = "sketch a on xy { p=circle(d:5) } head=extrude(a,2)
+              sketch b on xy { rod=circle(d:3) } shaft=extrude(b,6,down:true)
+              frame seat=place(origin:[0,0,0],z:[0,0,1])";
+    let asm = r#"partdown 3 assembly "Contact" {
+        use work=part("work.part")
+        use screw=part("bolt.part")
+        joint put=fixed(work.start,screw.seat,same_way:true)
+        fit threads=threaded(screw,work)
+        check no_collisions()
+    }"#;
+    let entry = tmp.path().join("check.asm");
+    let run = |p: &str, a: &str| {
+        fs::write(tmp.path().join("work.part"), source(p)).unwrap();
+        fs::write(tmp.path().join("bolt.part"), source(bolt)).unwrap();
+        fs::write(&entry, a).unwrap();
+        compile_file(&entry, &Overrides::new(), None)
+    };
+    let ok = run(body, asm).unwrap();
+    let hit = &ok.details.checks[0]["thread_engagements"][0];
+    close(
+        hit["shared_mm3"].as_f64().unwrap(),
+        PI * 6. * (1.5_f64.powi(2) - 1.25_f64.powi(2)),
+    );
+    close(
+        ok.solid.volume_mm3(),
+        4800. + PI * (2. * 2.5_f64.powi(2) + 6. * 1.5_f64.powi(2) - 8. * 1.25_f64.powi(2)),
+    );
+    for (p, a) in [
+        (
+            body.to_owned(),
+            asm.replace("fit threads=threaded(screw,work)", ""),
+        ),
+        (
+            body.replace("base.top,at:[0,0],d", "base.top,at:[0.2,0],d"),
+            asm.to_owned(),
+        ),
+        (body.replace("depth:8", "depth:4"), asm.to_owned()),
+        (body.replace("d:2.5", "d:1"), asm.to_owned()),
+        (
+            body.to_owned(),
+            asm.replace("same_way:true", "same_way:true,gap:-1"),
+        ),
+    ] {
+        let err = run(&p, &a).unwrap_err();
+        assert!(err.message.contains("no_collisions failed"), "{err}");
+    }
+}
+
+#[test]
+fn rounded_grid_shell_keeps_the_opening_and_scales_its_inner_fillet() {
+    // A constant height field provides an analytic control for the
+    // inward-normal resampling used on curved roofs.
+    let m=part("sketch s on xy { a=rect(34,28,corner:6) } stock=extrude(s,20)
+        let grid=plot(v,from:-1,to:1,count:3,at:plot(u,from:-1,to:1,count:3,at:[22 mm*u,21 mm*v,15 mm]))
+        surface=cut(surface:grid,toward:[0,0,1])
+        rim=fillet(edges(surface),3)
+        shell_a=shell(open:stock.bottom,wall:1)");
+    let solid = |w, h, r, z, d| {
+        part(&format!(
+            "sketch s on xy {{ a=rect({w},{h},corner:{r}) }}
+        a=extrude(s,{z}) rim=fillet(edges(a.top),{d})"
+        ))
+        .solid
+        .volume_mm3()
+    };
+    close(
+        m.solid.volume_mm3(),
+        solid(34, 28, 6, 15, 3) - solid(32, 26, 5, 14, 2),
+    );
+    assert_eq!(m.solid.solids(), 1);
 }
