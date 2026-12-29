@@ -1,22 +1,24 @@
 # SpringRep in ACL
 
-This is an in-tree fork of [springcraft-ai/springrep at 701a817](https://github.com/springcraft-ai/springrep/tree/701a81715b666a9ba2c40cef1ce7b8176f749517). Cargo resolves the local path. The version string 2.6.1 alone does not identify the source.
+The `src` tree matches [SpringRep commit cc3d43a](https://github.com/constantinef/springrep/tree/cc3d43ace10e411b6bb01ba08a7e87c3965218bd/src) from [upstream PR #1103](https://github.com/springcraft-ai/springrep/pull/1103). Cargo resolves the local path. The version string 2.6.1 alone does not identify the source.
 
 The unmodified import in ACL commit `10fc6d01344cc5e26f644a5f418398ee3078e79d` contains Cargo.toml, build.rs, the README, both licenses, src and tests/fixtures. Upstream code is available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). Retain the fixture notices when copying the tests.
 
-ACL carries local changes in two files.
+The PR changes two source files relative to the [upstream base at 701a817](https://github.com/springcraft-ai/springrep/tree/701a81715b666a9ba2c40cef1ce7b8176f749517).
 
 - `src/blend.rs` handles a change of both tangent supports and the end of a concave taper beside a tangent cylinder.
-- `src/blend/rolling.rs` rejects contacts beyond trimmed arcs, bounds the extra fitting span and can refit a short extension of a surface intersection. Both ends must agree with the requested vertices.
+- `src/blend/rolling.rs` checks the contact against the trimmed arc and limits the extra fitting span to the trim's faces. The intersection fitter refines short extensions using the original knots and checks both endpoints.
 
-The ACL compiler separately implements supported constructions for interrupted rims, local shell offsets and rounded sampled caps. No public fork or external geometry service is required.
+ACL handles interrupted rims, local shell offsets and rounded sampled caps separately. The build needs no remote kernel checkout or geometry service.
 
-To review local patches and run the relevant upstream tests from the ACL root, use
+Review the changes and test the vendored source from the ACL root.
 
 ```sh
 git diff 10fc6d0 -- vendor/springrep/src
-cargo test --release --manifest-path vendor/springrep/Cargo.toml --lib blend::
+cargo test --release --locked --manifest-path vendor/springrep/Cargo.toml --lib blend::
 cargo test --release --locked
 ```
 
-For updates, import the same paths from a pinned revision in a separate commit. Reapply only the fixes still needed and compare the [file evidence](../../docs/compatibility.md) before switching the pin.
+With the PR checkout at `../springrep`, compare the complete source tree using `git diff --no-index vendor/springrep/src ../springrep/src`. Its integration tests live in [tests/blends.rs](https://github.com/constantinef/springrep/blob/cc3d43ace10e411b6bb01ba08a7e87c3965218bd/tests/blends.rs).
+
+For updates, import the same paths from a pinned revision in a separate commit and compare the [file evidence](../../docs/compatibility.md) before switching the pin.

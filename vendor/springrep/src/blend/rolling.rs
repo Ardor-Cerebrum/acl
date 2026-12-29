@@ -3583,14 +3583,26 @@ impl Roll<'_> {
             out
         };
         let (back, fwd) = (reach(false), reach(true));
-        let g = |t: f64, guess: Option<Guess>| -> Result<(f64, Guess, [FaceId; 2])> {
+        let g = |t: f64, guess: Option<Guess>| -> Result<(f64, Section)> {
             let sec = self.raw_section(t, guess)?;
-            Ok((self.across(j, k, &sec)?, sec.guess(), sec.face))
+            Ok((self.across(j, k, &sec)?, sec))
         };
         // The offset of the ball on the surfaces of `faces`, whatever faces its feet lie in.
-        let on = |t: f64, guess: Guess, faces: [FaceId; 2]| -> Result<(f64, Guess)> {
+        let on = |t: f64, guess: Guess, faces: [FaceId; 2]| -> Result<(f64, Section)> {
             let sec = self.settled_on(Place::Raw(t), guess, Some(faces))?;
-            Ok((self.across(j, k, &sec)?, sec.guess()))
+            Ok((self.across(j, k, &sec)?, sec))
+        };
+        // A contact can cross the circle twice, first beyond the end of the junction arc.
+        let on_arc = |sec: &Section| -> Result<bool> {
+            let edge = self.body.edge(j.edge);
+            if !j.seam
+                && let Some(curve @ Curve::Circle(circle)) = &edge.curve
+            {
+                let t = nearest_param(curve, sec.contact[k], edge.range)?;
+                let eps = tol::param(circle.radius);
+                return Ok(t >= edge.range.0 - eps && t <= edge.range.1 + eps);
+            }
+            Ok(true)
         };
         // A contact that has come to the junction: past the edge of a face whose surface ends
         // there its foot stays on that edge, and the offset is nothing from there on.
@@ -3610,9 +3622,9 @@ impl Roll<'_> {
         for m in 0..=steps {
             let t = at - back + (back + fwd) * m as f64 / steps as f64;
             let before = guess;
-            let (mut d, mut c, mut faces) = g(t, guess)?;
-            if reached(d) && prev.is_none() {
-                return Ok(Some((t, c.centre)));
+            let (mut d, mut sec) = g(t, guess)?;
+            if reached(d) && prev.is_none() && on_arc(&sec)? {
+                return Ok(Some((t, sec.centre)));
             }
             if let Some((tp, dp, fp)) = prev {
                 // Near a junction two balls may stand at one place along the chain: the one on
@@ -3623,8 +3635,8 @@ impl Roll<'_> {
                 // contact there was on the junction's own face. Short of the junction still, it is
                 // the section there.
                 let held = (self.shape.ball() && !j.seam && fp[k] == j.before).then_some(fp);
-                let seek = |t: f64, from: Option<Guess>| -> Result<(f64, Guess)> {
-                    let (d, c, _) = g(t, from)?;
+                let seek = |t: f64, from: Option<Guess>| -> Result<(f64, Section)> {
+                    let (d, section) = g(t, from)?;
                     if reached(d)
                         && let (Some(f), Some(near)) = (held, from)
                     {
@@ -3636,12 +3648,12 @@ impl Roll<'_> {
                             _ => {}
                         }
                     }
-                    Ok((d, c))
+                    Ok((d, section))
                 };
                 if reached(d) {
                     let (own, near) = seek(t, before)?;
                     if !reached(own) {
-                        (d, c, faces) = (own, near, fp);
+                        (d, sec) = (own, near);
                     }
                 }
                 // Half a turn from the seam the offset jumps from half the period to less half
@@ -3666,36 +3678,22 @@ impl Roll<'_> {
                     let (mut lo, mut hi, mut from) = (tp, t, before);
                     for _ in 0..80 {
                         let mid = 0.5 * (lo + hi);
-                        let (gm, c) = seek(mid, from)?;
+                        let (gm, mid_section) = seek(mid, from)?;
                         if !reached(gm) && gm.signum() == dp.signum() {
-                            (lo, from) = (mid, Some(c));
+                            (lo, from) = (mid, Some(mid_section.guess()));
                         } else {
                             hi = mid;
                         }
                     }
                     let root = 0.5 * (lo + hi);
-                    let centre = seek(root, from)?.1.centre;
-                    // The extension of a round junction can meet the
-                    // trajectory first on the far side of the same circle.
-                    // Continue scanning for the crossing on its trimmed arc.
-                    let rim = self.body.edge(j.edge);
-                    if !j.seam
-                        && let Some(curve @ Curve::Circle(_)) = &rim.curve
-                        && let Ok(sec) = self.raw_section(root, from)
-                        && let Ok(param) = nearest_param(curve, sec.contact[k], rim.range)
-                        && (param < rim.range.0 - tol::ANGULAR
-                            || param > rim.range.1 + tol::ANGULAR)
-                    {
-                        guess = Some(c);
-                        prev = Some((t, d, faces));
-                        continue;
-                    } else {
-                        return Ok(Some((root, centre)));
+                    let (_, hit) = seek(root, from)?;
+                    if on_arc(&hit)? {
+                        return Ok(Some((root, hit.centre)));
                     }
                 }
             }
-            guess = Some(c);
-            prev = Some((t, d, faces));
+            guess = Some(sec.guess());
+            prev = Some((t, d, sec.face));
         }
         if wrapped {
             return Ok(None);
@@ -6448,6 +6446,44 @@ fn tolerant_near(
         })
 }
 
+/// An inside round can open an end face past an intersection edge. Keep the old
+/// knots to follow the same branch and let the fit refine the span to the contact.
+fn extend_intersection(
+    body: &Brep,
+    edge: EdgeId,
+    starts: bool,
+    contact: Point3,
+    reach: f64,
+) -> Option<(Curve, (f64, f64))> {
+    let e = body.edge(edge);
+    let curve @ Curve::Intersection(ic) = e.curve.as_ref()? else {
+        return None;
+    };
+    let (lo, hi) = e.range;
+    let (at, tangent) = curve.d1(if starts { lo } else { hi });
+    let step = if starts { at - contact } else { contact - at };
+    if step.dot(tangent) <= 0.0 || step.norm() >= 4.0 * reach {
+        return None;
+    }
+    let mut points = vec![body.vertex(e.start).point];
+    points.extend(curve.breakpoints(lo, hi).into_iter().map(|t| curve.eval(t)));
+    points.push(body.vertex(e.end).point);
+    if starts {
+        points.insert(0, contact);
+    } else {
+        points.push(contact);
+    }
+    let [a, b] = ic.surfaces.clone();
+    let fit = crate::geom::IntersectionCurve::fit(&points, a, b, false).ok()?;
+    let (u, v) = fit.approx.domain();
+    if fit.approx.eval(u).dist(points[0]) > tol::LINEAR
+        || fit.approx.eval(v).dist(points[points.len() - 1]) > tol::LINEAR
+    {
+        return None;
+    }
+    Some((Curve::Intersection(Box::new(fit)), (u, v)))
+}
+
 /// [`swept`], a ball's sections square to the centres' path where `spine`, else to the chain, and
 /// the chain run on past an open chain's ends as `past` says. Where `join`, the blend runs on
 /// through each tangent chain vertex it may ([`Stretch`]), and `joined` is set where `join` shaped
@@ -7383,23 +7419,26 @@ fn rolled(
             dropped_vertices.insert(far);
         }
     }
-    // A pocket's bevel can open the other wall past the tip. Search at most one
-    // turn of its periodic rim so the two contacts stay on the same turn.
-    let spline_reach = |s: &BSpline, (a, b): (f64, f64)| {
-        if convex
+    // How far the first edge of an end face can run on to a contact. Search at most
+    // one turn of a pocket's periodic rim so both contacts stay on the same turn.
+    let end_reach = |curve: &Curve, (a, b): (f64, f64)| {
+        let span = b - a;
+        if matches!(curve, Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_)) {
+            (a - span, b + span)
+        } else if let Curve::BSpline(s) = curve
+            && convex
             && past == Past::Curve
             && matches!(shape, Shape::Bevel { .. })
             && !shape.varies()
             && let Some(period) = s.period()
         {
-            let span = b - a;
             let extra = span.min((period - span).max(0.0) / 2.0);
             (a - extra, b + extra)
         } else {
             (a, b)
         }
     };
-    let mut extensions = BTreeMap::<EdgeId, (Curve, (f64, f64))>::new();
+    let mut extensions = BTreeMap::new();
     let mut trim_corners = BTreeMap::new();
     for (ti, e) in ends.iter().enumerate() {
         let mut found = Vec::with_capacity(2);
@@ -7434,13 +7473,10 @@ fn rolled(
                     break;
                 }
                 // The first edge's contact may lie past the vertex where the blend opens the face.
-                let span = x.range.1 - x.range.0;
-                let reach = match c {
-                    Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) if steps == 0 => {
-                        (x.range.0 - span, x.range.1 + span)
-                    }
-                    Curve::BSpline(s) if steps == 0 => spline_reach(s, x.range),
-                    _ => x.range,
+                let reach = if steps == 0 {
+                    end_reach(c, x.range)
+                } else {
+                    x.range
                 };
                 if let Ok(t) = nearest_param(c, p, reach) {
                     let inside = t >= x.range.0 - tol::LINEAR && t <= x.range.1 + tol::LINEAR;
@@ -7452,47 +7488,14 @@ fn rolled(
                         break;
                     }
                 }
-                // A concave blend opening the face may prolong an
-                // intersection edge. Refit the two original surfaces
-                // through the new endpoint, retaining the untouched
-                // end. Never extrapolate a spline outside its domain.
                 if steps == 0
                     && !convex
                     && !extensions.contains_key(&edge)
-                    && let Curve::Intersection(ic) = c
+                    && let Some(fit) = extend_intersection(body, edge, starts, p, shape.reach())
                 {
-                    let d = if starts { x.range.0 } else { x.range.1 };
-                    let (at, tangent) = c.d1(d);
-                    let dir = if starts { -tangent } else { tangent };
-                    let delta = p - at;
-                    if delta.dot(dir) > 0. && delta.norm() < 4. * shape.reach() {
-                        let (lo, hi) = x.range;
-                        let pts: Vec<_> = (0..=32)
-                            .map(|j| c.eval(lo + (hi - lo) * (j as f64 / 32.)))
-                            .collect();
-                        let run = (1..=24).map(|j| at + delta * (j as f64 / 24.));
-                        let line: Vec<_> = if starts {
-                            run.rev().chain(pts).collect()
-                        } else {
-                            pts.into_iter().chain(run).collect()
-                        };
-                        let [a, b] = &ic.surfaces;
-                        if let Ok(ic) =
-                            crate::geom::IntersectionCurve::fit(&line, a.clone(), b.clone(), false)
-                        {
-                            let limits = ic.approx.domain();
-                            let ends = [ic.approx.eval(limits.0), ic.approx.eval(limits.1)];
-                            if ends[usize::from(!starts)].dist(p) <= tol::LINEAR
-                                && ends[usize::from(starts)].dist(body.vertex(w).point)
-                                    <= tol::LINEAR
-                            {
-                                extensions
-                                    .insert(edge, (Curve::Intersection(Box::new(ic)), limits));
-                                found.push((edge, starts));
-                                break;
-                            }
-                        }
-                    }
+                    extensions.insert(edge, fit);
+                    found.push((edge, starts));
+                    break;
                 }
                 steps += 1;
                 let onward: Vec<EdgeId> = at_vertex(w).into_iter().filter(|&o| o != edge).collect();
@@ -7520,21 +7523,22 @@ fn rolled(
     // where its parameter runs much slower than length: where the section at its end folds back
     // or does not settle, the margin is taken as that length along the curve, at the chain's
     // speed there, where that is shorter, and halved until the section at its end settles
-    // without folding, its contacts where their faces' feet find them again, as the fit
-    // measures them.
+    // without folding, its contacts still on the trim's faces and where their feet find them again.
     let margin = |s: f64, link: usize, way: f64| {
-        // Fitting only needs a short continuation beyond the trim.
-        // Keep that continuation on the contacts of the trim itself.
-        let start = roll
+        let mut m = 0.25 * roll.radius;
+        if roll.past == Past::Straight {
+            return m;
+        }
+        let trim_faces = roll
             .section_at(roll.place_in(link, s), None)
             .ok()
-            .map(|p| p.face);
+            .map(|sec| sec.face);
         let settles = |m: f64| {
             let at = roll.place_in(link, s + way * m);
             let Ok(sec) = roll.section_at(at, None) else {
                 return false;
             };
-            if start.is_some_and(|fs| fs != sec.face) {
+            if trim_faces.is_some_and(|faces| faces != sec.face) {
                 return false;
             }
             let on = (0..2).all(|k| {
@@ -7543,7 +7547,6 @@ fn rolled(
             });
             on && matches!(roll.folds(at, &sec), Ok(false))
         };
-        let mut m = 0.25 * roll.radius;
         if settles(m) {
             return m;
         }
@@ -8387,7 +8390,7 @@ fn rolled(
             continue;
         }
         let x = body.edge(e);
-        let Some(c) = x.curve.clone() else {
+        let Some(c) = &x.curve else {
             let Some(w) = vmap[x.start.index()] else {
                 return unsupported("through a pole at a chain vertex");
             };
@@ -8396,18 +8399,13 @@ fn rolled(
             emap[e.index()] = Some(ne);
             continue;
         };
-        let (c, mut range) = extensions.remove(&e).unwrap_or((c, x.range));
+        let (c, mut range) = extensions
+            .remove(&e)
+            .unwrap_or_else(|| (c.clone(), x.range));
         let (mut na, mut nb) = (vmap[x.start.index()], vmap[x.end.index()]);
         if let Some(&[at_start, at_end]) = cut_at.get(&e) {
             // An edge may run on past its end to a contact, where the blend opens its face.
-            let span = x.range.1 - x.range.0;
-            let reach = match c {
-                Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => {
-                    (x.range.0 - span, x.range.1 + span)
-                }
-                Curve::BSpline(ref s) => spline_reach(s, x.range),
-                _ => range,
-            };
+            let reach = end_reach(&c, range);
             if let Some(p) = at_start {
                 range.0 = nearest_param(&c, p, reach)?;
                 na = Some(vertex_at(&mut out, p));
