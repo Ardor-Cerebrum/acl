@@ -31,7 +31,6 @@ def inputs(root, cases, fetch):
             raise ValueError(f"missing or changed input {path}")
 
 
-
 def measure(path):
     from OCP.BRepCheck import BRepCheck_Analyzer
     from OCP.IFSelect import IFSelect_RetDone

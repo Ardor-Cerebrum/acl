@@ -1,12 +1,12 @@
 # ACL · Ardor CAD Language
 
-ACL compiles a text description of a single part into a solid. The Rust library and the `acl` CLI run locally. Once built, the executable needs no installer, network connection, account or external CAD runtime.
+ACL describes physical designs as text. The first domain, **mechanics**, builds parametric parts and assemblies from ACL 1 and a [tested subset of Partdown 2 and 3](docs/compatibility.md). It runs locally as a Rust library or as the standalone `acl` executable. No Node.js, Python, hosted service or CAD installation is required at runtime.
 
-**Private prototype.** The current scope is flat stock, round stock, rounded corners and through holes. The parser also accepts a [documented subset of Partdown 2 and 3](docs/compatibility.md). This is an independent implementation.
+**Private prototype.** Complex operations use [PartUp](https://github.com/pzfreo/partup) and [SpringRep](https://github.com/pzfreo/springrep) at pinned revisions. The file-based tests include 111 inputs and 21 independent STEP comparisons. See the [observed differences](docs/compatibility.md) before using a model.
 
 ## Build a part
 
-Use Rust 1.93 or newer with Cargo. Run these commands from the repository root.
+Use current stable Rust and Cargo. The first build fetches pinned Git and registry dependencies. Run these commands from the repository root.
 
 ```sh
 cargo build --release --locked
@@ -29,15 +29,27 @@ part "Drilling jig" {
 }
 ```
 
-- `check` validates the program and analytic geometry. `info` also lists parameters.
-- `build` writes an analytic STEP solid (`.step` or `.stp`) or binary STL mesh (`.stl`). STL has additional precision and topology checks.
-- Use `-` for stdin. Repeat `--set name=value` to override multiple parameters. Lengths use mm.
-- With `--json`, successful reports go to stdout. Errors go to stderr with a nonzero exit status. Source diagnostics include a one-based line and column.
+## Inspect a moving assembly
+
+[Carriage](examples/slider/main.asm) loads a base and shuttle. It checks the clearance in the selected pose. Its two solids occupy 60 × 30 × 12 mm at rest and 60 × 30 × 32 mm when raised.
+
+```sh
+./target/release/acl info examples/slider/main.asm --json
+./target/release/acl build examples/slider/main.asm --pose raised --strict -o raised.step
+./target/release/acl build examples/slider/main.asm --strict -o rest.stl
+```
+
+- `check` compiles a design and enforces declared checks. `info` includes parameters, poses and check results. Use `--json` for frames, joints, materials, manufacturing routes, dependencies and warnings.
+- `build` writes STEP (`.step` or `.stp`) or binary STL (`.stl`). Existing files are protected. A failed design check blocks export.
+- `--strict` also blocks exports with compiler warnings. Read them when trying the [pinion](examples/pinion.acl), [spring](examples/spring.acl) and [stud](examples/stud.acl).
+- Use `-` for self-contained parts. Load projects from disk. Repeat `--set name=value` to override parameters in mm, degrees, grams or unitless numbers.
+- With `--json`, successes go to stdout. Errors go to stderr with a nonzero exit status. Some imported or expanded statements report coordinates in the translated document.
 
 ## Embed in Rust
 
 ```rust
-use ardor_cad::{compile, Overrides};
+use ardor_cad::{compile, compile_file, Overrides};
+use std::path::Path;
 
 let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/jig.acl"));
 let settings = Overrides::from([("pitch".into(), 24.0)]);
@@ -45,6 +57,10 @@ let part = compile(source, &settings).unwrap();
 assert_eq!(part.solid.size_mm(), [38.0, 18.0, 6.0]);
 let step: String = part.step();
 let stl: Vec<u8> = part.stl().unwrap();
+
+let main = Path::new("examples/slider/main.asm");
+let assembly = compile_file(main, &Overrides::new(), Some("raised")).unwrap();
+assert_eq!(assembly.solid.solids(), 2);
 ```
 
 See the [language reference](docs/language.md) for units, constraints and export details. The [compatibility matrix](docs/compatibility.md) distinguishes tested inputs from unsupported features.
@@ -57,6 +73,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-The compiler consumes UTF-8 data. It has no script evaluator, file imports or host callbacks. The CLI handles file access. The two exporters share the same validated profile, circular arcs and bore geometry.
+The [domain boundaries](docs/modules.md) separate the document header and diagnostics from mechanical construction. The file compiler stages reachable siblings in a temporary directory. The compiler has no script evaluator. Limit CPU and memory externally when processing untrusted geometry.
+
+The [file checker](tools/verify.py) can independently re-open STEP in Open Cascade. Python is optional for this test only. See [reproduction commands](docs/compatibility.md#reproduce-the-comparisons).
 
 Registry publication is disabled. MIT is the proposed license for a future public release. See [source provenance and release notes](docs/release.md).

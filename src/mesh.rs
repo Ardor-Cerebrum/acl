@@ -33,7 +33,7 @@ fn normal(a: Vertex, b: Vertex, c: Vertex) -> Result<Vertex, String> {
     let [u, v, w] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
     let n = [y * w - z * v, z * u - x * w, x * v - y * u];
     let length = n[0].hypot(n[1]).hypot(n[2]);
-    if length == 0. {
+    if !length.is_finite() || length == 0. {
         return Err("degenerate triangle at STL precision".into());
     }
     Ok(n.map(|a| a / length))
