@@ -23,7 +23,7 @@ base64 = { version = "0.22", optional = true }
 earcutr = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-springrep = { version = "=2.6.1", optional = true }
+springrep = { path = "vendor/springrep", optional = true }
 
 [dev-dependencies]
 tempfile = "3.23"

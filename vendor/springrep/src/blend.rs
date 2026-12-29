@@ -2621,6 +2621,18 @@ fn blend_settled(
                     ends[*j][ej] = End::Trim(cj);
                     continue;
                 }
+                // A swept profile can pass from plane to cylinder on one
+                // side at the very same station as plane to cone on the
+                // other. Test the tangents and both placed cap profiles
+                // before treating a four-face vertex as a saddle.
+                if sections[*i].convex == sections[*j].convex
+                    && continues(body, &picked, &sections, &outlines, (*i, ei), (*j, ej), v)
+                {
+                    joints.push((*i, *j));
+                    closes[*i][ei] = Some(strip::Close::Square);
+                    closes[*j][ej] = Some(strip::Close::Square);
+                    continue;
+                }
                 // Edges across a vertex from each other, sharing no face (a saddle's two convex
                 // edges), blend apart: each piece ends as if it met no other.
                 if !picked[*i]
@@ -2633,12 +2645,6 @@ fn blend_settled(
                         beyonds[k][end] =
                             run::beyond(body, &picked, &picked[k], &sections[k], &outlines[k], v);
                     }
-                    continue;
-                }
-                if continues(body, &picked, &sections, &outlines, (*i, ei), (*j, ej), v) {
-                    joints.push((*i, *j));
-                    closes[*i][ei] = Some(strip::Close::Square);
-                    closes[*j][ej] = Some(strip::Close::Square);
                     continue;
                 }
                 let walls = [(*i, *j), (*j, *i)]
@@ -6470,6 +6476,32 @@ fn wall_end(body: &Brep, pk: &Picked, o: &Outline, v: VertexId, spline: bool) ->
                 .any(|&g| boolean::same_domain(&body.face(f).surface, &body.face(g).surface))
         })
         .collect();
+    // A receding round buttress can end on two cylinders. The wall
+    // tangent to the support continues that support. It clips the fill
+    // where its width falls to zero. Ambiguous ends are still rejected.
+    let mut others = others;
+    if others.len() == 2
+        && others
+            .iter()
+            .all(|&f| matches!(body.face(f).surface, Surface::Cylinder(_)))
+        && run::convex(body, pk.coedges[0]) == Some(false)
+    {
+        let at = body.vertex(v).point;
+        let tangents: Vec<_> = others
+            .iter()
+            .copied()
+            .filter(|&f| {
+                matches!(body.face(f).surface, Surface::Cylinder(_))
+                    && pk
+                        .faces
+                        .iter()
+                        .any(|&g| tangent(outward(body, f, at), outward(body, g, at)))
+            })
+            .collect();
+        if tangents.len() == 1 {
+            others = tangents;
+        }
+    }
     let [f] = others.as_slice() else {
         return unsupported();
     };

@@ -6,3 +6,5 @@
 .env
 .env.*
 __pycache__/
+/vendor/springrep/target/
+/vendor/springrep/Cargo.lock
