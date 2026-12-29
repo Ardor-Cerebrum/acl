@@ -1,0 +1,7 @@
+acl 1
+module mechanics
+part "Return spring" {
+  material "Spring steel"
+  coil = tube(along: helix(d: 14 mm, turns: [0.5, 1, 0.5], pitch: [2 mm, 4 mm, 4 mm, 2 mm]), d: 1 mm)
+  frame seat = place(origin: [0,0,0], z: [0,0,1])
+}

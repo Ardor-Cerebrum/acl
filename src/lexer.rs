@@ -4,6 +4,7 @@ use crate::Diagnostic;
 pub(crate) struct Token<'a> {
     pub text: &'a str,
     pub line: usize,
+    pub start: usize,
     pub column: usize,
 }
 
@@ -20,10 +21,12 @@ impl Token<'_> {
 pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
     let mut result = Vec::new();
     let mut rest = source;
+    let mut closing = Vec::new();
     let (mut line, mut column) = (1, 1);
     if source.len() > 1024 * 1024 {
         return Err(Token {
             text: "",
+            start: source.len() - rest.len(),
             line,
             column,
         }
@@ -48,6 +51,7 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
         }
         let mut token = Token {
             text: "",
+            start: source.len() - rest.len(),
             line,
             column,
         };
@@ -78,7 +82,7 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
             }
         } else if rest.starts_with("..") {
             2
-        } else if "()[]{}+-*/,.:=".contains(first) {
+        } else if "()[]{}+-*/,.:=&<>!^%".contains(first) {
             1
         } else {
             return Err(token.error(format!("unexpected character {first:?}")));
@@ -87,12 +91,25 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
         if result.len() == 100_000 {
             return Err(token.error("too many tokens"));
         }
+        match token.text {
+            "(" => closing.push(")"),
+            "[" => closing.push("]"),
+            "{" => closing.push("}"),
+            ")" | "]" | "}" if closing.pop() != Some(token.text) => {
+                return Err(token.error("unmatched closing delimiter"));
+            }
+            _ => {}
+        }
+        if closing.len() > 96 {
+            return Err(token.error("delimiter nesting exceeds 96"));
+        }
         result.push(token);
         column += token.text.chars().count();
         rest = &rest[n..];
     }
     result.push(Token {
         text: "",
+        start: source.len() - rest.len(),
         line,
         column,
     });

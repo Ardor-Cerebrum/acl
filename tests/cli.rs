@@ -57,3 +57,48 @@ fn builds_do_not_clobber_existing_files_or_write_invalid_parts() {
     }
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn strict_mode_stops_before_writing_an_approximation() {
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("gear.step");
+    let r = acl()
+        .args(["build", "examples/pinion.acl", "--strict", "--json", "-o"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(!r.status.success());
+    let err: Value = serde_json::from_slice(&r.stderr).unwrap();
+    assert!(
+        err["error"]["warnings"]
+            .as_array()
+            .is_some_and(|v| !v.is_empty())
+    );
+    assert!(!out.exists());
+}
+
+#[test]
+fn strict_mode_exports_a_checked_assembly_pose() {
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("carriage.step");
+    let r = acl()
+        .args([
+            "build",
+            "examples/slider/main.asm",
+            "--strict",
+            "--json",
+            "--pose",
+            "raised",
+            "-o",
+        ])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{:?}", r.stderr);
+    let report: Value = serde_json::from_slice(&r.stdout).unwrap();
+    assert_eq!(report["module"], "mechanics");
+    assert_eq!(report["details"]["pose"], "raised");
+    assert_eq!(report["solids"], 2);
+    assert_eq!(report["size_mm"][2], 32.);
+    assert!(out.exists());
+}

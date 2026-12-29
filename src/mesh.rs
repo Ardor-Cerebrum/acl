@@ -39,7 +39,7 @@ fn normal(a: Vertex, b: Vertex, c: Vertex) -> Result<Vertex, String> {
     Ok(n.map(|a| a / length))
 }
 
-fn write_mesh(vertices: &[Vertex], faces: &[[usize; 3]]) -> Result<Vec<u8>, String> {
+pub(crate) fn write_mesh(vertices: &[Vertex], faces: &[[usize; 3]]) -> Result<Vec<u8>, String> {
     let mut edges = BTreeMap::new();
     let mut bytes = vec![0; 80];
     bytes.extend((faces.len() as u32).to_le_bytes());

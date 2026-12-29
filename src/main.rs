@@ -1,17 +1,18 @@
 #![forbid(unsafe_code)]
-use ardor_cad::{Overrides, compile};
+use ardor_cad::{Overrides, compile, compile_file};
 use serde_json::{Value, json};
 use std::env;
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
 const HELP: &str = "ACL • Ardor CAD Language
-  acl check FILE [--set NAME=VALUE] [--json]
-  acl info  FILE [--set NAME=VALUE] [--json]
-  acl build FILE -o OUTPUT.step|OUTPUT.stl [--set NAME=VALUE] [--json]
+  acl check FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
+  acl info  FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
+  acl build FILE -o OUTPUT.step|OUTPUT.stl [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
 
+Use --strict to treat warnings as errors.
 Repeat --set for more parameters. Length overrides are in mm.
 Use - to read source from stdin. Existing files are never replaced.";
 
@@ -37,8 +38,14 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     let input = args.next().ok_or_else(|| error("missing input file"))?;
     let mut overrides = Overrides::new();
     let mut output = None;
+    let mut pose = None;
+    let mut strict = false;
     while let Some(flag) = args.next() {
         match flag {
+            "--strict" if !strict => strict = true,
+            "--pose" if pose.is_none() => {
+                pose = Some(args.next().ok_or_else(|| error("expected pose name"))?);
+            }
             "--set" => {
                 let (name, value) = args
                     .next()
@@ -62,18 +69,25 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     if command == "build" && output.is_none() {
         return Err(error("build requires -o FILE.step or -o FILE.stl"));
     }
-    let mut source = String::new();
-    let reader: Box<dyn Read> = if input == "-" {
-        Box::new(std::io::stdin())
+    let model = if input == "-" {
+        if pose.is_some() {
+            return Err(error("pose requires a project file"));
+        }
+        let mut source = String::new();
+        std::io::stdin()
+            .take(1024 * 1024 + 1)
+            .read_to_string(&mut source)
+            .map_err(error)?;
+        compile(&source, &overrides)
     } else {
-        Box::new(File::open(input).map_err(|e| error(format!("{input}: {e}")))?)
-    };
-    reader
-        .take(1024 * 1024 + 1)
-        .read_to_string(&mut source)
-        .map_err(error)?;
-    let model = compile(&source, &overrides)
-        .map_err(|e| json!({"file":input,"line":e.line,"column":e.column,"message":e.message}))?;
+        compile_file(Path::new(input), &overrides, pose)
+    }
+    .map_err(|e| json!({"file":input,"line":e.line,"column":e.column,"message":e.message}))?;
+    if strict && !model.details.warnings.is_empty() {
+        return Err(
+            json!({"file":input, "message":model.details.warnings.join(" "), "warnings":model.details.warnings}),
+        );
+    }
     if let Some(path) = output {
         let ext = Path::new(path)
             .extension()
@@ -99,20 +113,37 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
             "{}",
             json!({
                 "ok":true, "title":model.title, "dialect":model.dialect, "material":model.material,
-                "size_mm":[x,y,z], "volume_mm3":volume, "holes":model.solid.hole_count(),
+                "size_mm":[x,y,z], "volume_mm3":volume, "holes":model.solid.drilled_holes(),
+                "module":model.domain,"solids":model.solid.solids(),"details":model.details,
                 "parameters":model.parameters, "output":output
             })
         );
     } else {
         println!(
-            "{} ({}) · {x} × {y} × {z} mm · {volume:.4} mm³ · holes: {}",
+            "{} ({}) · {x} × {y} × {z} mm · {volume:.4} mm³ · solids: {}",
             model.title,
             model.dialect,
-            model.solid.hole_count()
+            model.solid.solids()
         );
+        for warning in &model.details.warnings {
+            eprintln!("warning: {warning}");
+        }
         if command == "info" {
+            if !model.details.poses.is_empty() {
+                println!("  poses: {}", model.details.poses.join(", "));
+            }
+            for c in &model.details.checks {
+                if let Some(text) = c["detail"].as_str() {
+                    println!("  {text}");
+                }
+            }
             for p in &model.parameters {
-                let unit = if p.kind == "length" { " mm" } else { "" };
+                let unit = match p.kind.as_str() {
+                    "length" => " mm",
+                    "mass" => " g",
+                    "angle" => " deg",
+                    _ => "",
+                };
                 print!("  {} = {}{unit}", p.name, p.value);
                 if let Some([min, max]) = p.range {
                     print!("  [{min}..{max}]");

@@ -10,7 +10,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with:
@@ -22,3 +22,5 @@ jobs:
       - run: |
           target/release/acl build examples/jig.acl -o jig.step
           target/release/acl build examples/washer.part -o washer.stl
+          target/release/acl build examples/slider/main.asm --strict --pose raised -o carriage.step
+          target/release/acl build examples/slider/main.asm --strict -o carriage.stl

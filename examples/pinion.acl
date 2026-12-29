@@ -1,0 +1,11 @@
+acl 1
+module mechanics
+part "Drive pinion" {
+  param bore = 5 mm in 3..7 mm
+  sketch plan on xy {
+    profile = gear(14, module: 1 mm, shift: 0.25, backlash: 0.06 mm)
+  }
+  gear_body = extrude(plan, 6 mm)
+  bearing = hole(gear_body.top, at: [0,0], d: bore)
+  frame shaft = place(origin: [0,0,0], z: [0,0,1])
+}
