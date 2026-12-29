@@ -94,8 +94,11 @@ pub(crate) fn encode(solid: &Solid) -> Result<Vec<u8>, String> {
         );
     }
     let mut faces = Vec::new();
-    for tri in cap.chunks_exact(3) {
-        let (a, b, c) = (tri[0], tri[1], tri[2]);
+    let (triangles, remainder) = cap.as_chunks::<3>();
+    if !remainder.is_empty() {
+        return Err("incomplete cap triangle".into());
+    }
+    for &[a, b, c] in triangles {
         if normal(vertices[a], vertices[b], vertices[c])?[2] <= 0. {
             return Err("invalid cap orientation".into());
         }

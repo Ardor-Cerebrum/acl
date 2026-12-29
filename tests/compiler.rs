@@ -153,7 +153,7 @@ fn stl_volume(bytes: &[u8]) -> f64 {
     let count = u32::from_le_bytes(bytes[80..84].try_into().unwrap()) as usize;
     assert_eq!(bytes.len(), 84 + 50 * count);
     let mut v = 0.;
-    for face in bytes[84..].chunks_exact(50) {
+    for face in bytes[84..].as_chunks::<50>().0 {
         let n =
             |i: usize| f32::from_le_bytes(face[12 + 4 * i..16 + 4 * i].try_into().unwrap()) as f64;
         v += n(0) * (n(4) * n(8) - n(5) * n(7))
