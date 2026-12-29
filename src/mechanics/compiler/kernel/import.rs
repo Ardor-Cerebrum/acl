@@ -1,4 +1,6 @@
 //! Imported stock stays within the same file and geometry limits as native parts.
+mod repair;
+
 use super::{Args, Diagnostic, Expr, Geometry, Part, Result, Vec3, mesh, vector};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use springrep::edit::{Affine, affine};
@@ -74,7 +76,11 @@ fn vertices(data: &[u8]) -> Result<Vec<Vec3>> {
     Ok(points)
 }
 impl Geometry {
-    pub(in crate::mechanics::compiler) fn stl_stock(data: &[u8]) -> Result<Self> {
+    pub(in crate::mechanics::compiler) fn stl_stock(
+        data: &[u8],
+        file: &str,
+        warnings: &mut Vec<String>,
+    ) -> Result<Self> {
         let points = vertices(data)?;
         if points.is_empty()
             || points
@@ -87,9 +93,20 @@ impl Geometry {
             .step_by(3)
             .map(|i| [i, i + 1, i + 2])
             .collect::<Vec<_>>();
-        let body = mesh::solid(&points, &tris)?;
+        let body = match mesh::solid(&points, &tris) {
+            Ok(body) => body,
+            Err(err @ springrep::Error::InvalidResult(_)) => {
+                let repaired = repair::local(&points).ok_or(err)?;
+                warnings.push(format!(
+                    "Repaired STL self-intersections in '{file}' by moving {} vertices. Maximum displacement {:.6} mm, signed volume change {:+.3e}%. Verify the fit.",
+                    repaired.count, repaired.shift, repaired.volume_percent
+                ));
+                repaired.body
+            }
+            Err(err) => return Err(err.into()),
+        };
         let g = Self {
-            body,
+            body: body.into(),
             ..Self::default()
         };
         g.measure()?;
@@ -118,7 +135,7 @@ impl Part {
                 m: [[x, 0., 0.], [0., y, 0.], [0., 0., z]],
                 t: Vec3::new((1. - x) * o.x, (1. - y) * o.y, (1. - z) * o.z),
             };
-            g.body = affine(&g.body, &map)?;
+            g.body = affine(&g.body, &map)?.into();
         } else if a.opt("origin").is_some() {
             return Err(Diagnostic::new("origin requires scale"));
         }

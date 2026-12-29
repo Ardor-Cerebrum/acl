@@ -52,6 +52,14 @@ fn area_of_a_semi_circle_and_true_ellipse() {
     // The two equal chord lengths give y = 4 - x²/4 on [-4, 4].
     assert!((arch.solid.volume_mm3() - (64. / 3. - 2.)).abs() < 8. * 0.002);
     assert!(arch.details.warnings.iter().any(|w| w.contains("0.002 mm")));
+    // A quarter of this periodic cubic has x=4-6t²+2t³, y=6t-2t³.
+    // Integrating x dy and taking two quarters gives 24.4 mm².
+    let half = part(
+        "sketch p on xy { curve=spline([[4,0],[0,4],[-4,0],[0,-4]]) & rect(4,10,center:[2,0]) } b=extrude(p,1)",
+    );
+    assert!((half.solid.volume_mm3() - 24.4).abs() < 0.03);
+    assert!(half.details.warnings.iter().any(|w| w.contains("0.002 mm")));
+    invalid("sketch p on xy { a=spline([[0,0],[4,0]]) } b=extrude(p,1)");
     invalid("sketch p on xy { line=path([0,0],arc([5,0],through:[3,0])) } b=extrude(p,2)");
 }
 
@@ -240,6 +248,75 @@ fn stl_stock_loads_in_three_encodings_and_rejects_broken_meshes() {
         fs::write(&file, data).unwrap();
         assert!(read().is_err());
     }
+}
+
+#[test]
+fn stl_fold_repair_is_bounded_and_visible_in_strict_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("part.acl");
+    let input = dir.path().join("cap.stl");
+    let output = dir.path().join("strict.stl");
+    fs::write(&path, source(r#"b=import("cap.stl")"#)).unwrap();
+
+    // Split one cap triangle of the cylinder into three. The new vertex
+    // crosses a shared edge in the cap plane without opening the shell.
+    let prism = |offset: f64| {
+        use std::fmt::Write;
+        let mut stl = String::from("solid cap\n");
+        let mut face = |a: [f64; 3], b, c| {
+            stl.push_str("facet normal 0 0 0\nouter loop\n");
+            for [x, y, z] in [a, b, c] {
+                writeln!(stl, "vertex {x} {y} {z}").unwrap();
+            }
+            stl.push_str("endloop\nendfacet\n");
+        };
+        let ring = |i: usize, z: f64| {
+            let angle = (i % 96) as f64 * PI / 48.;
+            [10. * angle.cos(), 10. * angle.sin(), z]
+        };
+        let top = [0., 0., 2.];
+        for i in 0..96 {
+            let (a, b) = (ring(i, 0.), ring(i + 1, 0.));
+            let (c, d) = (ring(i, 2.), ring(i + 1, 2.));
+            face([0.; 3], b, a);
+            face(a, b, d);
+            face(a, d, c);
+            if i == 0 {
+                let p = [5., offset, 2.];
+                face(top, c, p);
+                face(c, d, p);
+                face(d, top, p);
+            } else {
+                face(top, c, d);
+            }
+        }
+        stl.push_str("endsolid cap");
+        stl.into_bytes()
+    };
+    let read = || compile_file(&path, &Overrides::new(), None);
+    fs::write(&input, prism(0.1)).unwrap();
+    let original = read().unwrap();
+    assert!(original.details.warnings.is_empty());
+    let folded = prism(-0.0001);
+    fs::write(&input, &folded).unwrap();
+    let repaired = read().unwrap();
+    assert_eq!(repaired.details.warnings.len(), 1);
+    assert!(repaired.details.warnings[0].contains("cap.stl"));
+    assert!((repaired.solid.volume_mm3() / original.solid.volume_mm3() - 1.).abs() < 0.001);
+    assert_eq!(original.stl().unwrap().len(), repaired.stl().unwrap().len());
+    let strict = std::process::Command::new(env!("CARGO_BIN_EXE_acl"))
+        .arg("build")
+        .arg(&path)
+        .args(["--strict", "-o"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(!strict.status.success() && !output.exists());
+    assert!(String::from_utf8_lossy(&strict.stderr).contains("Repaired STL"));
+    assert_eq!(fs::read(&input).unwrap(), folded);
+    // A fold that reaches across much of the cap must fail even in normal mode.
+    fs::write(&input, prism(-8.)).unwrap();
+    assert!(read().is_err());
 }
 
 #[test]

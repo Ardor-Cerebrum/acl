@@ -18,7 +18,7 @@ use springrep::{
     measure, mesh, overlap, step,
     topo::Brep,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 impl From<springrep::Error> for Diagnostic {
     fn from(e: springrep::Error) -> Self {
@@ -27,8 +27,8 @@ impl From<springrep::Error> for Diagnostic {
 }
 #[derive(Debug, Clone, Default)]
 pub(super) struct Geometry {
-    body: Brep,
-    groups: Vec<(String, Brep)>,
+    body: Arc<Brep>,
+    groups: Vec<(String, Arc<Brep>)>,
     threads: Vec<threads::Thread>,
 }
 pub(super) struct Placement(Transform);
@@ -39,21 +39,33 @@ impl Geometry {
             return Err(Diagnostic::new("incomplete STEP import"));
         }
         Ok(Self {
-            body: input.brep,
+            body: input.brep.into(),
             ..Self::default()
         })
     }
+    fn bodies(&self) -> impl Iterator<Item = &Brep> {
+        self.groups
+            .is_empty()
+            .then_some(self.body.as_ref())
+            .into_iter()
+            .chain(self.groups.iter().map(|(_, body)| body.as_ref()))
+    }
     pub fn measure(&self) -> Result<([f64; 3], f64, usize)> {
-        let n = self.body.solid_ids().count();
-        let b = measure::bbox(&self.body);
+        let mut b = Aabb::EMPTY;
+        let mut n = 0;
+        let mut v = 0.;
+        for body in self.bodies() {
+            b.union(&measure::bbox(body));
+            n += body.solid_ids().count();
+            v += measure::volume(body);
+        }
         let size = (b.max - b.min).to_array();
-        let v = measure::volume(&self.body);
         if n == 0 || !v.is_finite() || v <= 0. || size.iter().any(|x| !x.is_finite() || *x <= 0.) {
             return Err(Diagnostic::new("invalid solid measurements"));
         }
         Ok((size, v, n))
     }
-    pub fn step(&mut self, name: &str) -> Result<String> {
+    pub fn step(&self, name: &str) -> Result<String> {
         if self.groups.is_empty() {
             return Ok(step::write(&self.body, name)?);
         }
@@ -68,10 +80,7 @@ impl Geometry {
             .enumerate()
             .map(|(i, (id, _))| step::Instance::new(id, i, Transform::IDENTITY))
             .collect::<Vec<_>>();
-        let output = step::write_assembly(name, &parts, &instances)?;
-        // The joined body is sufficient for meshing after STEP export.
-        self.groups.clear();
-        Ok(output)
+        Ok(step::write_assembly(name, &parts, &instances)?)
     }
     pub fn stl(&self, size: [f64; 3]) -> std::result::Result<Vec<u8>, String> {
         let chord = (size.into_iter().fold(0., f64::max) / 5000.).clamp(0.0001, 0.05);
@@ -86,21 +95,22 @@ impl Geometry {
         })
     }
     fn tessellate(&self, chord: f64, angle: f64) -> std::result::Result<Vec<u8>, String> {
-        let m = mesh::tessellate(&self.body, &mesh::MeshOptions::new(chord, angle))
-            .map_err(|e| e.to_string())?;
-        if m.triangles.is_empty() || m.triangles.len() > 3_000_000 {
-            return Err("empty or excessive tessellation".into());
+        let mut points = Vec::new();
+        let mut faces = Vec::new();
+        let options = mesh::MeshOptions::new(chord, angle);
+        for body in self.bodies() {
+            let m = mesh::tessellate(body, &options).map_err(|e| e.to_string())?;
+            if m.triangles.is_empty() || faces.len() + m.triangles.len() > 3_000_000 {
+                return Err("empty or excessive tessellation".into());
+            }
+            let base = points.len();
+            points.extend(
+                m.positions
+                    .iter()
+                    .map(|v| v.to_array().map(|n| (n as f32) as f64)),
+            );
+            faces.extend(m.triangles.iter().map(|t| t.map(|n| base + n as usize)));
         }
-        let points = m
-            .positions
-            .iter()
-            .map(|v| v.to_array().map(|n| (n as f32) as f64))
-            .collect::<Vec<_>>();
-        let mut faces = m
-            .triangles
-            .iter()
-            .map(|t| t.map(|n| n as usize))
-            .collect::<Vec<_>>();
         crate::mesh::write_quantized(&points, &mut faces)
     }
     /// Reflect a private copy. Keep the two declared frame axes and derive
@@ -114,7 +124,7 @@ impl Geometry {
         };
         let mut matrix = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
         matrix[index][index] = -1.;
-        self.body.transform_similar(matrix, Vec3::ZERO)?;
+        Arc::make_mut(&mut self.body).transform_similar(matrix, Vec3::ZERO)?;
         for thread in &mut self.threads {
             let mirror = |v: Vec3| {
                 let mut p = v.to_array();
@@ -136,21 +146,31 @@ impl Geometry {
         }
         Ok(())
     }
-    pub fn placed(&self, t: &Placement) -> Self {
-        let mut body = self.body.clone();
-        body.transform(&t.0);
+    /// The root exports the placed parts directly. Only a subassembly
+    /// being used as a component needs a single body for its parent.
+    pub fn instance(&self) -> Self {
+        if self.groups.is_empty() {
+            return self.clone();
+        }
+        let mut joined = Brep::new();
+        for body in self.bodies() {
+            joined.append(body);
+        }
         Self {
-            threads: self
-                .threads
-                .iter()
-                .map(|th| threads::Thread {
-                    axis: th.axis.transformed(&t.0),
-                    ..*th
-                })
-                .collect(),
-            body,
+            body: joined.into(),
+            threads: self.threads.clone(),
             ..Self::default()
         }
+    }
+    pub fn placed(&self, t: &Placement) -> Self {
+        let mut instance = self.instance();
+        if t.0 != Transform::IDENTITY {
+            Arc::make_mut(&mut instance.body).transform(&t.0);
+            for thread in &mut instance.threads {
+                thread.axis = thread.axis.transformed(&t.0);
+            }
+        }
+        instance
     }
     pub fn assembly(placed: BTreeMap<String, Self>) -> Result<Self> {
         if placed.is_empty() {
@@ -158,7 +178,6 @@ impl Geometry {
         }
         let mut result = Self::default();
         for (name, g) in placed {
-            result.body.append(&g.body);
             result.threads.extend(g.threads);
             result.groups.push((name, g.body));
         }
@@ -434,7 +453,8 @@ impl Part {
         Ok(Geometry {
             body: self
                 .solid
-                .ok_or_else(|| Diagnostic::new("part has no solid"))?,
+                .ok_or_else(|| Diagnostic::new("part has no solid"))?
+                .into(),
             groups: vec![],
             threads: self.threads,
         })

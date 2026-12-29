@@ -76,6 +76,9 @@ pub(crate) fn build(
         pose,
     )?;
     d.details.dependencies = project.names();
+    // Once the pose is solved, release unplaced components before export.
+    drop(project);
+    d.mechanism = None;
     d.details.warnings.sort();
     d.details.warnings.dedup();
     let (size, volume, solids) = d.geometry.measure()?;
@@ -290,7 +293,7 @@ fn evaluate(
                                 stock.geometry.clone()
                             }
                             Expr::Text(f) if f.ends_with(".stl") => {
-                                Geometry::stl_stock(&project.asset(f)?)?
+                                Geometry::stl_stock(&project.asset(f)?, f, &mut d.details.warnings)?
                             }
                             Expr::Text(f) => Geometry::read(&project.asset(f)?, &id)?,
                             other => components

@@ -333,6 +333,39 @@ fn flatten_span(curve: &BSpline, from: f64, to: f64, out: &mut Vec<NamedSegment>
     flatten_span(curve, mid, to, out)
 }
 
+fn flatten_spline(
+    curve: &BSpline,
+    segments: &mut Vec<NamedSegment>,
+    warnings: &mut Vec<String>,
+) -> Result<()> {
+    let (start, end) = curve.domain();
+    for span in curve.knots().windows(2) {
+        if span[0] >= start && span[1] <= end && span[0] < span[1] {
+            flatten_span(curve, span[0], span[1], segments)?;
+        }
+    }
+    warnings.push(
+        "Boolean sketch uses spline chords with a 0.002 mm deviation limit before clipping.".into(),
+    );
+    Ok(())
+}
+
+fn closed_spline(a: &Args, warnings: &mut Vec<String>) -> Result<Region> {
+    a.validate(1..=1, &[])?;
+    let mut stations = locations(&a.pos[0])?;
+    if stations.len() > 3 && stations.first() == stations.last() {
+        stations.pop();
+    }
+    if !(3..=512).contains(&stations.len()) {
+        return Err(Diagnostic::new("expected 3 to 512 closed spline stations"));
+    }
+    let points: Vec<_> = stations.iter().map(|p| Vec3::new(p.x, p.y, 0.)).collect();
+    let curve = BSpline::interpolate_periodic(&points)?;
+    let mut segments = Vec::new();
+    flatten_spline(&curve, &mut segments, warnings)?;
+    Region::of(&Profile::outline(segments)).map_err(Into::into)
+}
+
 fn path_segments(a: &Args, warnings: &mut Vec<String>, native: bool) -> Result<Vec<NamedSegment>> {
     a.validate(2..=4096, &[])?;
     let first = point(&a.pos[0])?;
@@ -353,12 +386,7 @@ fn path_segments(a: &Args, warnings: &mut Vec<String>, native: bool) -> Result<V
                     "side",
                 ));
             } else {
-                for span in curve.knots().windows(2) {
-                    if span[1] > span[0] {
-                        flatten_span(&curve, span[0], span[1], &mut segments)?;
-                    }
-                }
-                warnings.push("Boolean sketch uses spline chords with a 0.002 mm deviation limit before clipping.".into());
+                flatten_spline(&curve, &mut segments, warnings)?
             }
             p = Vec2::new(end.x, end.y);
             last_line = None;
@@ -602,6 +630,7 @@ impl SketchBuilder {
                 a.validate(0..=0, &["center", "d", "r"])?;
                 Ok(Region::of(&Profile::circle(center(a)?, a.diameter()?))?)
             }
+            "spline" => closed_spline(a, w),
             "polygon" => {
                 a.validate(1..=1, &["corner"])?;
                 polygon(locations(&a.pos[0])?, a.opt("corner"))

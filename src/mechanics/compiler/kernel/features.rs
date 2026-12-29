@@ -32,7 +32,7 @@ fn caps(p: Plane, h: f64) -> Result<(Plane, Plane)> {
 impl Part {
     pub(in crate::mechanics::compiler) fn import(&mut self, id: &str, g: Geometry) -> Result<()> {
         self.revolution = None;
-        self.apply(id, g.body, false, None)
+        self.apply(id, std::sync::Arc::unwrap_or_clone(g.body), false, None)
     }
     pub(super) fn apply(
         &mut self,

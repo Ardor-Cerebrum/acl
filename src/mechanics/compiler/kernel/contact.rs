@@ -13,7 +13,7 @@ pub(in crate::mechanics::compiler) struct ContactBody(overlap::Body);
 
 impl Geometry {
     pub fn contact_body(&self) -> Result<ContactBody> {
-        Ok(ContactBody(overlap::Body::new(self.body.clone())?))
+        Ok(ContactBody(overlap::Body::new((*self.body).clone())?))
     }
 }
 impl ContactBody {

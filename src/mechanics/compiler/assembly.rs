@@ -161,7 +161,7 @@ fn place(
         for (name, f) in &d.details.frames {
             frames.insert(format!("{id}.{name}"), f.clone());
         }
-        placed.insert(id.clone(), d.geometry.clone());
+        placed.insert(id.clone(), d.geometry.instance());
     }
     while placed.len() < instances.len() {
         let before = placed.len();
