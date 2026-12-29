@@ -153,10 +153,18 @@ impl Part {
                 self.solid = Some(kept);
                 Ok(())
             }
-            "skin" => self.apply(id, super::surface::skin(id, a, false)?, false, None),
-            "cut" if a.opt("skin").is_some() => {
-                self.apply(id, super::surface::skin(id, a, true)?, true, None)
-            }
+            "skin" => self.apply(
+                id,
+                super::surface::skin(id, a, false, &mut d.warnings)?,
+                false,
+                None,
+            ),
+            "cut" if a.opt("skin").is_some() => self.apply(
+                id,
+                super::surface::skin(id, a, true, &mut d.warnings)?,
+                true,
+                None,
+            ),
             "cut" if a.opt("surface").is_some() => {
                 let (tool, quadratic) = self.surface_tool(id, a)?;
                 if !quadratic {
@@ -193,7 +201,7 @@ impl Part {
                 let tool = stack(tools)?;
                 let trimmed = boolean::intersection(self.body()?, &tool)?;
                 if self.history.len() == 1 && s.profiles.len() == 1 {
-                    self.side_trim = Some((s.plane.z, tool));
+                    self.side_trim = Some((s, high - low, tool));
                 }
                 if trimmed.solid_ids().next().is_none() {
                     return Err(Diagnostic::new("outside cut removed entire part"));
@@ -389,6 +397,8 @@ impl Part {
                 "d",
                 "depth",
                 "thread",
+                "modeled",
+                "hand",
                 "counterbore_d",
                 "counterbore_depth",
                 "countersink_d",
@@ -413,27 +423,33 @@ impl Part {
                 self.check_drilling(face, f.at(p.x, p.y))?;
             }
         }
+        let modeled = a.flag("modeled")?;
+        if !modeled && a.opt("hand").is_some() {
+            return Err(Diagnostic::new("hand requires a modeled thread"));
+        }
+        let mut tap = None;
         let diameter = match (a.opt("thread"), a.opt("d")) {
-            (None, Some(d)) => d.positive()?,
+            (None, Some(d)) if a.opt("modeled").is_none() => d.positive()?,
             (Some(t), None) => {
                 let spec = t.text()?;
-                let drill = match spec {
-                    "M2" => 1.6,
-                    "M2.5" => 2.05,
-                    "M3" => 2.5,
-                    "M4" => 3.3,
-                    "M5" => 4.2,
-                    "M6" => 5.,
-                    "M8" => 6.8,
-                    "M10" => 8.5,
-                    _ => return Err(Diagnostic::new("unsupported thread designation")),
-                };
+                let thread = paths::Metric::parse(spec)?;
                 d.metadata["threads"][id] = serde_json::json!(spec);
-                d.metadata["pilot_diameters_mm"][id] = serde_json::json!(drill);
-                d.warnings.push(
-                    "Tapped holes use pilot diameters. Thread flanks are not modelled.".into(),
-                );
-                drill
+                if modeled {
+                    let sign = paths::hand(a)?;
+                    tap = Some((thread, sign));
+                    d.metadata["thread_geometry"][id] = serde_json::json!({
+                        "major_mm":thread.major, "minor_mm":thread.minor(), "pitch_mm":thread.pitch,
+                        "hand":if sign > 0. { "right" } else { "left" }
+                    });
+                    d.warnings.push("Internal thread uses a basic 60 degree profile without tolerance class or runout.".into());
+                    thread.minor()
+                } else {
+                    d.metadata["pilot_diameters_mm"][id] = serde_json::json!(thread.drill);
+                    d.warnings.push(
+                        "Tapped holes use pilot diameters. Thread flanks are not modelled.".into(),
+                    );
+                    thread.drill
+                }
             }
             _ => return Err(Diagnostic::new("hole requires a diameter or thread")),
         };
@@ -477,6 +493,13 @@ impl Part {
                 spacing = spacing.min(p.dist(*q));
             }
         }
+        if let Some((thread, _)) = tap
+            && (seat.is_some() || spacing <= thread.major)
+        {
+            return Err(Diagnostic::new(
+                "modeled threads require separate holes without recesses",
+            ));
+        }
         if spacing <= diameter {
             // A later blind cut can enlarge the mouths of an existing pattern.
             // Keep rejecting intersections of the pilots themselves.
@@ -512,6 +535,7 @@ impl Part {
                 .collect(),
         );
         let mut tools = Vec::new();
+        let mut grooves = Vec::new();
         for &p in &points {
             let axis = Plane::new(f.at(p.x, p.y), -f.z, f.x)?;
             let mut tool = primitive::cylinder(&axis, diameter / 2., h, id)?;
@@ -523,16 +547,27 @@ impl Part {
                 };
                 tool = boolean::union(&tool, &head)?;
             }
+            if let Some((thread, sign)) = tap {
+                let depth = if a.opt("depth").is_none() {
+                    h + thread.pitch
+                } else {
+                    h
+                };
+                grooves.push(thread.tap(id, &axis, depth, sign)?);
+            }
             tools.push(tool);
         }
         if seat.is_none() && spacing > diameter {
-            self.apply(id, stack(tools)?, true, None)
+            self.apply(id, stack(tools)?, true, None)?;
+            if !grooves.is_empty() {
+                self.apply(id, stack(grooves)?, true, None)?;
+            }
         } else {
             for b in tools {
                 self.apply(id, b, true, None)?
             }
-            Ok(())
         }
+        Ok(())
     }
     pub(super) fn selected(&self, b: &Brep, f: FaceId, e: &Expr) -> Result<bool> {
         if let Expr::Binary(op, a, c) = e

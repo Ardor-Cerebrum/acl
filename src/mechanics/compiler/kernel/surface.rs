@@ -1,5 +1,4 @@
-//! Cut a height field sampled on a rectangular grid. The tool closes beyond
-//! the body in the requested direction so only the interpolant touches it.
+//! Interpolate surface grids for height-field cuts and normal-offset skins.
 use super::{
     Args, Brep, Diagnostic, Expr, Part, Plane, Result, Vec2, Vec3, extremum, measure, vector,
 };
@@ -40,9 +39,148 @@ fn samples(grid: &Expr) -> Result<(Vec<Vec3>, usize, usize)> {
     Ok((points, nu, nv))
 }
 
+// Parameterize the whole family of sections together. Give boundary
+// curves twice the weight of an interior curve when spacing the knots.
+fn stations(points: &[Vec3], count: usize, stride: usize) -> Result<Vec<f64>> {
+    let across = points.len() / count;
+    let step = if stride == 1 { count } else { 1 };
+    let mut t = vec![0.];
+    for i in 1..count {
+        let mut gap = 0.;
+        for j in 0..across {
+            let k = i * stride + j * step;
+            let d = points[k].dist(points[k - stride]);
+            if d < 1e-8 {
+                return Err(Diagnostic::new("repeated skin station"));
+            }
+            let weight = if j == 0 || j + 1 == across { 2. } else { 1. };
+            gap += weight * d.sqrt();
+        }
+        t.push(t[i - 1] + gap);
+    }
+    let end = t[count - 1];
+    for x in &mut t {
+        *x /= end;
+    }
+    Ok(t)
+}
+
+fn interpolate(samples: &[Vec3], u: &[f64], v: &[f64]) -> Result<NurbsSurface> {
+    let (nu, nv) = (u.len(), v.len());
+    let rows = samples
+        .chunks_exact(nv)
+        .map(|row| BSpline::interpolate_at(row, v))
+        .collect::<springrep::Result<Vec<_>>>()?;
+    let mut control = vec![Vec3::ZERO; nu * nv];
+    let mut knots_u = vec![];
+    for j in 0..nv {
+        let column: Vec<_> = rows.iter().map(|row| row.control_points()[j]).collect();
+        let spline = BSpline::interpolate_at(&column, u)?;
+        if j == 0 {
+            knots_u = spline.knots().to_vec();
+        }
+        for (i, &p) in spline.control_points().iter().enumerate() {
+            control[i * nv + j] = p;
+        }
+    }
+    Ok(NurbsSurface::new(
+        ((nu - 1).min(3), (nv - 1).min(3)),
+        (knots_u, rows[0].knots().to_vec()),
+        (nu, nv),
+        control,
+        None,
+    )?)
+}
+
+fn bisect(t: &[f64]) -> Vec<f64> {
+    t.windows(2)
+        .flat_map(|w| [w[0], (w[0] + w[1]) * 0.5])
+        .chain([1.])
+        .collect()
+}
+
+// The normal offset is generally not a spline. Validate between the
+// interpolation stations and refine the approximation before sewing.
+fn offset_skin(
+    surface: &NurbsSurface,
+    mut u: Vec<f64>,
+    mut v: Vec<f64>,
+    direction: Vec3,
+    depth: f64,
+) -> Result<NurbsSurface> {
+    let offset = |a, b| {
+        let (p, du, dv) = surface.d1(a, b);
+        let normal = axis(du.cross(dv))?;
+        if normal.dot(direction) <= 1e-8 {
+            return Err(Diagnostic::new("folded skin grid"));
+        }
+        Ok((p - normal * depth, normal))
+    };
+    let tolerance = (depth * 0.001).min(0.002);
+    loop {
+        let mut points = Vec::with_capacity(u.len() * v.len());
+        for &a in &u {
+            for &b in &v {
+                points.push(offset(a, b)?.0);
+            }
+        }
+        let inner = interpolate(&points, &u, &v)?;
+        let fine_u = bisect(&u);
+        let fine_v = bisect(&v);
+        let mut error: f64 = 0.;
+        for &a in &fine_u {
+            for &b in &fine_v {
+                let (target, normal) = offset(a, b)?;
+                let (p, du, dv) = inner.d1(a, b);
+                if du.cross(dv).dot(normal) <= 0. {
+                    return Err(Diagnostic::new("skin offset folds at this thickness"));
+                }
+                error = error.max(p.dist(target));
+            }
+        }
+        if error <= tolerance {
+            return Ok(inner);
+        }
+        if fine_u.len().max(fine_v.len()) > 129 {
+            return Err(Diagnostic::new("skin offset exceeds sampling tolerance"));
+        }
+        u = fine_u;
+        v = fine_v;
+    }
+}
+
+fn curved_skin(
+    id: &str,
+    points: &[Vec3],
+    nu: usize,
+    nv: usize,
+    direction: Vec3,
+    depth: f64,
+) -> Result<Brep> {
+    use springrep::sew::Span;
+    let u = stations(points, nu, nv)?;
+    let v = stations(points, nv, 1)?;
+    let outer = interpolate(points, &u, &v)?;
+    let inner = offset_skin(&outer, u, v, direction, depth)?;
+    let outer = Piece::whole(outer, "surface")?;
+    let inner = Piece::whole(inner, "inner")?;
+    let mut faces = vec![];
+    for (a, b) in outer.loops()[0].iter().zip(&inner.loops()[0]) {
+        let wall = sew::coons(&[
+            a.clone(),
+            Span::line(a.curve.eval(a.t1), b.curve.eval(b.t1))?,
+            Span::new(b.curve.clone(), b.t1, b.t0),
+            Span::line(b.curve.eval(b.t0), a.curve.eval(a.t0))?,
+        ])?;
+        faces.push(Piece::whole(wall, "wall")?);
+    }
+    faces.extend([outer, inner]);
+    Ok(sew::sew(&faces, 1e-7, id)?)
+}
+
 // The two grid directions orient the exposed face. Preserve this order
 // even when the part lies on an inclined plane or the grid is reversed.
-pub(super) fn skin(id: &str, a: &Args, cut: bool) -> Result<Brep> {
+pub(super) fn skin(id: &str, a: &Args, cut: bool, warnings: &mut Vec<String>) -> Result<Brep> {
     let grid = if cut {
         a.validate(0..=0, &["skin", "side", "thick"])?;
         a.get("skin")?
@@ -59,22 +197,33 @@ pub(super) fn skin(id: &str, a: &Args, cut: bool) -> Result<Brep> {
     let du = points[(nu - 1) * nv] - origin;
     let dv = points[nv - 1] - origin;
     let plane = Plane::new(origin, axis(du.cross(dv))?, axis(du)?)?;
+    let y_axis = axis(dv)?;
+    let flat = points.iter().enumerate().all(|(i, p)| {
+        let x = points[i / nv * nv] - origin;
+        let y = points[i % nv] - origin;
+        (*p - origin - x - y).norm() <= 1e-7
+            && x.cross(plane.x).norm() <= 1e-7
+            && y.cross(y_axis).norm() <= 1e-7
+    });
+    if !flat {
+        let body = curved_skin(id, &points, nu, nv, plane.z, depth)?;
+        warnings.push(
+            "Curved skin uses a sampled normal offset. Check local thickness before manufacture."
+                .into(),
+        );
+        return Ok(body);
+    }
     for (stride, n, direction) in [(nv, nu, du), (1, nv, dv)] {
         let dir = axis(direction)?;
         let mut previous = 0.;
         for i in 1..n {
             let v = points[i * stride] - origin;
-            if v.dot(dir) <= previous || v.cross(dir).norm() > 1e-7 {
+            if v.dot(dir) <= previous {
                 return Err(Diagnostic::new(
                     "expected straight, increasing skin grid axes",
                 ));
             }
             previous = v.dot(dir);
-        }
-    }
-    for (i, p) in points.iter().enumerate() {
-        if (*p - points[i / nv * nv] - (points[i % nv] - origin)).norm() > 1e-7 {
-            return Err(Diagnostic::new("expected a planar parallelogram skin grid"));
         }
     }
     let u = Vec2::new(du.norm(), 0.);
@@ -145,25 +294,9 @@ impl Part {
             (nu, nv)
         };
         let (u, v) = (parameters(nu), parameters(nv));
-        // Interpolation is linear in the samples. Solve each row and then
-        // each column of its control points to obtain the two spline bases.
-        let lines = samples
-            .chunks_exact(nv)
-            .map(|r| BSpline::interpolate_at(r, &v))
-            .collect::<springrep::Result<Vec<_>>>()?;
-        let mut control = vec![Vec3::ZERO; nu * nv];
-        let mut knots_u = vec![];
-        for j in 0..nv {
-            let column: Vec<_> = lines.iter().map(|l| l.control_points()[j]).collect();
-            let spline = BSpline::interpolate_at(&column, &u)?;
-            if j == 0 {
-                knots_u = spline.knots().to_vec()
-            }
-            for (i, &p) in spline.control_points().iter().enumerate() {
-                control[i * nv + j] = p;
-            }
-        }
-        let knots_v = lines[0].knots().to_vec();
+        let surface = interpolate(&samples, &u, &v)?;
+        let control = surface.control_points();
+        let (knots_u, knots_v) = surface.knots();
         let far = control
             .iter()
             .map(|p| p.dot(n))
@@ -183,21 +316,14 @@ impl Part {
             )
         };
         let linear = [0., 0., 1., 1.];
-        let mut faces = vec![patch(
-            &knots_u,
-            &knots_v,
-            nu,
-            nv,
-            control.clone(),
-            "surface",
-        )?];
+        let mut faces = vec![];
         let corners = [0, nv - 1, (nu - 1) * nv, nu * nv - 1].map(|i| top(control[i]));
         faces.push(patch(&linear, &linear, 2, 2, corners.to_vec(), "cap")?);
         for (knots, start, stride, len) in [
-            (&knots_u, 0, nv, nu),
-            (&knots_u, nv - 1, nv, nu),
-            (&knots_v, 0, 1, nv),
-            (&knots_v, (nu - 1) * nv, 1, nv),
+            (knots_u, 0, nv, nu),
+            (knots_u, nv - 1, nv, nu),
+            (knots_v, 0, 1, nv),
+            (knots_v, (nu - 1) * nv, 1, nv),
         ] {
             let wall = (0..len)
                 .flat_map(|i| {
@@ -207,6 +333,7 @@ impl Part {
                 .collect();
             faces.push(patch(knots, &linear, len, 2, wall, "wall")?);
         }
+        faces.insert(0, Piece::whole(surface, "surface")?);
         Ok((sew::sew(&faces, 1e-7, id)?, exact))
     }
 }

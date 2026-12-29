@@ -116,13 +116,15 @@ def stl_volume(path):
         return math.fsum(tetrahedron(v) for v in struct.iter_unpack("<12fH", f.read()))
 
 
-def verify(opts, entry, pose=None):
+def verify(opts, entry, pose=None, *, overrides=None):
     src = opts.root / entry["path"]
     with tempfile.TemporaryDirectory() as d:
         out = Path(d) / ("model." + opts.format)
         args = [opts.acl.resolve(), "build", src, "--json", "-o", out]
         if pose:
             args.extend(["--pose", pose])
+        for key, value in (overrides or {}).items():
+            args.extend(["--set", f"{key}={value}"])
         p = subprocess.run(args, capture_output=True, text=True, timeout=480)
         if p.returncode:
             if out.exists():
@@ -139,7 +141,7 @@ def verify(opts, entry, pose=None):
         elif opts.occt:
             check = measure(out, integration=opts.integration)
             result.update(occt=check, matched=same(check, result))
-            if pose is None and entry["path"] in opts.refs:
+            if pose is None and not overrides and entry["path"] in opts.refs:
                 ref = opts.refs[entry["path"]]
                 original = measure(opts.references / ref["path"], integration=opts.integration)
                 result.update(reference={**ref, **original}, agrees=same(original, check),

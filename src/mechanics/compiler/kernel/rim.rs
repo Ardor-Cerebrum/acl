@@ -89,25 +89,42 @@ pub(super) fn chamfer_rim(b: &Brep, edges: &[EdgeId], d: f64, id: &str) -> Resul
     Ok(stock)
 }
 
-/// A single requested straight inside corner can terminate at two
-/// existing tangent rounds. When following the rounds carries the
-/// rolling ball off the support, bound the section to the selected edge.
-/// Both contact tracks must lie on the original planar supports.
+/// Terminate a concave quarter round at the limits of the selected
+/// planar supports. Resolve all edges on the original body before adding
+/// material. Reject overlapping rounds or any change in solid count.
 pub(super) fn stopped_round(b: &Brep, edges: &[EdgeId], r: f64, id: &str) -> Result<Brep> {
+    if !(1..=2).contains(&edges.len()) {
+        return Err(Diagnostic::new("expected one inside edge or a pair"));
+    }
+    let mut stock = b.clone();
+    for &edge in edges {
+        let tool = round_section(b, edge, r, id)?;
+        let volume = measure::volume(&stock) + measure::volume(&tool);
+        stock = springrep::boolean::union(&stock, &tool)?;
+        if stock.solid_ids().count() != b.solid_ids().count()
+            || (measure::volume(&stock) - volume).abs() > 1e-8 * volume
+        {
+            return Err(Diagnostic::new("inside round intersects other material"));
+        }
+    }
+    Ok(stock)
+}
+
+fn round_section(b: &Brep, e: EdgeId, r: f64, id: &str) -> Result<Brep> {
     use springrep::{
         boolean,
+        distance::{Nearest, Selection},
         math::{Frame, Vec2},
         profile::{NamedSegment as S, Profile},
-        sweep,
+        sheet, sweep,
     };
     use std::f64::consts::FRAC_PI_2;
     let err = || Diagnostic::new("expected a supported straight inside edge");
-    let [e] = edges else { return Err(err()) };
-    let edge = b.edge(*e);
+    let edge = b.edge(e);
     if !matches!(edge.curve, Some(Curve::Line(_))) {
         return Err(err());
     }
-    let [left, right] = b.edge_uses(*e) else {
+    let [left, right] = b.edge_uses(e) else {
         return Err(err());
     };
     let (a, c) = (b.coedge_face(*left), b.coedge_face(*right));
@@ -136,7 +153,7 @@ pub(super) fn stopped_round(b: &Brep, edges: &[EdgeId], r: f64, id: &str) -> Res
             sides(b, other).any(|f| f == a || f == c)
                 && sides(b, other).any(|f| {
                     let face = b.face(f);
-                    if !matches!(face.surface, Surface::Cylinder(_)) {
+                    if !matches!(face.surface, Surface::Cylinder(_) | Surface::Torus(_)) {
                         return false;
                     }
                     let uv = face.surface.project(pt);
@@ -149,28 +166,39 @@ pub(super) fn stopped_round(b: &Brep, edges: &[EdgeId], r: f64, id: &str) -> Res
             return Err(err());
         }
     }
-    for k in 0..=8 {
-        let p = origin + dir * (k as f64 / 8.);
-        for (face, offset) in [(a, y), (c, x)] {
-            if super::finish::distance_to(b, face, p + offset * r)? > 1e-6 {
-                return Err(err());
-            }
-        }
-    }
     let section = Profile::outline(vec![
         S::line(Vec2::ZERO, Vec2::new(r, 0.), "a"),
         S::arc(Vec2::new(r, r), r, -FRAC_PI_2, -FRAC_PI_2, "round"),
         S::line(Vec2::new(0., r), Vec2::ZERO, "b"),
     ]);
-    let tool = sweep::extrude(&section, &Frame::new(finish, z, x)?, dir.norm(), id)?;
-    let out = boolean::union(b, &tool)?;
-    let volume = measure::volume(b) + measure::volume(&tool);
-    if out.solid_ids().count() != b.solid_ids().count()
-        || (measure::volume(&out) - volume).abs() > 1e-8 * volume
-    {
-        return Err(err());
+    let mut tool = sweep::extrude(&section, &Frame::new(finish, z, x)?, dir.norm(), id)?;
+    for (face, offset) in [(a, y), (c, x)] {
+        let target = Nearest::of(b, &Selection::face(face))?;
+        let on_face = |s: f64| -> Result<bool> {
+            Ok(target.to(origin + dir * s + offset * r)?.distance <= 1e-7)
+        };
+        if !on_face(0.5)? {
+            return Err(err());
+        }
+        // A rounded boundary may clip the setback near either end.
+        // Use the actual trimmed face as a prism. Its bore and edge
+        // curves bound the added material even between the probes.
+        if b.face(face).loops.len() > 1 || !on_face(0.)? || !on_face(1.)? {
+            let support = sheet::from_faces(b, &[face])?;
+            let limit = sheet::thicken(&support, 2. * r, 0., sheet::Corners::Sharp, id)?;
+            tool = boolean::intersection(&tool, &limit)?;
+            if tool.solid_ids().count() != 1 {
+                return Err(err());
+            }
+        } else {
+            for k in 1..8 {
+                if !on_face(k as f64 / 8.)? {
+                    return Err(err());
+                }
+            }
+        }
     }
-    Ok(out)
+    Ok(tool)
 }
 
 /// A circular edge normal to its cylinder axis has an exact section in
@@ -239,20 +267,28 @@ pub(super) fn sectors(
             let on_wall = |u: f64| -> Result<bool> {
                 Ok(wall.to(curve.eval(t + direction * u) + x * r)?.distance < 1e-9)
             };
-            if !on_wall(0.)? {
-                return Err(err());
-            }
+            // If the setback is already outside the cylinder, search
+            // towards the middle of this arc for the start of contact.
+            let inside = on_wall(0.)?;
+            let span = if inside {
+                r / c.radius
+            } else {
+                -(r / c.radius).min((z - a) * 0.5)
+            };
             let mut lo = 0.;
             for i in 1..=8 {
-                let mut hi = (r / c.radius) * (i as f64 / 8.);
-                if !on_wall(hi)? {
+                let mut hi = span * i as f64 / 8.;
+                if on_wall(hi)? != inside {
                     for _ in 0..36 {
                         let mid = (lo + hi) / 2.;
-                        if on_wall(mid)? {
+                        if on_wall(mid)? == inside {
                             lo = mid;
                         } else {
                             hi = mid;
                         }
+                    }
+                    if !inside {
+                        return Ok(t + direction * hi);
                     }
                     if lo * c.radius > 1e-6 {
                         return Ok(t + direction * lo);
@@ -261,7 +297,7 @@ pub(super) fn sectors(
                 }
                 lo = hi;
             }
-            Ok(t)
+            if inside { Ok(t) } else { Err(err()) }
         };
         let (a, z) = (extend(a, -1.)?, extend(z, 1.)?);
         let (origin, velocity) = curve.d1(a);
@@ -322,6 +358,140 @@ fn intersection_edges(b: &Brep, base: &str, trim: &str) -> Vec<EdgeId> {
         .collect()
 }
 
+/// Continue the final cubic span past the stock for the longitudinal
+/// roll. Keep the original stop plane for the separate vertical rounds.
+fn extend_trim(
+    side: &super::Sketch,
+    depth: f64,
+    stock: &Brep,
+    r: f64,
+    trim: &str,
+) -> Result<(Brep, f64)> {
+    use springrep::{geom::BSpline, profile::Segment, sweep};
+    let err = || Diagnostic::new("expected a cubic ending at a vertical stop");
+    let [profile] = side.profiles.as_slice() else {
+        return Err(err());
+    };
+    let mut profile = profile.clone();
+    let [outline] = profile.loops.as_mut_slice() else {
+        return Err(err());
+    };
+    let [.., top, wall, floor] = outline.segments.as_mut_slice() else {
+        return Err(err());
+    };
+    let (
+        Segment::Spline {
+            curve,
+            reversed: false,
+        },
+        Segment::Line { a, b },
+        Segment::Line { a: foot, b: last },
+    ) = (&mut top.segment, &mut wall.segment, &mut floor.segment)
+    else {
+        return Err(err());
+    };
+    if curve.degree() != 3
+        || (a.x - b.x).abs() > 1e-8
+        || (foot.y - last.y).abs() > 1e-8
+        || a.y <= b.y
+    {
+        return Err(err());
+    }
+    let mut knots = curve.knots().to_vec();
+    let mut ctrl = curve.control_points().to_vec();
+    let n = knots.len();
+    let span = knots[n - 5];
+    // A triple knot isolates the last Bézier segment.
+    if knots[n - 7..n - 4] != [span; 3] {
+        return Err(err());
+    }
+    let t = curve.domain().1;
+    let [p, v, acc] = curve.eval_ders(t, 2);
+    let plane = side.plane;
+    let stop = plane.at(a.x, a.y).dot(plane.x);
+    let excess = super::extremum(&measure::bbox(stock), plane.x) - stop;
+    if excess <= 0. || v.x <= 1e-8 {
+        return Err(err());
+    }
+    let dt = (excess + r) / v.x;
+    let m = ctrl.len();
+    let cubic = (p - ctrl[m - 2] * 3. + ctrl[m - 3] * 3. - ctrl[m - 4]) * (dt / (t - span)).powi(3);
+    let q = p + v * dt + acc * (dt * dt / 2.) + cubic;
+    if dt > t - span || q.x <= a.x + excess || q.y < a.y {
+        return Err(err());
+    }
+    ctrl.extend([
+        p + v * (dt / 3.),
+        p + v * (2. * dt / 3.) + acc * (dt * dt / 6.),
+        q,
+    ]);
+    knots.pop();
+    knots.extend([t + dt; 4]);
+    *curve = BSpline::new(3, knots, ctrl)?;
+    *a = super::Vec2::new(q.x, q.y);
+    b.x = q.x;
+    *foot = *b;
+    Ok((sweep::extrude(&profile, &plane, depth, trim)?, stop))
+}
+
+/// Restrict the corner tools to the common straight span of the two
+/// supports. Leave a 1 μm relief before the upper blend to avoid a
+/// zero-thickness contact with its sloping trim curve.
+fn stop_rounds(
+    stock: &Brep,
+    tall: &Brep,
+    plane: super::Plane,
+    stop: f64,
+    r: f64,
+    id: &str,
+) -> Result<Brep> {
+    use springrep::boolean;
+    let err = || Diagnostic::new("incomplete vertical round at a side trim");
+    let up = plane.y;
+    let verticals = |b: &Brep| {
+        b.edge_ids()
+            .filter(|&e| {
+                let edge = b.edge(e);
+                let p = b.vertex(edge.start).point;
+                let q = b.vertex(edge.end).point;
+                matches!(edge.curve, Some(Curve::Line(_)))
+                    && (p.dot(plane.x) - stop).abs() < 1e-7
+                    && (p - q).cross(up).norm() < 1e-7
+                    && p.dist(q) > r
+            })
+            .collect::<Vec<_>>()
+    };
+    let (_, end) = boolean::split(tall, plane.x * stop, plane.x)?;
+    let cuts = verticals(&end);
+    let edges = verticals(stock);
+    if cuts.len() != 2 || edges.len() != cuts.len() {
+        return Err(err());
+    }
+    let mut lo = f64::NEG_INFINITY;
+    let mut hi = f64::INFINITY;
+    for e in edges {
+        let edge = stock.edge(e);
+        let a = stock.vertex(edge.start).point.dot(up);
+        let b = stock.vertex(edge.end).point.dot(up);
+        lo = lo.max(a.min(b));
+        hi = hi.min(a.max(b));
+    }
+    if hi - lo <= r {
+        return Err(err());
+    }
+    let rounded = blend::fillet_edges(&end, &cuts, r, id)?;
+    let tool = boolean::difference(&end, &rounded)?;
+    let (tool, _) = boolean::split(&tool, up * lo, up)?;
+    let (_, tool) = boolean::split(&tool, up * (hi - 0.001), up)?;
+    let result = boolean::difference(stock, &tool)?;
+    let removed = measure::volume(stock) - measure::volume(&result);
+    let expected = measure::volume(&tool);
+    if removed <= 0. || (removed - expected).abs() > 1e-6 * expected.max(1.) {
+        return Err(err());
+    }
+    Ok(result)
+}
+
 impl super::Part {
     /// A side profile may cross the stock cap, interrupting a tangent
     /// fillet run. Reconstruct only a known extrusion, orthogonal outside
@@ -333,13 +503,14 @@ impl super::Part {
         edges: &[EdgeId],
         r: f64,
         id: &str,
-    ) -> Result<Brep> {
+    ) -> Result<(Brep, bool)> {
         use springrep::{boolean, sweep};
         let err = || Diagnostic::new("expected a complete rim on a side-trimmed extrusion");
         let [base, trim, lower] = self.history.as_slice() else {
             return Err(err());
         };
-        let (axis, tool) = self.side_trim.as_ref().ok_or_else(err)?;
+        let (side, depth, tool) = self.side_trim.as_ref().ok_or_else(err)?;
+        let axis = side.plane.z;
         let low = self.lower_round.ok_or_else(err)?;
         let Some((s, h, false)) = self.features.get(base).and_then(|f| f.tool.as_ref()) else {
             return Err(err());
@@ -349,12 +520,13 @@ impl super::Part {
         };
         let up = s.plane.z * h.signum();
         let high = super::extremum(&measure::bbox(tool), up) - s.plane.origin.dot(up);
-        if up.dot(*axis).abs() > 1e-8
+        if up.dot(axis).abs() > 1e-8
             || high <= h.abs()
             || intersection_edges(b, base, trim) != edges
         {
             return Err(err());
         }
+        let mut vertical = Vec::new();
         let mut links = Vec::new();
         let mut arcs = Vec::new();
         for &e in edges {
@@ -362,11 +534,13 @@ impl super::Part {
             match &edge.curve {
                 Some(Curve::Line(_)) => {
                     let delta = b.vertex(edge.end).point - b.vertex(edge.start).point;
-                    if delta.cross(*axis).norm() < 1e-8 {
+                    if delta.cross(axis).norm() < 1e-8 {
                         links.push(e);
+                    } else if delta.cross(up).norm() < 1e-8 {
+                        vertical.push(b.vertex(edge.start).point);
                     }
                 }
-                Some(Curve::Circle(c)) if c.frame.z.cross(*axis).norm() < 1e-8 => arcs.push(e),
+                Some(Curve::Circle(c)) if c.frame.z.cross(axis).norm() < 1e-8 => arcs.push(e),
                 _ => (),
             }
         }
@@ -378,7 +552,21 @@ impl super::Part {
             ends = sectors(b, ends, &arcs, r, true, id)?;
         }
         let tall = sweep::extrude(profile, &s.plane, h.signum() * (high + r), base)?;
-        let full = boolean::intersection(&tall, tool)?;
+        let (full, stop) = if vertical.is_empty() {
+            (boolean::intersection(&tall, tool)?, None)
+        } else {
+            if vertical.len() != 2 || side.plane.y.dot(up) < 1. - 1e-9 {
+                return Err(err());
+            }
+            let (extended, stop) = extend_trim(side, *depth, &tall, r, trim)?;
+            if vertical
+                .iter()
+                .any(|p| (p.dot(side.plane.x) - stop).abs() > 1e-7)
+            {
+                return Err(err());
+            }
+            (boolean::intersection(&tall, &extended)?, Some(stop))
+        };
         let full = blend::fillet_edges(&full, &bottom(&full, base), low, lower)?;
         let seeds = intersection_edges(&full, base, trim)
             .into_iter()
@@ -386,7 +574,7 @@ impl super::Part {
                 let edge = full.edge(e);
                 let v = full.vertex(edge.end).point - full.vertex(edge.start).point;
                 matches!(edge.curve, Some(Curve::Line(_)))
-                    && v.dot(*axis).abs() < 1e-8
+                    && v.dot(axis).abs() < 1e-8
                     && v.cross(up).norm() > 1e-8
             })
             .collect::<Vec<_>>();
@@ -395,6 +583,10 @@ impl super::Part {
         }
         let long = blend::fillet_edges(&full, &seeds, r, id)?;
         let result = boolean::intersection(&long, &ends)?;
+        let result = match stop {
+            Some(s) => stop_rounds(&result, &tall, side.plane, s, r, id)?,
+            None => result,
+        };
         if result.solid_ids().count() != b.solid_ids().count()
             || measure::volume(&result) >= measure::volume(&ends)
         {
@@ -411,7 +603,7 @@ impl super::Part {
                 return Err(Diagnostic::new("unrounded side profile edge"));
             }
         }
-        Ok(result)
+        Ok((result, stop.is_some()))
     }
 }
 

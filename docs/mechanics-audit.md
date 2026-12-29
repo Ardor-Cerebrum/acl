@@ -12,7 +12,7 @@ Six files now pass strict export. They are `4/screen_words`, `7/eyes`, `7/upper_
 | Surface grid interpolation | 4 → 0 | In these files, every row and column passes a third-difference check for a quadratic. Sparse or non-quadratic samples still warn. This check says nothing about a subsequent offset. |
 | Ellipse clipping | 2 → 0 | Clip a circle in scaled coordinates and restore analytic conics for ellipse/rectangle operations. General combinations still warn on polygonisation. |
 | Mitered strokes | 3 → 1 | Flat-cap stroke area is checked against width times length. The tight turn in `p4/lock_cam` trims a join. Its volume agrees with the published STEP at 1,554.44 mm³. |
-| Tapped holes | 9 → 9 | Report each pilot diameter in JSON. The pilot removes material without modelling thread flanks. |
+| Tapped holes | 9 → 9 | Report each pilot diameter in JSON. The source files use the default pilot. An explicitly modelled helical cut has a separate warning for class and runout. |
 | Thread engagement in assemblies | 3 → 3 | Mini-dog, headband and gauge have 23, 10 and 3 declared contacts. Check remaining material after excluding the coaxial fit envelope. Full contact geometry is unverified. |
 | Recesses above pilots | 3 → 3 | `7/femur` and its parents report 0.2 mm of projected recess overlap. Verify actual head diameters. |
 | Other head recesses | 2 → 2 | `p4/plinth` and `p4/scale_plate` report 0.6 and 0.8 mm. The recess overlap alone cannot establish fastener interference. |
@@ -51,6 +51,6 @@ The other published discrepancy is the [standalone PulsePhone camera](compatibil
 
 ### What would establish wider compatibility
 
-1. Check further real sources with curved `skin` grids, profile shifts on internal gears, varied sheet-metal angles and full thread designations. The current implementation supports only planar skin grids, unshifted internal cutters, specific 90° bends and a limited set of pilot sizes.
+1. Expand the [four curved skin checks](compatibility.md#parameter-endpoints-and-curved-skins) to outward and high-curvature offsets. Compare [thread geometry](language.md#thread-geometry) with author exports. Profile shift on internal gears, general sheet-metal angles and arbitrary thread designations remain open.
 2. Verify blends and curved offsets against local sections and minimum thickness. Exercise coupled joints over continuous travel. Sampled motion, a successful build and the absence of warnings cannot prove these properties.
 3. Obtain additional versioned author exports, parameter variants and negative cases. The [community pilots](https://github.com/pzfreo/partdown-conformance) and [independent preview](https://github.com/pzfreo/partup/blob/main/docs/guide/partdown-3/index.md) provide useful tests. The [Claude 3D Builds guide](https://support.claude.com/en/articles/19151300-get-started-with-claude-3d-builds) describes product features. These sources provide no exhaustive official language grammar or pass criterion. Physics and stress analysis are separate product capabilities.

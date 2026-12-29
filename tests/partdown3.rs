@@ -295,8 +295,25 @@ fn skin_uses_grid_order_and_normal_thickness() {
     ));
     close(cut.solid.volume_mm3(), 394.);
     invalid(&s.replace("inside", "outside"));
-    invalid(&s.replace("[3,3,4]", "[3,3,5]"));
+    let warped = part(&s.replace("[3,3,4]", "[3,3,5]"));
+    assert!(
+        warped
+            .details
+            .warnings
+            .iter()
+            .any(|w| w.contains("normal offset"))
+    );
+    assert!(!warped.stl().unwrap().is_empty());
     invalid(&s.replace("[3,0,4]", "[12,0,16]"));
+
+    // z = 1 - x²/25. For unit inward thickness the section area is
+    // the arc length minus half the change in tangent angle.
+    let parabola = "skin([[[-5,0,0],[-5,3,0]],[[0,0,1],[0,3,1]],[[5,0,0],[5,3,0]]],thick:1)";
+    let sheet = part(&format!("face={parabola}"));
+    let slope: f64 = 0.4;
+    let arc = 5. * (slope.hypot(1.) + slope.asinh() / slope);
+    assert!((sheet.solid.volume_mm3() - 3. * (arc - slope.atan())).abs() < 0.003);
+    invalid(&format!("face={}", parabola.replace("thick:1", "thick:15")));
 }
 
 #[test]

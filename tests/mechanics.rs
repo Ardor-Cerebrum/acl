@@ -227,8 +227,55 @@ fn external_thread_removes_material_and_rejects_unsupported_options() {
     close(m.solid.size_mm()[2], 16.);
     assert!((PI * 4. * 4. * 11. ..PI * 4. * 4. * 16.).contains(&m.solid.volume_mm3()));
     assert!(m.details.warnings.iter().any(|w| w.contains("thread")));
-    for replacement in ["length: 20 mm", "length: 5 mm, unknown: 2", "length: 0 mm"] {
+    let placed = src
+        .replace("on xy", "on yz")
+        .replace("r: 4 mm", "r: 4 mm, center: [3,5]")
+        .replace("shaft.top", "shaft.left, hand: left");
+    let other = compile(&placed, &Overrides::new()).unwrap();
+    close(other.solid.volume_mm3(), m.solid.volume_mm3());
+    assert!(compile(&src.replace("shaft.top", "shaft.right"), &Overrides::new()).is_err());
+    for replacement in [
+        "length: 20 mm",
+        "length: 5 mm, unknown: 2",
+        "length: 0 mm",
+        "length: 5 mm, hand: both",
+    ] {
         assert!(compile(&src.replace("length: 5 mm", replacement), &Overrides::new()).is_err());
+    }
+}
+
+#[test]
+fn metric_holes_distinguish_drills_from_helical_flanks() {
+    let block = r#"acl 1 module mechanics part "Tap" {
+        sketch s on xy { section=rect(20,20) }
+        base=extrude(s,5)
+        bore=hole(base.top,at:[0,0],depth:3,thread:"M12")
+    }"#;
+    let drill = compile(block, &Overrides::new()).unwrap();
+    close(drill.solid.volume_mm3(), 2000. - 3. * PI * 5.1_f64.powi(2));
+    let tapped = block.replace("\"M12\"", "\"M8×1\",modeled:true,hand:left");
+    let model = compile(&tapped, &Overrides::new()).unwrap();
+    let metadata = &model.details.metadata["thread_geometry"]["bore"];
+    assert_eq!(metadata["hand"], "left");
+    assert_eq!(metadata["pitch_mm"], 1.);
+    let minor = 8. - 5. * 3_f64.sqrt() / 8.;
+    close(metadata["minor_mm"].as_f64().unwrap(), minor);
+    let area = (2000. - model.solid.volume_mm3()) / 3.;
+    assert!(area > PI * (minor / 2.).powi(2) && area < PI * 16.);
+    assert!(
+        model
+            .details
+            .warnings
+            .iter()
+            .any(|w| w.contains("Internal thread"))
+    );
+    for bad in [
+        tapped.replace("M8×1", "M8x0"),
+        tapped.replace("depth:3", "depth:0.2"),
+        tapped.replace("modeled:true", "modeled:false"),
+        tapped.replace("at:[0,0]", "at:[[0,0],[7,0]]"),
+    ] {
+        assert!(compile(&bad, &Overrides::new()).is_err(), "{bad}");
     }
 }
 

@@ -133,7 +133,10 @@ impl Part {
             if let Ok(stock) = super::rim::chamfer_rim(body, &edges, distance, id) {
                 return Ok(stock);
             }
-            if !matches!(error, springrep::Error::Unsupported(_)) {
+            if !matches!(error, springrep::Error::Unsupported(_))
+                && !(matches!(error, springrep::Error::InvalidInput(_))
+                    && self.stopped_at == Some(self.history.len()))
+            {
                 return Err(error.into());
             }
             let stock = super::rim::sectors(body, body.clone(), &edges, distance, false, id)
@@ -144,15 +147,21 @@ impl Part {
 
         let finished = match blend::fillet_edges(body, &edges, distance, id) {
             Ok(stock) => stock,
-            Err(error @ springrep::Error::Unsupported(_)) => {
-                if let Ok(stock) = self.trimmed_round(body, &edges, distance, id) {
+            Err(error @ (springrep::Error::Unsupported(_) | springrep::Error::InvalidInput(_))) => {
+                if matches!(error, springrep::Error::Unsupported(_))
+                    && let Ok((stock, stopped)) = self.trimmed_round(body, &edges, distance, id)
+                {
+                    if stopped {
+                        details.warnings.push(format!("{id}: vertical rounds stop 0.001 mm before the top transition. Check the square ends."));
+                    }
                     details.warnings.push(format!("{id}: rounded the extended side profile and clipped it to the stock. Inspect the intersections with the end rounds."));
                     return Ok(stock);
                 }
                 let stock =
                     super::rim::stopped_round(body, &edges, distance, id).map_err(|_| error)?;
-                details.warnings.push(format!("{id}: inside fillet stops at the ends of the selected straight edge. Check the flat ends against adjacent rounds."));
-                stock
+                self.stopped_at = Some(self.history.len() + 1);
+                details.warnings.push(format!("{id}: inside fillet stops at the support boundaries. Check the ends against adjacent rounds."));
+                return Ok(stock);
             }
             Err(error) => return Err(error.into()),
         };
