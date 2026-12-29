@@ -1,8 +1,10 @@
 # Mechanics audit
 
-The baseline is [a3be83e](https://github.com/Ardor-Cerebrum/acl/commit/a3be83e51bdab5c91f07cfd27bc1bb0318e51d4d). On the original 405 sources, **39 files** produced **63 distinct file/message pairs** in 20 categories. After the changes 33 files produce 48 pairs. A parent can inherit a child's warning. Each row counts affected default files once, including parents.
+The baseline is [a3be83e](https://github.com/Ardor-Cerebrum/acl/commit/a3be83e51bdab5c91f07cfd27bc1bb0318e51d4d). On the original 405 sources, **39 files** produced **63 distinct file/message pairs** in 20 categories. Among those 39 files, 33 still produce 48 pairs. A parent can inherit a child's warning. Each row counts affected default files once, including parents.
 
-Six files now pass strict export. They are `4/screen_words`, `7/eyes`, `7/upper_arm`, `p0/cable`, `p5/cover` and `p5/main`. No previously unflagged file in that set gained a warning. Of the 95 additional sources, eight have warnings. A separate `build --strict` check on these 47 files wrote six STEP files and refused all 41 remaining cases without leaving output.
+Six files now pass strict export. They are `4/screen_words`, `7/eyes`, `7/upper_arm`, `p0/cable`, `p5/cover` and `p5/main`. No previously successful file in that set gained a warning. An additional 13 previously rejected files now build with warnings. There are 46 flagged files among the original 405 and eight among the additional 95. Across both sets `build --strict` wrote 446 STL files and refused 54 without leaving output.
+
+The table tracks the original 39 warning cases. [Mesh repair](compatibility.md#imported-meshes) adds a separate warning for each affected asset. The 12 parts produce 12 repair warnings. The visor also reports spline clipping. Their parent inherits all 13 messages.
 
 ## Warning review on the original 405
 
@@ -49,7 +51,7 @@ The [ring cutter](https://github.com/sergiudanstan/robotic-gripper/blob/9b884be1
 
 A separate [36-tooth cutter](https://github.com/Houraiji9/nirvana-phoenix/blob/467b8b9ab4af63ef9c360819c3a9cdc2702caea6/source/3d-builds/dr_01.part.txt) uses fitted arcs. Its volume is 3,380.129392 mm³ against 3,379.997996 mm³ in the [published STEP](https://github.com/Houraiji9/nirvana-phoenix/blob/467b8b9ab4af63ef9c360819c3a9cdc2702caea6/cad/parts/NV-DR-01_Heart_dial_ring_gear.step). This Partdown 2 case is outside the 500-source count.
 
-The remaining published discrepancy is the [standalone PulsePhone camera](compatibility.md#original-files). The input gives the installed geometry. Twelve self-intersecting meshes and their parent remain blocked. See [crossing witnesses](../tools/mesh-crossings.json).
+The remaining published discrepancy is the [standalone PulsePhone camera](compatibility.md#original-files). The input gives the installed geometry. Twelve self-intersecting meshes and their parent require review after repair. See [crossing witnesses](../tools/mesh-crossings.json).
 
 ### What would establish wider compatibility
 

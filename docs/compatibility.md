@@ -2,7 +2,7 @@
 
 ACL accepts a subset of Partdown. The scope below comes from public designs and independent checks. No complete official Partdown 3 conformance suite was used. Matching dimensions and volume cannot prove identical surfaces, motion, force behaviour, manufacturing fit or language semantics.
 
-**487 of 500** distinct public inputs build at defaults, including **468 of 480** parts and **19 of 20** assemblies. All 487 passed independent STEP readback and STL volume checks. Of 41 comparisons with published STEP, 40 passed the aggregate checks. All 302 individual solids from seven published assemblies passed the same size and volume checks. See the [20 warning categories and remaining gaps](mechanics-audit.md).
+**500 of 500** distinct public inputs exported STEP and STL at defaults, including **480 parts** and **20 assemblies**. Open Cascade reopened all 500 complete STEP files, including the [58-solid robot](#imported-meshes). Independent signed volume checks covered every STL. Of 41 comparisons with published STEP, 40 passed the aggregate checks. All 302 individual solids from seven published assemblies passed the same size and volume checks. See the [warning audit and remaining gaps](mechanics-audit.md).
 
 ## Original files
 
@@ -28,7 +28,7 @@ The [project manifest](../tools/partdown3-projects.json) adds 389 sources. Group
 
 | Group | Repository | Sources | Previous info | Current info | Both exports |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 0 | zephyr-m/okey-dokey | 47 | 19 | 34 | 34 |
+| 0 | zephyr-m/okey-dokey | 47 | 19 | 47 | 47 |
 | 1 | HermiTech-L3C/RAVEN-AMPS | 17 | 12 | 17 | 17 |
 | 2 | pzfreo/partdown-conformance | 94 | 0 | 94 | 94 |
 | 3 | shlayb/Mini-dog-robot | 22 | 12 | 22 | 22 |
@@ -36,7 +36,7 @@ The [project manifest](../tools/partdown3-projects.json) adds 389 sources. Group
 | 5 | ivanhawkes/maker | 19 | 3 | 19 | 19 |
 | 6 | iva-a-an/3d_print | 7 | 4 | 7 | 7 |
 | 7 | qiaob/3d-resources | 55 | 38 | 55 | 55 |
-| | **Additional inputs** | **294** | **114** | **281** | **281** |
+| | **Additional inputs** | **294** | **114** | **294** | **294** |
 
 `info` constructs and measures the model. The export column requires both STEP and STL output and an independent integration of the STL triangle volume. STEP readback is a separate test. None of these figures gives a percentage of the language supported.
 
@@ -52,7 +52,7 @@ These four groups use [a3be83e](https://github.com/Ardor-Cerebrum/acl/commit/a3b
 | 11 | sergiudanstan/robotic-gripper | 24 | 22 | 24 | 24 |
 | | **New inputs** | **95** | **91** | **95** | **95** |
 
-The six new STEP references cover the short leg, tall leg and four assemblies. They pass all aggregate checks. Across the 500 sources, 41 builds carry warnings, including eight from the gripper. Of the 39 previously flagged files in the original 405, 33 still carry warnings. The [audit](mechanics-audit.md) separates these counts from the number of individual messages.
+The six new STEP references cover the short leg, tall leg and four assemblies. They pass all aggregate checks. Across the 500 sources, 54 builds carry warnings. These include eight from the gripper and 13 that now build with repaired meshes. Of the 39 previously flagged files in the original 405, 33 still carry warnings. The [audit](mechanics-audit.md) separates these counts from the number of individual messages.
 
 ### SpringRep update at `a3be83e` (original 405)
 
@@ -60,7 +60,7 @@ With [SpringRep at cc3d43a](../vendor/springrep/UPSTREAM.md), 377 of 389 parts a
 
 On macOS arm64, 390 models produced byte-identical STEP and STL files across the two builds. Only `3/ekor.part` and `3/main.asm` changed. Both retained their solid counts and extents, with absolute volume changes below 0.0000001 mm³. Building those two models with the new kernel and the previous ACL code reproduced the new files byte for byte.
 
-The gauge's alternate pose and all four robot poses passed both export checks. The two poses of `0/main.asm` failed on the same invalid meshes as its default. Separately, all 16 files under `examples/` and both named assembly poses passed both checks.
+The gauge's alternate pose and all four robot poses passed both export checks. In that revision both poses of `0/main.asm` failed on the same invalid meshes as its default. See the [current results](#imported-meshes). Separately, all 16 files under `examples/` and both named assembly poses passed both checks.
 
 ### Published models and numeric checks
 
@@ -92,9 +92,15 @@ python3 tools/variants.py work/variants --fetch --report work/variants.json
 - The tail with `wide=8` and `wide=14` bounds each inside round by the supporting planes and adjusts the chamfer setback. The rear band with `inner_r=94` continues a cubic past the stock, clips the long round and stops two vertical rounds 0.001 mm before the upper transition. Each builds one solid. These three cases have no matching author export. Square terminations remain visible and warn.
 - Four variants of the [bract and leaf](https://github.com/az9713/claude-3d-build-poinsettias-stand/tree/0b8697801060ab3a18c6990d4eea458bb8b873db/project) are checked against local solids #19923, #20882, #22949 and #23990 in the [published STEP](https://github.com/az9713/claude-3d-build-poinsettias-stand/blob/0b8697801060ab3a18c6990d4eea458bb8b873db/exports/poinsettia-stand.step). Compare the unplaced solids so placement cannot mask surface differences. All four match size, volume and centroid checks. This covers two source files, excluding the full stand.
 
-### Remaining failures
+### Imported meshes
 
-Across the 500 sources, group 0 contains all 13 construction failures. Twelve parts import meshes with intersecting triangles. The assembly needs these parts. The [mesh witness checker](../tools/mesh_witnesses.py) uses integer arithmetic on the original binary32 coordinates to confirm a strict crossing for each mesh. The [witnesses](../tools/mesh-crossings.json) store hashes and triangle indices. Repairing these inputs would change the test.
+The [Okey-Dokey project](https://github.com/zephyr-m/okey-dokey/tree/b8c94ac04f16179ad76c71ece99dbbd254e9a480) supplies both source assets and printable STL. The [witness checker](../tools/mesh_witnesses.py) confirms a crossing in each of 12 unmodified input meshes using integer arithmetic on binary32 coordinates. The [witness list](../tools/mesh-crossings.json) pins the hashes and triangle indices. No reference meshes enter compilation.
+
+All 12 parts and their parent now export with a [bounded local repair](language.md). Each repair emits a warning inherited by the assembly. The visor also uses a closed periodic spline for an offset and a Boolean clip. The largest difference between an exported part and its published STL was under 0.003% in signed volume and 0.001 mm in axis lengths. The author's right eye and sole still have crossings in the published STL. Matching global measurements does not establish surface identity.
+
+The default pose, `drawing` and `travelling` each export 58 solids. Both default files match `drawing` byte for byte. The STEP files are about 531 MB each. Alongside full-file readback, a separate check read each product with its shared entities and parent placement. At 15.6° the marker and carriage move 2.994333 mm (69.1 mm per turn). The 58 measured centroids agree with the expected rotation, translation or fixed position. The design declares no collision check.
+
+Compared with the [published assembly STL](https://github.com/zephyr-m/okey-dokey/blob/b8c94ac04f16179ad76c71ece99dbbd254e9a480/cad/_korovka_v_sbore.stl), the default export differs by less than 0.000004 mm in overall axis lengths and +0.04931% in signed volume. Pairing all 58 closed triangle groups by centroid attributes 123.456 of the 135.656 mm³ net difference to the marker and battery. The 12 repaired parts together account for +0.587 mm³. The marker barrel at z = 21 mm has 27 vertices around the published circle and 79 in ACL. Integrating the source profiles independently gives 9,508.232857 mm³ for the marker and 18,482.903785 mm³ for the battery. Both agree with the respective STEP solids. The triangle meshes approximate these curves differently.
 
 ## Independent compiler and comparisons
 
@@ -129,7 +135,7 @@ Before the current kernel and frame changes, all 110 successful default builds a
 | Precision | Nearest-edge selection is limited to the requested faces. Trimmed miter joins, projection of rounded line endpoints onto arcs within 0.00005 mm, and intersecting recesses with separate pilots issue warnings. Review the results or use `--strict` to reject warnings. |
 | Additional solids | Inward and outward shells, neutral-plane draft, two-distance and angle chamfers, G2 and variable rounds, straight-edge runouts, drilled-axis arrays and planar splits. A complete revolved blank can also be hollowed by revolving its inward-offset meridian. Topology and kernel restrictions still apply. |
 | Surfaces and bends | Rectangular sample grids use tensor-product B-splines, reducing exact quadratics where possible. Flush flanges on a rectangular XY blank support angles between 0° and 180°, subsequent bends on the rim and [flat development](language.md#sheet-development). Defaults are one thickness for the inside radius and 0.45 for K. Non-quadratic or sparse surface grids, assumed bend data and automatic reliefs emit warnings. Skins support inward and outward normal offsets. Local face separation and crossing checks do not establish a global minimum thickness. |
-| Mesh stock | ASCII, binary and base64-wrapped binary STL inputs must yield a valid solid. Invalid mesh results block export. An edge with identical binary32 endpoints may contract only when the local links preserve the closed surface. ACL checks all oriented edges and triangles after contraction and can retry with a finer tessellation. |
+| Mesh stock | ASCII, binary and base64-wrapped binary STL inputs must yield a valid solid. Small self-intersections may trigger [local repair](#imported-meshes). Unresolved defects block export. An edge with identical binary32 endpoints may contract only when the local links preserve the closed surface. ACL checks all oriented edges and triangles after contraction and can retry with a finer tessellation. |
 | Other open issues | SVG imports, general sheet metal, arbitrary shell thickness fields, arbitrary thread forms, comprehensive font support, general cross-file expressions and continuous collision detection remain outside the verified subset. |
 
 ## Reproduce the comparisons
@@ -162,7 +168,7 @@ python3 tools/mesh_witnesses.py ../projects
 ../acl-check/bin/python tools/projects.py ../projects --mode readback --integration gauss --group 9 --group 10 --group 11 --report ../pneumatics-and-gripper.json
 ```
 
-The group numbers match the table. Commands that include group 0 exit nonzero for the 13 rejected inputs. Each report retains the diagnostics. Use `--case 3/ekor.part` to select one source with its sibling assets or `--acl path/to/acl` to test a different build. The tool verifies all input hashes before evaluation.
+The group numbers match the table. Full group 0 STEP readback requires enough disk and memory for the complete assembly. Its two additional poses can be exported with `--pose drawing` and `--pose travelling`. Each report retains the diagnostics. Use `--case 3/ekor.part` to select one source with its sibling assets or `--acl path/to/acl` to test a different build. The tool verifies all input hashes before evaluation.
 
 The optional `--integration gauss` selects adaptive Gauss integration for expensive trimmed surfaces. The default uses Gauss–Kronrod with knot subdivision. Both request 1e-7 relative error and apply the same readback thresholds. Use the default for group 8. Adaptive Gauss alone misestimated the short shelf leg by 112 mm³ and the entire shelf by about 19,078 mm³. Knot subdivision resolved the discrepancy against the compiler and both published legs.
 
