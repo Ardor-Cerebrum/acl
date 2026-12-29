@@ -2,7 +2,7 @@
 
 ACL describes physical designs as text. The first domain, **mechanics**, builds parametric parts and assemblies from ACL 1 and a [tested subset of Partdown 2 and 3](docs/compatibility.md). It runs locally as a Rust library or as the standalone `acl` executable. No Node.js, Python, hosted service or CAD installation is required at runtime.
 
-ACL parses and evaluates designs directly. It owns the units, parameters, features, assembly constraints and checks. The full compiler uses [SpringRep](https://github.com/springcraft-ai/springrep) for solid geometry. A smaller build supports [stock parts](docs/language.md#original-stock-grammar) with ACL's own geometry and exporters.
+ACL parses and evaluates designs directly. It owns the units, parameters, features, assembly constraints and checks. The full compiler uses a pinned [SpringRep fork](vendor/springrep/UPSTREAM.md) for solid geometry. A smaller build supports [stock parts](docs/language.md#original-stock-grammar) with ACL's own geometry and exporters.
 
 ## Build a part
 

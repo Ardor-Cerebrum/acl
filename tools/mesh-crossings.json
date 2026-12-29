@@ -1,0 +1,127 @@
+[
+  {
+    "path": "0/eye_l_shape.stl",
+    "sha256": "221cc89d358641af45f718d66a1dd98899b94b81b7792612ae614a5d96bce311",
+    "source_part": "0/eye_l.part",
+    "strict_crossing": {
+      "edge_triangle": 8122,
+      "edge_index": 1,
+      "face_triangle": 8121
+    }
+  },
+  {
+    "path": "0/eye_r_shape.stl",
+    "sha256": "d55218ffa3308aa48fb10f63f8371663e703430b0aee492eb4b2949e8c3bb0c0",
+    "source_part": "0/eye_r.part",
+    "strict_crossing": {
+      "edge_triangle": 4260,
+      "edge_index": 1,
+      "face_triangle": 4262
+    }
+  },
+  {
+    "path": "0/sole_shape.stl",
+    "sha256": "39b25c6e2bce3ec612468ad4ed74a86188038842e63a04d165e3ef26647c0c30",
+    "source_part": "0/sole.part",
+    "coplanar_crossing": {
+      "triangles": [
+        6729,
+        6748
+      ],
+      "edges": [
+        1,
+        1
+      ]
+    }
+  },
+  {
+    "path": "0/spot_l1_shape.stl",
+    "sha256": "a2feb0e1253dd85eb93a5d0a68bccc8b3aeb8e0f767101e7716cd4e391685f48",
+    "source_part": "0/spot_l1.part",
+    "strict_crossing": {
+      "edge_triangle": 3300,
+      "edge_index": 1,
+      "face_triangle": 3299
+    }
+  },
+  {
+    "path": "0/spot_l2_shape.stl",
+    "sha256": "31ecba5c3691093c716cb3e40bfab33ef9d6faff8d2dc3000e8a045a8b2fe275",
+    "source_part": "0/spot_l2.part",
+    "strict_crossing": {
+      "edge_triangle": 4227,
+      "edge_index": 0,
+      "face_triangle": 4233
+    }
+  },
+  {
+    "path": "0/spot_l4_shape.stl",
+    "sha256": "5951f0bae5f77e341d67d84c08011c3c9555d89904368806fded82e49c1284f3",
+    "source_part": "0/spot_l4.part",
+    "strict_crossing": {
+      "edge_triangle": 919,
+      "edge_index": 1,
+      "face_triangle": 922
+    }
+  },
+  {
+    "path": "0/spot_l5_shape.stl",
+    "sha256": "966e4f4317239413a01263a70cbb97abfe820b481072b22d60a4a423d0d1982e",
+    "source_part": "0/spot_l5.part",
+    "strict_crossing": {
+      "edge_triangle": 329,
+      "edge_index": 1,
+      "face_triangle": 69
+    }
+  },
+  {
+    "path": "0/spot_r1_shape.stl",
+    "sha256": "41e7ac8b5932343941ee3216c8756099a6a690bfb173ca11ea6630a5f1d49d11",
+    "source_part": "0/spot_r1.part",
+    "strict_crossing": {
+      "edge_triangle": 196,
+      "edge_index": 1,
+      "face_triangle": 190
+    }
+  },
+  {
+    "path": "0/spot_r2_shape.stl",
+    "sha256": "dda429981e2847504bfc507f46854b2155ebfaf87408c42eb5d853f27c420385",
+    "source_part": "0/spot_r2.part",
+    "strict_crossing": {
+      "edge_triangle": 2925,
+      "edge_index": 1,
+      "face_triangle": 2980
+    }
+  },
+  {
+    "path": "0/spot_r4_shape.stl",
+    "sha256": "c87e08377fc6d048496dc5fff78d3d19f2908eb3d51c26e1f7a43c1a75277447",
+    "source_part": "0/spot_r4.part",
+    "strict_crossing": {
+      "edge_triangle": 5948,
+      "edge_index": 0,
+      "face_triangle": 5949
+    }
+  },
+  {
+    "path": "0/spot_r5_shape.stl",
+    "sha256": "4f8a71736fe141f97c7cdc7a68184eb4922882d81b11642d7f143440391da5cd",
+    "source_part": "0/spot_r5.part",
+    "strict_crossing": {
+      "edge_triangle": 1697,
+      "edge_index": 1,
+      "face_triangle": 1422
+    }
+  },
+  {
+    "path": "0/visor_shape.stl",
+    "sha256": "ddfd42e9cd263a1f080e0395a650a9b1943fc8a1f87311819904d6b099a07393",
+    "source_part": "0/visor.part",
+    "strict_crossing": {
+      "edge_triangle": 21128,
+      "edge_index": 0,
+      "face_triangle": 21123
+    }
+  }
+]

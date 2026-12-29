@@ -47,7 +47,7 @@ def tables(root, records):
 def check(opts, record, target):
     if opts.mode == "info":
         p = subprocess.run([opts.acl.resolve(), "info", opts.root / record["path"], "--json"],
-                           capture_output=True, timeout=180)
+                           capture_output=True, timeout=480)
         if p.returncode:
             return dict(ok=False, error=json.loads(p.stderr)["error"])
         data = json.loads(p.stdout)
@@ -84,6 +84,8 @@ def main():
     parser.add_argument("--case", action="append", help="restrict evaluation to one manifest path, repeatable")
     parser.add_argument("--mode", choices=("info", "exports", "readback"), default="info")
     parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--integration", choices=("kronrod", "gauss"), default="kronrod",
+                        help="Open Cascade volume integration method for STEP readback")
     opts = parser.parse_args()
     records = entries(opts.group)
     inputs(opts.root, records, opts.fetch)

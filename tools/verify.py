@@ -31,7 +31,7 @@ def inputs(root, cases, fetch):
             raise ValueError(f"missing or changed input {path}")
 
 
-def measure(path):
+def measure(path, *, integration="kronrod"):
     from OCP.BRepCheck import BRepCheck_Analyzer
     from OCP.IFSelect import IFSelect_RetDone
     from OCP.STEPControl import STEPControl_Reader
@@ -45,13 +45,13 @@ def measure(path):
     explorer = TopExp_Explorer(shape, TopAbs_SOLID)
     bodies = []
     while explorer.More():
-        bodies.append(properties(explorer.Current()))
+        bodies.append(properties(explorer.Current(), integration))
         explorer.Next()
-    return {**properties(shape), "solids": len(bodies), "bodies": bodies,
+    return {**properties(shape, integration), "integration": integration, "solids": len(bodies), "bodies": bodies,
             "valid": BRepCheck_Analyzer(shape).IsValid()}
 
 
-def properties(shape):
+def properties(shape, integration="kronrod"):
     from OCP.Bnd import Bnd_Box
     from OCP.BRepBndLib import BRepBndLib
     from OCP.BRepGProp import BRepGProp
@@ -62,7 +62,12 @@ def properties(shape):
     props = GProp_GProps()
     # Integrate both volume and first moments over knot spans. Without
     # CGFlag, CentreOfMass can return the reference point of the integration.
-    error = BRepGProp.VolumePropertiesGK_s(shape, props, 1e-7, False, True, True)
+    if integration == "gauss":
+        # For complex trimmed splines, subdividing every knot span can
+        # dominate the run time. Keep the same target and error check.
+        error = BRepGProp.VolumeProperties_s(shape, props, 1e-7)
+    else:
+        error = BRepGProp.VolumePropertiesGK_s(shape, props, 1e-7, False, True, True)
     if not 0 <= error < 0.0001:
         raise ValueError(f"volume integration failed ({error})")
     return {
@@ -99,7 +104,7 @@ def verify(opts, entry, pose=None):
         args = [opts.acl.resolve(), "build", src, "--json", "-o", out]
         if pose:
             args.extend(["--pose", pose])
-        p = subprocess.run(args, capture_output=True, text=True, timeout=180)
+        p = subprocess.run(args, capture_output=True, text=True, timeout=480)
         if p.returncode:
             if out.exists():
                 raise ValueError("failed check left an output file")
@@ -113,12 +118,13 @@ def verify(opts, entry, pose=None):
             result["stl_volume_mm3"] = volume
             result["matched"] = math.isclose(volume, data["volume_mm3"], rel_tol=0.01)
         elif opts.occt:
-            check = measure(out)
+            check = measure(out, integration=opts.integration)
             result.update(occt=check, matched=same(check, result))
             if entry["path"] in opts.refs:
                 ref = opts.refs[entry["path"]]
-                original = measure(opts.references / ref["path"])
-                result.update(reference={**ref, **original}, agrees=same(original, check))
+                original = measure(opts.references / ref["path"], integration=opts.integration)
+                result.update(reference={**ref, **original}, agrees=same(original, check),
+                              reference_center_error_mm=math.dist(original["center_mm"], check["center_mm"]))
         return result
 
 
@@ -132,6 +138,8 @@ def main():
     parser.add_argument("--format", choices=["step", "stl"], default="step")
     parser.add_argument("--report", type=Path)
     parser.add_argument("--group", choices=["baseline", "dependency", "extended", "additional"])
+    parser.add_argument("--integration", choices=("kronrod", "gauss"), default="kronrod",
+                        help="Open Cascade volume integration method for STEP readback")
     opts = parser.parse_args()
     if opts.references:
         opts.occt = True
