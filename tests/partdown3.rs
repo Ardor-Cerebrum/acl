@@ -136,12 +136,12 @@ fn stl_stock_loads_in_three_encodings_and_rejects_broken_meshes() {
     let solid = part("sketch p on xy { box=rect(8,4) } b=extrude(p,3)");
     let bytes = solid.stl().unwrap();
     let mut ascii = String::from("solid block\n");
-    for f in bytes[84..].chunks_exact(50) {
+    for f in bytes[84..].as_chunks::<50>().0 {
         ascii.push_str("facet normal 0 0 0\nouter loop\n");
-        for p in f[12..48].chunks_exact(12) {
+        for p in f[12..48].as_chunks::<12>().0 {
             ascii.push_str("vertex");
-            for x in p.chunks_exact(4) {
-                ascii.push_str(&format!(" {}", f32::from_le_bytes(x.try_into().unwrap())));
+            for x in p.as_chunks::<4>().0 {
+                ascii.push_str(&format!(" {}", f32::from_le_bytes(*x)));
             }
             ascii.push('\n');
         }

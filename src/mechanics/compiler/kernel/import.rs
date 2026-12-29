@@ -15,8 +15,10 @@ fn vertices(data: &[u8]) -> Result<Vec<Vec3>> {
     if let Some(records) = binary(data) {
         let number = |v: &[u8]| f32::from_le_bytes(v[..4].try_into().unwrap()) as f64;
         return Ok(records
-            .chunks_exact(50)
-            .flat_map(|rec| rec[12..48].chunks_exact(12))
+            .as_chunks::<50>()
+            .0
+            .iter()
+            .flat_map(|rec| rec[12..48].as_chunks::<12>().0.iter())
             .map(|v| Vec3::new(number(v), number(&v[4..]), number(&v[8..])))
             .collect());
     }
