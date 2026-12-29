@@ -2,6 +2,8 @@
 
 ACL accepts a subset of Partdown. The scope below comes from public designs and independent checks. No complete official Partdown 3 conformance suite was used. Matching dimensions and volume cannot prove identical surfaces, motion, force behaviour, manufacturing fit or language semantics.
 
+**487 of 500** distinct public inputs build at defaults, including **468 of 480** parts and **19 of 20** assemblies. All 487 passed independent STEP readback and STL volume checks. Of 41 comparisons with published STEP, 40 passed the aggregate checks. Individual checks on 302 solids from seven published assemblies found one further discrepancy in the gripper ring. See the [20 warning categories and remaining gaps](mechanics-audit.md).
+
 ## Original files
 
 The [input manifest](../tools/partdown3.json) pins 111 distinct, unmodified source files across eight repositories. The [reference manifest](../tools/reference.json) pins 21 published STEP files, including 18 with ShapeKit headers. The corpus is a convenience sample. Dependency files are tested both as standalone designs and through their parents.
@@ -22,7 +24,7 @@ Independent STEP readback uses Open Cascade, exact solid count, valid topology, 
 
 ## Project checks
 
-The [project manifest](../tools/partdown3-projects.json) adds 294 sources from eight more repositories. Across the two manifests all 405 files declare Partdown 3 and have distinct source hashes. A dependency and its parent count separately. Each file is evaluated unedited in its original sibling context, at default parameters and pose. The comparison column uses [ACL before this extension](https://github.com/Ardor-Cerebrum/acl/commit/2c84eb84a7096dc19e8f9b998c34ec3d1f6f09c6).
+The [project manifest](../tools/partdown3-projects.json) adds 389 sources. Groups 0–7 originally added 294. All 500 files across both manifests declare Partdown 3 and have distinct source hashes. A dependency and its parent count separately. Each file is evaluated unedited in its original sibling context, at default parameters and pose. The comparison column uses [ACL before this extension](https://github.com/Ardor-Cerebrum/acl/commit/2c84eb84a7096dc19e8f9b998c34ec3d1f6f09c6).
 
 | Group | Repository | Sources | Previous info | Current info | Both exports |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -38,7 +40,21 @@ The [project manifest](../tools/partdown3-projects.json) adds 294 sources from e
 
 `info` constructs and measures the model. The export column requires both STEP and STL output and an independent integration of the STL triangle volume. STEP readback is a separate test. None of these figures gives a percentage of the language supported.
 
-### SpringRep update
+### Additional projects
+
+These four groups use [a3be83e](https://github.com/Ardor-Cerebrum/acl/commit/a3be83e51bdab5c91f07cfd27bc1bb0318e51d4d) as their baseline. The new builds are the adhesive hose, internal gear and their two parents.
+
+| Group | Repository | Sources | Previous info | Current info | Both exports |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 8 | Youngermaster/corner-stack-shelf | 11 | 11 | 11 | 11 |
+| 9 | sergiudanstan/pneumatic-02-destacking | 34 | 34 | 34 | 34 |
+| 10 | sergiudanstan/pneumatic-38-glueing | 26 | 24 | 26 | 26 |
+| 11 | sergiudanstan/robotic-gripper | 24 | 22 | 24 | 24 |
+| | **New inputs** | **95** | **91** | **95** | **95** |
+
+The six new STEP references cover the short leg, tall leg and four assemblies. They pass all aggregate checks. Across the 500 sources, 41 builds carry warnings, including eight from the gripper. Of the 39 previously flagged files in the original 405, 33 still carry warnings. The [audit](mechanics-audit.md) separates these counts from the number of individual messages.
+
+### SpringRep update at `a3be83e` (original 405)
 
 With [SpringRep at cc3d43a](../vendor/springrep/UPSTREAM.md), 377 of 389 parts and 15 of 16 assemblies exported at their default positions. All 392 passed STEP readback and STL volume checks. Of these, 39 emitted warnings. The same 13 inputs failed as in [ACL at f8c232c](https://github.com/Ardor-Cerebrum/acl/commit/f8c232c15fc7e516ebc25a0314d653ac508591e2).
 
@@ -49,8 +65,8 @@ The gauge's alternate pose and all four robot poses passed both export checks. T
 ### Published models and numeric checks
 
 - The [94 community pilot cases](https://github.com/pzfreo/partdown-conformance/tree/519df1871859f841778da10e022df07e566f4578/pilots/v3) passed Open Cascade STEP readback and STL checks. All 67 cases with numerical controls passed volume checks at 0.00001 relative or 0.00001 mm³ absolute tolerance. For 30 cases with centroid targets the distance was below 0.001 mm. The other 27 cases test construction and export consistency only.
-- All 17 [RAVEN-AMPS sources](https://github.com/HermiTech-L3C/RAVEN-AMPS/tree/55382f33c08f02253f73a452b16b0f205963dd6b/cad) passed readback. All 13 available comparisons passed, including the 30-solid assembly. Summed volume differs by about 0.003%. The front panel, rear panel and power key have measurable differences inside tolerance. No per-face identity is claimed.
-- The 49-solid [Mini-dog assembly](https://github.com/shlayb/Mini-dog-robot) also matches its published STEP under the stated criteria. Total volume differs by about 0.00062% and the centroid by 0.00037 mm. Across both manifests 34 of 35 publisher comparisons pass. A match checks the aggregate measures only.
+- All 17 [RAVEN-AMPS sources](https://github.com/HermiTech-L3C/RAVEN-AMPS/tree/55382f33c08f02253f73a452b16b0f205963dd6b/cad) passed readback. All 13 available comparisons passed, including the 30-solid assembly. Summed volume differs by about 0.00046%. The front panel, rear panel and power key have measurable differences inside tolerance. No per-face identity is claimed.
+- The 49-solid [Mini-dog assembly](https://github.com/shlayb/Mini-dog-robot) also matches its published STEP under the stated criteria. Total volume differs by about 0.00062% and the centroid by 0.00037 mm. Across the original 405 sources, 34 of 35 publisher comparisons pass the aggregate checks.
 
 ### Nine parts and their parent assemblies
 
@@ -65,7 +81,7 @@ With the previous ACL code and unmodified upstream SpringRep at `701a817`, only 
 
 ### Remaining failures
 
-Across the 405 sources, 392 build and export both formats. Group 0 contains the 13 remaining failures. Twelve parts import meshes with intersecting triangles. The assembly needs these parts. The [mesh witness checker](../tools/mesh_witnesses.py) uses integer arithmetic on the original binary32 coordinates to confirm a strict crossing for each mesh. The [witnesses](../tools/mesh-crossings.json) store hashes and triangle indices. Repairing these inputs would change the test.
+Across the 500 sources, group 0 contains all 13 construction failures. Twelve parts import meshes with intersecting triangles. The assembly needs these parts. The [mesh witness checker](../tools/mesh_witnesses.py) uses integer arithmetic on the original binary32 coordinates to confirm a strict crossing for each mesh. The [witnesses](../tools/mesh-crossings.json) store hashes and triangle indices. Repairing these inputs would change the test.
 
 ## Independent compiler and comparisons
 
@@ -96,10 +112,10 @@ Before the current kernel and frame changes, all 110 successful default builds a
 | Assemblies | Sibling parts and assemblies, frames, repeated instances, joints, followers, named poses, relationships, static clearance and collision checks. A finite sweep checks 21 samples per independent joint. Poses can address nested joints. Single-driver sampling cannot verify continuous or simultaneous motion. |
 | Metadata | Named materials and properties, colours, purchased components, mass declarations, designations and process routes appear in JSON when supplied by the evaluator. Mechanical board models have no circuit semantics. |
 | Threads and springs | Tapped holes use pilots. An exterior thread on a centred upright cylinder can produce a simplified right-handed helical cut. A variable-pitch coil takes positive turn intervals and one more pitch value than spans. The sampled spline assumes linearly changing pitch. End treatment, profile class and tolerances need independent references. |
-| Gears and strokes | Shifted spur gears use a 20° involute with four chords per flank. Open strokes have flat caps. Polylines use miter joins. These choices reproduce the tested med_pill solids. No meshing analysis is implied. |
-| Precision | Nearest-edge selection is limited to the requested faces. Bold sans substitution, miter joins, projection of rounded line endpoints onto arcs within 0.00005 mm, and intersecting recesses with separate pilots issue warnings. Review the results or use `--strict` to reject warnings. |
+| Gears and strokes | Spur gears and unshifted internal gear cutters use a 20° involute with four chords per flank. Multi-segment polylines use flat caps and miter joins. These choices reproduce the tested med_pill solids. No meshing analysis is implied. |
+| Precision | Nearest-edge selection is limited to the requested faces. Trimmed miter joins, projection of rounded line endpoints onto arcs within 0.00005 mm, and intersecting recesses with separate pilots issue warnings. Review the results or use `--strict` to reject warnings. |
 | Additional solids | Open and closed inward shells, neutral-plane draft, two-distance chamfers, drilled-axis arrays and planar splits. A complete revolved blank can also be hollowed by revolving its inward-offset meridian. Topology and kernel restrictions still apply. |
-| Surfaces and bends | Rectangular sample grids use tensor-product B-splines, reducing exact quadratics where possible. Only flush 90° flanges on a rectangular XY base are supported. The observed relief dimensions assume inner radius equal to stock thickness and K = 0.45. Both operations emit warnings. |
+| Surfaces and bends | Rectangular sample grids use tensor-product B-splines, reducing exact quadratics where possible. Only flush 90° flanges on a rectangular XY base are supported. The observed relief dimensions assume inner radius equal to stock thickness and K = 0.45. Non-quadratic or sparse surface grids and flush bends emit warnings. A solid skin currently requires a planar parallelogram grid. |
 | Mesh stock | ASCII, binary and base64-wrapped binary STL inputs must yield a valid solid. Invalid mesh results block export. An edge with identical binary32 endpoints may contract only when the local links preserve the closed surface. ACL checks all oriented edges and triangles after contraction and can retry with a finer tessellation. |
 | Other open issues | SVG imports, general sheet metal, arbitrary shell thickness fields, arbitrary thread forms, comprehensive font support, general cross-file expressions and continuous collision detection remain outside the verified subset. |
 
@@ -109,6 +125,8 @@ Build the Rust CLI, then use Python 3.12 and the optional Open Cascade binding i
 
 ```sh
 cargo build --release --locked
+python3 tools/verify.py examples --examples
+python3 tools/verify.py examples --examples --format stl
 python3 -m venv ../acl-check
 ../acl-check/bin/python -m pip install cadquery-ocp-novtk==8.0.1.2
 ../acl-check/bin/python tools/verify.py ../cases --fetch --references ../references --report ../step.json
@@ -125,14 +143,15 @@ The complete comparison returns a nonzero status while any default build or comp
 python3 tools/projects.py ../projects --fetch --report ../info.json
 python3 tools/projects.py ../projects --mode exports --report ../exports.json
 python3 tools/mesh_witnesses.py ../projects
-../acl-check/bin/python tools/projects.py ../projects --mode readback --group 1 --group 2 --report ../controls.json
+../acl-check/bin/python tools/projects.py ../projects --mode readback --group 1 --group 2 --group 8 --report ../controls.json
 ../acl-check/bin/python tools/projects.py ../projects --mode readback --integration gauss --group 3 --group 4 --group 5 --group 6 --group 7 --report ../assemblies-and-parts.json
 ../acl-check/bin/python tools/projects.py ../projects --mode readback --integration gauss --group 0 --report ../meshes.json
+../acl-check/bin/python tools/projects.py ../projects --mode readback --integration gauss --group 9 --group 10 --group 11 --report ../pneumatics-and-gripper.json
 ```
 
-The group numbers match the table. Commands that include group 0 exit nonzero for the 13 rejected inputs. Each report retains the diagnostics. Use `--case 3/ekor.part` to select one source with its sibling assets or `--acl path/to/acl` to test a different build. The tool verifies all input hashes before evaluation.
+The group numbers match the table. Commands that include group 0 exit nonzero for the 13 rejected inputs. Group 11 readback also exits nonzero for the individual ring gear despite passing the aggregate assembly comparison. Each report retains the diagnostics. Use `--case 3/ekor.part` to select one source with its sibling assets or `--acl path/to/acl` to test a different build. The tool verifies all input hashes before evaluation.
 
-The optional `--integration gauss` selects adaptive Gauss integration for expensive trimmed surfaces. The default uses Gauss–Kronrod with knot subdivision. Both request 1e-7 relative error and apply the same readback thresholds.
+The optional `--integration gauss` selects adaptive Gauss integration for expensive trimmed surfaces. The default uses Gauss–Kronrod with knot subdivision. Both request 1e-7 relative error and apply the same readback thresholds. Use the default for group 8. Adaptive Gauss alone misestimated the short shelf leg by 112 mm³ and the entire shelf by about 19,078 mm³. Knot subdivision resolved the discrepancy against the compiler and both published legs.
 
 ### Optional compiler comparisons
 

@@ -21,7 +21,13 @@ def entries(groups):
             continue
         base = "https://github.com/{repository}/blob/{revision}/".format(**project)
         for local, (path, digest) in project["files"].items():
-            records.append(dict(group=index, path=f"{index}/{local}", sha256=digest, url=base + path))
+            record = dict(group=index, path=f"{index}/{local}", sha256=digest, url=base + path)
+            if local.endswith(".step"):
+                source = project.get("reference_sources", {}).get(local, local.removesuffix(".step") + ".part")
+                if source not in project["files"]:
+                    raise ValueError(f"missing reference source {source}")
+                record["source"] = f"{index}/{source}"
+            records.append(record)
     return records
 
 
@@ -65,6 +71,8 @@ def check(opts, record, target):
             break
         if exported.get("matched") is False or exported.get("agrees") is False:
             result["ok"] = False
+        if exported.get("components", {}).get("agrees") is False:
+            result.update(ok=False, error=dict(message="assembly component mismatch"))
         if params.occt and target:
             m = exported["occt"]
             passed = math.isclose(m["volume_mm3"], target["volume_mm3"], rel_tol=1e-5, abs_tol=1e-5)
@@ -80,7 +88,7 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("--acl", type=Path, default=Path("target/release/acl"))
     parser.add_argument("--fetch", action="store_true")
-    parser.add_argument("--group", type=int, action="append", choices=range(8))
+    parser.add_argument("--group", type=int, action="append", choices=range(len(json.loads(MANIFEST.read_text()))))
     parser.add_argument("--case", action="append", help="restrict evaluation to one manifest path, repeatable")
     parser.add_argument("--mode", choices=("info", "exports", "readback"), default="info")
     parser.add_argument("--report", type=Path, required=True)
@@ -91,13 +99,7 @@ def main():
     inputs(opts.root, records, opts.fetch)
     numeric = tables(opts.root, records)
     opts.references = opts.root
-    opts.refs = {}
-    for item in records:
-        if item["path"].endswith(".step"):
-            part = item["path"].replace(".step", ".part")
-            if Path(part).name in ("RAVEN-AMPS-head-assembly.part", "robodog.part"):
-                part = str(Path(part).with_name("main.asm"))
-            opts.refs[part] = item
+    opts.refs = {r["source"]: r for r in records if "source" in r}
     if opts.mode == "readback":
         import OCP
         print("Open Cascade", OCP.__version__, flush=True)

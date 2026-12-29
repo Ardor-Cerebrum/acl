@@ -29,8 +29,9 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked
-      - run: |
-          target/release/acl build examples/jig.acl -o jig.step
-          target/release/acl build examples/washer.part -o washer.stl
-          target/release/acl build examples/slider/main.asm --strict --pose raised -o carriage.step
-          target/release/acl build examples/slider/main.asm --strict -o carriage.stl
+      - name: Check STEP export and STL volume for each local example
+        run: |
+          python3 tools/verify.py examples --examples
+          python3 tools/verify.py examples --examples --format stl
+          target/release/acl check examples/slider/main.asm --strict --pose raised
+          target/release/acl check examples/slider/main.asm --strict

@@ -104,6 +104,6 @@ The [domain boundaries](docs/modules.md) separate the document header and diagno
 
 For the stock subset, run `cargo build --locked --release --no-default-features --target-dir target/stock`. This build omits SpringRep, general features and assemblies. Test it with `target/stock/release/acl info examples/jig.acl`.
 
-The [file checker](tools/verify.py) reopens STEP in Open Cascade. The [project checker](tools/projects.py) adds 294 pinned inputs to the original 111, including 94 independent pilot cases. The [comparison tool](tools/compare.py) runs a separate PartUp executable when requested. Both are optional development tools. See the [file results and reproduction commands](docs/compatibility.md).
+The [file checker](tools/verify.py) reopens STEP in Open Cascade and compares individual assembly solids when a reference is available. The [project checker](tools/projects.py) adds 389 pinned inputs to the original 111, including 94 independent pilot cases. The [comparison tool](tools/compare.py) runs a separate PartUp executable when requested. These are optional development tools. See the [file results and reproduction commands](docs/compatibility.md) and [warning audit](docs/mechanics-audit.md).
 
 Registry publication is disabled. MIT is the proposed license for a future public release. See [source provenance and release notes](docs/release.md).
