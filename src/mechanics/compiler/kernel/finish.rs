@@ -105,11 +105,9 @@ impl Part {
         a: &Args,
         details: &mut super::Details,
     ) -> Result<Brep> {
-        let body = self.body()?;
-        if kind == "chamfer"
-            && let Expr::List(v) = &a.pos[1]
-        {
+        if let ("chamfer", Some(Expr::List(v))) = (kind, a.pos.get(1)) {
             a.validate(2..=2, &["along"])?;
+            let body = self.body()?;
             let [first, second] = v.as_slice() else {
                 return Err(Diagnostic::new("expected two chamfer distances"));
             };
@@ -124,49 +122,48 @@ impl Part {
             )?);
         }
         a.validate(2..=2, &[])?;
+        let body = self.body()?;
         let edges = self.edge_set(&a.pos[0])?;
         let distance = a.pos[1].positive()?;
-        Ok(if kind == "chamfer" {
-            match blend::chamfer_edges(body, &edges, distance, id) {
-                Ok(s) => s,
-                Err(e) => {
-                    if let Ok(s) = super::rim::chamfer_rim(body, &edges, distance, id) {
-                        return Ok(s);
-                    }
-                    if !matches!(e, springrep::Error::Unsupported(_)) {
-                        return Err(e.into());
-                    }
-                    let s = super::rim::sectors(body, body.clone(), &edges, distance, false, id)
-                        .map_err(|_| e)?;
-                    details.warnings.push(format!("{id}: circular chamfers have square ends at the cylinder setback limits. Check the joints with adjacent blends."));
-                    s
-                }
-            }
-        } else {
-            let finished = match blend::fillet_edges(body, &edges, distance, id) {
-                Ok(s) => s,
-                Err(e @ springrep::Error::Unsupported(_)) => {
-                    if let Ok(s) = self.trimmed_round(body, &edges, distance, id) {
-                        details.warnings.push(format!("{id}: rounded the extended side profile and clipped it to the stock. Inspect the intersections with the end rounds."));
-                        return Ok(s);
-                    }
-                    let s = super::rim::stopped_round(body, &edges, distance, id).map_err(|_| e)?;
-                    details.warnings.push(format!("{id}: inside fillet stops at the ends of the selected straight edge. Check the flat ends against adjacent rounds."));
-                    s
-                }
-                Err(e) => return Err(e.into()),
+        if kind == "chamfer" {
+            let error = match blend::chamfer_edges(body, &edges, distance, id) {
+                Ok(stock) => return Ok(stock),
+                Err(error) => error,
             };
-            if self.history.len() == 2 && !edges.is_empty() {
-                if self.grid_edges(body) == edges {
-                    self.rounded_grid = Some(distance);
-                } else if self.side_trim.is_some()
-                    && super::rim::bottom(body, &self.history[0]) == edges
-                {
-                    self.lower_round = Some(distance);
-                }
+            if let Ok(stock) = super::rim::chamfer_rim(body, &edges, distance, id) {
+                return Ok(stock);
             }
-            finished
-        })
+            if !matches!(error, springrep::Error::Unsupported(_)) {
+                return Err(error.into());
+            }
+            let stock = super::rim::sectors(body, body.clone(), &edges, distance, false, id)
+                .map_err(|_| error)?;
+            details.warnings.push(format!("{id}: circular chamfers have square ends at the cylinder setback limits. Check the joints with adjacent blends."));
+            return Ok(stock);
+        }
+
+        let finished = match blend::fillet_edges(body, &edges, distance, id) {
+            Ok(stock) => stock,
+            Err(error @ springrep::Error::Unsupported(_)) => {
+                if let Ok(stock) = self.trimmed_round(body, &edges, distance, id) {
+                    details.warnings.push(format!("{id}: rounded the extended side profile and clipped it to the stock. Inspect the intersections with the end rounds."));
+                    return Ok(stock);
+                }
+                let stock =
+                    super::rim::stopped_round(body, &edges, distance, id).map_err(|_| error)?;
+                details.warnings.push(format!("{id}: inside fillet stops at the ends of the selected straight edge. Check the flat ends against adjacent rounds."));
+                stock
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if let [base, _] = self.history.as_slice() {
+            if self.grid_edges(body) == edges {
+                self.rounded_grid = Some(distance);
+            } else if self.side_trim.is_some() && super::rim::bottom(body, base) == edges {
+                self.lower_round = Some(distance);
+            }
+        }
+        Ok(finished)
     }
     pub(super) fn shell(&self, id: &str, a: &Args, details: &mut super::Details) -> Result<Brep> {
         a.validate(0..=0, &["open", "wall", "except"])?;

@@ -85,16 +85,18 @@ fn sleeve(body: &Brep, id: FaceId, inside: bool) -> Option<Sleeve> {
     })
 }
 
-impl Geometry {
+impl ContactBody {
     /// This is solely a check on the idealised thread envelopes. Never
     /// change either design or its exports. Recheck all residual material.
-    pub fn thread_contact(&self, receiver: &Self, target: &ContactBody) -> Result<bool> {
-        for f in self.body.face_ids() {
-            let Some(shank) = sleeve(&self.body, f, false) else {
+    pub fn thread_contact(&self, receiver: &Self) -> Result<bool> {
+        let fastener = self.0.brep();
+        let target = receiver.0.brep();
+        for f in fastener.face_ids() {
+            let Some(shank) = sleeve(fastener, f, false) else {
                 continue;
             };
-            for g in receiver.body.face_ids() {
-                let Some(bore) = sleeve(&receiver.body, g, true) else {
+            for g in target.face_ids() {
+                let Some(bore) = sleeve(target, g, true) else {
                     continue;
                 };
                 let ratio = bore.radius / shank.radius;
@@ -120,9 +122,9 @@ impl Geometry {
                 let minor =
                     primitive::cylinder(&axis, bore.radius - EPS, bore.length + 2. * EPS, "minor")?;
                 let allowance = boolean::difference(&major, &minor)?;
-                let rest = boolean::difference(&self.body, &allowance)?;
+                let rest = boolean::difference(fastener, &allowance)?;
                 if rest.solid_ids().next().is_some()
-                    && ContactBody(overlap::Body::new(rest)?).shared(target)? == 0.
+                    && ContactBody(overlap::Body::new(rest)?).shared(receiver)? == 0.
                 {
                     return Ok(true);
                 }

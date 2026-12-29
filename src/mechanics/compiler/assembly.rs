@@ -186,20 +186,20 @@ fn collisions(placed: &BTreeMap<String, Geometry>, threads: &Threads) -> Result<
     let mut result = Interferences::default();
     let bodies = placed
         .iter()
-        .map(|(id, g)| Ok((id, g.contact_body()?)))
-        .collect::<Result<BTreeMap<_, _>>>()?;
+        .map(|(id, g)| Ok((id.as_str(), g.contact_body()?)))
+        .collect::<Result<Vec<_>>>()?;
     let owns = |key: &str, name: &str| {
         key == name || name.split_once('[').is_some_and(|(base, _)| base == key)
     };
-    for (i, (name, g)) in placed.iter().enumerate() {
-        'pair: for (other, h) in placed.iter().skip(i + 1) {
-            let shared = bodies[name].shared(&bodies[other])?;
+    for (i, (name, g)) in bodies.iter().enumerate() {
+        'pair: for (other, h) in &bodies[i + 1..] {
+            let shared = g.shared(h)?;
             if shared == 0. {
                 continue;
             }
             for (bolt, pilot, fastener, recipient) in [(name, other, g, h), (other, name, h, g)] {
                 if threads.iter().any(|(a, b)| owns(a, bolt) && owns(b, pilot))
-                    && fastener.thread_contact(recipient, &bodies[pilot])?
+                    && fastener.thread_contact(recipient)?
                 {
                     result
                         .engagements

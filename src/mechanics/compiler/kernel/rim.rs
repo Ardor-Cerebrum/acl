@@ -133,9 +133,8 @@ pub(super) fn stopped_round(b: &Brep, edges: &[EdgeId], r: f64, id: &str) -> Res
             if e.start != end && e.end != end {
                 return false;
             }
-            let fs = sides(b, other).collect::<Vec<_>>();
-            fs.iter().any(|&f| f == a || f == c)
-                && fs.iter().any(|&f| {
+            sides(b, other).any(|f| f == a || f == c)
+                && sides(b, other).any(|f| {
                     let face = b.face(f);
                     if !matches!(face.surface, Surface::Cylinder(_)) {
                         return false;
@@ -201,18 +200,19 @@ pub(super) fn sectors(
     let mut volume = measure::volume(&stock);
     for &e in edges {
         let edge = b.edge(e);
-        let Some(Curve::Circle(c)) = &edge.curve else {
+        let Some(curve @ Curve::Circle(c)) = &edge.curve else {
             return Err(err());
         };
         let [u, v] = b.edge_uses(e) else {
             return Err(err());
         };
-        let (left, right) = (b.face(b.coedge_face(*u)), b.face(b.coedge_face(*v)));
-        let (cap, cyl, sign) = if matches!(left.surface, Surface::Plane(_)) {
+        let (left, right) = (b.coedge_face(*u), b.coedge_face(*v));
+        let (cap, cylinder, sign) = if matches!(b.face(left).surface, Surface::Plane(_)) {
             (left, right, 1.)
         } else {
             (right, left, -1.)
         };
+        let (cap, cyl) = (b.face(cap), b.face(cylinder));
         let (Surface::Plane(p), Surface::Cylinder(w)) = (&cap.surface, &cyl.surface) else {
             return Err(err());
         };
@@ -223,13 +223,7 @@ pub(super) fn sectors(
             return Err(err());
         }
         let (a, z) = edge.range;
-        let curve = edge.curve.as_ref().ok_or_else(err)?;
         let x = if cap.reversed { p.frame.z } else { -p.frame.z };
-        let cylinder = if sign > 0. {
-            b.coedge_face(*v)
-        } else {
-            b.coedge_face(*u)
-        };
         let extend = |t: f64, direction: f64| -> Result<f64> {
             if round || edge.start == edge.end {
                 return Ok(t);

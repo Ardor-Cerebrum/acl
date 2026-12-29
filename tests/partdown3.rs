@@ -51,10 +51,16 @@ fn directed_chamfers_and_drafts_change_volume() {
         slope=draft(b.near([6,0,1]),angle:45 deg,from:xy(0))",
     );
     close(m.solid.volume_mm3(), (12. - 1.5) * 8. * 3.);
-    invalid(
-        "sketch p on xy { a=rect(8,8) } b=extrude(p,5)
-        bevel=chamfer(edges(b.end),[1,2])",
-    );
+    for op in [
+        "chamfer(edges(b.end),[1,2])",
+        "chamfer(edges(b.end),1,along:b.top)",
+        "fillet(edges(b.end),1,along:b.top)",
+        "fillet(edges(b.end))",
+    ] {
+        invalid(&format!(
+            "sketch p on xy {{ a=rect(8,8) }} b=extrude(p,5) bevel={op}"
+        ));
+    }
 }
 
 #[test]
@@ -443,16 +449,21 @@ fn thread_engagement_leaves_the_head_axis_and_bore_depth_checked() {
         fs::write(&entry, a).unwrap();
         compile_file(&entry, &Overrides::new(), None)
     };
-    let ok = run(body, asm).unwrap();
-    let hit = &ok.details.checks[0]["thread_engagements"][0];
-    close(
-        hit["shared_mm3"].as_f64().unwrap(),
-        PI * 6. * (1.5_f64.powi(2) - 1.25_f64.powi(2)),
-    );
-    close(
-        ok.solid.volume_mm3(),
-        4800. + PI * (2. * 2.5_f64.powi(2) + 6. * 1.5_f64.powi(2) - 8. * 1.25_f64.powi(2)),
-    );
+    // Exercise both component orders in the collision check.
+    for name in ["screw", "z_screw"] {
+        let ok = run(body, &asm.replace("screw", name)).unwrap();
+        let hit = &ok.details.checks[0]["thread_engagements"][0];
+        assert_eq!(hit["fastener"], name);
+        assert_eq!(hit["recipient"], "work");
+        close(
+            hit["shared_mm3"].as_f64().unwrap(),
+            PI * 6. * (1.5_f64.powi(2) - 1.25_f64.powi(2)),
+        );
+        close(
+            ok.solid.volume_mm3(),
+            4800. + PI * (2. * 2.5_f64.powi(2) + 6. * 1.5_f64.powi(2) - 8. * 1.25_f64.powi(2)),
+        );
+    }
     for (p, a) in [
         (
             body.to_owned(),

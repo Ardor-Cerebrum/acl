@@ -320,7 +320,6 @@ impl Part {
             }
             "hole" => self.hole(id, a, d),
             "chamfer" | "fillet" => {
-                a.validate(2..=2, &["along"])?;
                 self.solid = Some(self.finish_edges(id, k, a, d)?);
                 self.features.insert(
                     id.into(),
