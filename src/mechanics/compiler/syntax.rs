@@ -15,6 +15,8 @@ pub(super) enum Unit {
     Pressure,
     Torque,
     Speed,
+    AnglePerLength,
+    LengthPerAngle,
 }
 impl Unit {
     fn read(word: &str) -> Option<(Self, f64)> {
@@ -381,12 +383,24 @@ impl<'a> Parser<'a> {
             let (mut u, mut factor) = Unit::read(self.current().text)
                 .inspect(|_| self.i += 1)
                 .unwrap_or((Unit::Scalar, 1.));
-            if u == Unit::Angle
-                && self.at("/")
-                && self.tokens.get(self.i + 1).is_some_and(|t| t.text == "s")
+            if self.at("/")
+                && let Some(next) = self.tokens.get(self.i + 1)
             {
-                u = Unit::Speed;
-                self.i += 2;
+                let rate = match (u, next.text, Unit::read(next.text)) {
+                    (Unit::Angle, "s", _) => Some((Unit::Speed, 1.)),
+                    (Unit::Angle, _, Some((Unit::Length, scale))) => {
+                        Some((Unit::AnglePerLength, scale))
+                    }
+                    (Unit::Length, _, Some((Unit::Angle, scale))) => {
+                        Some((Unit::LengthPerAngle, scale))
+                    }
+                    _ => None,
+                };
+                if let Some((unit, scale)) = rate {
+                    u = unit;
+                    factor /= scale;
+                    self.i += 2;
+                }
             }
             if u == Unit::Mass
                 && self.at("/")

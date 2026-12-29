@@ -5,25 +5,22 @@ use springrep::profile::region::Region;
 use std::{collections::BTreeMap, sync::OnceLock};
 
 type Lettering = (f64, BTreeMap<String, (f64, Vec<Vec<[f64; 2]>>)>);
-static FONT: OnceLock<Lettering> = OnceLock::new();
-pub(super) fn text(a: &Args, warnings: &mut Vec<String>) -> Result<Region> {
+static BOLD: OnceLock<Lettering> = OnceLock::new();
+static SANS: OnceLock<Lettering> = OnceLock::new();
+pub(super) fn text(a: &Args) -> Result<Region> {
     a.validate(1..=1, &["font", "height", "at", "align"])?;
     let text = a.pos[0].text()?;
     if text.len() > 256 || text.trim().is_empty() {
         return Err(Diagnostic::new("invalid lettering length"));
     }
-    let (cap, glyphs) = FONT.get_or_init(|| {
-        serde_json::from_str(include_str!("lettering.json")).expect("bundled font")
-    });
+    let (font, data) = match a.word("font", "bold")? {
+        "bold" => (&BOLD, include_str!("lettering.json")),
+        "sans" => (&SANS, include_str!("sans.json")),
+        _ => return Err(Diagnostic::new("unknown font")),
+    };
+    let (cap, glyphs) = font.get_or_init(|| serde_json::from_str(data).expect("bundled font"));
     let scale = a.get("height")?.positive()? / cap;
     let at = a.opt("at").map(point).transpose()?.unwrap_or(Vec2::ZERO);
-    match a.word("font", "bold")? {
-        "bold" => {}
-        "sans" => {
-            warnings.push("Using the bundled bold sans face. Glyph geometry can differ.".into())
-        }
-        _ => return Err(Diagnostic::new("unknown font")),
-    }
     let glyphs = text
         .chars()
         .map(|c| {

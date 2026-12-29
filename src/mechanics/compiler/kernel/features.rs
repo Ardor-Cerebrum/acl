@@ -153,12 +153,18 @@ impl Part {
                 self.solid = Some(kept);
                 Ok(())
             }
+            "skin" => self.apply(id, super::surface::skin(id, a, false)?, false, None),
+            "cut" if a.opt("skin").is_some() => {
+                self.apply(id, super::surface::skin(id, a, true)?, true, None)
+            }
             "cut" if a.opt("surface").is_some() => {
-                let tool = self.surface_tool(id, a)?;
-                d.warnings.push(
-                    "Surface cut uses a tensor-product interpolant through the sampled grid."
-                        .into(),
-                );
+                let (tool, quadratic) = self.surface_tool(id, a)?;
+                if !quadratic {
+                    d.warnings.push(
+                        "Surface cut uses a tensor-product interpolant through the sampled grid."
+                            .into(),
+                    );
+                }
                 self.apply(id, tool, true, None)
             }
             "cut" if a.opt("loft").is_some() => {
@@ -423,6 +429,7 @@ impl Part {
                     _ => return Err(Diagnostic::new("unsupported thread designation")),
                 };
                 d.metadata["threads"][id] = serde_json::json!(spec);
+                d.metadata["pilot_diameters_mm"][id] = serde_json::json!(drill);
                 d.warnings.push(
                     "Tapped holes use pilot diameters. Thread flanks are not modelled.".into(),
                 );
@@ -464,18 +471,13 @@ impl Part {
         if seat.is_some_and(|(d, depth, _)| d <= diameter || depth >= h) {
             return Err(Diagnostic::new("invalid recess depth or diameter"));
         }
-        let mut overlap = false;
+        let mut spacing = f64::INFINITY;
         for (i, p) in points.iter().enumerate() {
             for q in &points[..i] {
-                if p.dist(*q) <= diameter {
-                    overlap = true;
-                }
-                if seat.is_some_and(|(d, _, _)| p.dist(*q) < d) {
-                    d.warnings.push("Intersecting head recesses cut sequentially. Check fastener head clearance.".into())
-                }
+                spacing = spacing.min(p.dist(*q));
             }
         }
-        if overlap {
+        if spacing <= diameter {
             // A later blind cut can enlarge the mouths of an existing pattern.
             // Keep rejecting intersections of the pilots themselves.
             let counterbore = seat.is_none()
@@ -492,10 +494,14 @@ impl Part {
             if !counterbore {
                 return Err(Diagnostic::new("overlapping pilot holes"));
             }
-            d.warnings.push(
-                "Intersecting recesses above a matching pilot pattern. Verify fastener clearance."
-                    .into(),
-            );
+        }
+        let mouth = seat.map_or(diameter, |(diameter, _, _)| diameter);
+        if spacing < mouth {
+            let overlap = mouth - spacing;
+            d.metadata["recess_overlap_mm"][id] = serde_json::json!(overlap);
+            d.warnings.push(format!(
+                "{id}: head recesses overlap by up to {overlap:.4} mm. Check fastener head clearance."
+            ));
         }
         self.pilot_sizes.insert(id.into(), (diameter, h));
         self.drills.insert(
@@ -519,7 +525,7 @@ impl Part {
             }
             tools.push(tool);
         }
-        if seat.is_none() && !overlap {
+        if seat.is_none() && spacing > diameter {
             self.apply(id, stack(tools)?, true, None)
         } else {
             for b in tools {

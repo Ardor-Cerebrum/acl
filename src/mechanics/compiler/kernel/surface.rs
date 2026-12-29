@@ -1,6 +1,8 @@
 //! Cut a height field sampled on a rectangular grid. The tool closes beyond
 //! the body in the requested direction so only the interpolant touches it.
-use super::{Args, Brep, Diagnostic, Part, Result, Vec3, extremum, measure, vector};
+use super::{
+    Args, Brep, Diagnostic, Expr, Part, Plane, Result, Vec2, Vec3, extremum, measure, vector,
+};
 use springrep::{
     geom::{BSpline, NurbsSurface},
     sew::{self, Piece},
@@ -14,31 +16,79 @@ fn parameters(n: usize) -> Vec<f64> {
     (0..n).map(|i| i as f64 / (n - 1) as f64).collect()
 }
 
+fn samples(grid: &Expr) -> Result<(Vec<Vec3>, usize, usize)> {
+    let rows = grid.list()?;
+    let nu = rows.len();
+    let nv = rows
+        .first()
+        .map(Expr::list)
+        .transpose()?
+        .map_or(0, |r| r.len());
+    if !(2..=64).contains(&nu) || !(2..=64).contains(&nv) {
+        return Err(Diagnostic::new("expected a 2..64 by 2..64 point grid"));
+    }
+    let mut points = Vec::with_capacity(nu * nv);
+    for row in rows {
+        let r = row.list()?;
+        if r.len() != nv {
+            return Err(Diagnostic::new("surface rows differ in length"));
+        }
+        for point in r {
+            points.push(vector(point, false)?);
+        }
+    }
+    Ok((points, nu, nv))
+}
+
+// The two grid directions orient the exposed face. Preserve this order
+// even when the part lies on an inclined plane or the grid is reversed.
+pub(super) fn skin(id: &str, a: &Args, cut: bool) -> Result<Brep> {
+    let grid = if cut {
+        a.validate(0..=0, &["skin", "side", "thick"])?;
+        a.get("skin")?
+    } else {
+        a.validate(1..=1, &["side", "thick"])?;
+        &a.pos[0]
+    };
+    if a.word("side", "inside")? != "inside" {
+        return Err(Diagnostic::new("only inward skin thickness is supported"));
+    }
+    let depth = a.get("thick")?.positive()?;
+    let (points, nu, nv) = samples(grid)?;
+    let origin = points[0];
+    let du = points[(nu - 1) * nv] - origin;
+    let dv = points[nv - 1] - origin;
+    let plane = Plane::new(origin, axis(du.cross(dv))?, axis(du)?)?;
+    for (stride, n, direction) in [(nv, nu, du), (1, nv, dv)] {
+        let dir = axis(direction)?;
+        let mut previous = 0.;
+        for i in 1..n {
+            let v = points[i * stride] - origin;
+            if v.dot(dir) <= previous || v.cross(dir).norm() > 1e-7 {
+                return Err(Diagnostic::new(
+                    "expected straight, increasing skin grid axes",
+                ));
+            }
+            previous = v.dot(dir);
+        }
+    }
+    for (i, p) in points.iter().enumerate() {
+        if (*p - points[i / nv * nv] - (points[i % nv] - origin)).norm() > 1e-7 {
+            return Err(Diagnostic::new("expected a planar parallelogram skin grid"));
+        }
+    }
+    let u = Vec2::new(du.norm(), 0.);
+    let v = Vec2::new(dv.dot(plane.x), dv.dot(plane.y));
+    let profile = springrep::profile::Profile::polygon(&[Vec2::ZERO, u, u + v, v], &["side"; 4]);
+    Ok(sweep::extrude(&profile, &plane, -depth, id)?)
+}
+
 impl Part {
-    pub(super) fn surface_tool(&self, id: &str, a: &Args) -> Result<Brep> {
+    pub(super) fn surface_tool(&self, id: &str, a: &Args) -> Result<(Brep, bool)> {
         a.validate(0..=0, &["surface", "toward"])?;
         let n = axis(vector(a.get("toward")?, true)?)?;
-        let rows = a.get("surface")?.list()?;
-        let nu = rows.len();
-        let nv = rows
-            .first()
-            .map(|e| e.list())
-            .transpose()?
-            .map_or(0, |r| r.len());
-        if !(2..=64).contains(&nu) || !(2..=64).contains(&nv) {
-            return Err(Diagnostic::new("expected a 2..64 by 2..64 point grid"));
-        }
-        let mut samples = Vec::with_capacity(nu * nv);
-        for row in rows {
-            let r = row.list()?;
-            if r.len() != nv {
-                return Err(Diagnostic::new("surface rows differ in length"));
-            }
-            for e in r {
-                samples.push(vector(e, false)?);
-            }
-        }
-        self.grid_tool(id, n, samples, nu, nv)
+        let (points, nu, nv) = samples(a.get("surface")?)?;
+        self.grid_tool(id, n, points, nu, nv)
     }
     fn grid_tool(
         &self,
@@ -47,7 +97,7 @@ impl Part {
         mut samples: Vec<Vec3>,
         nu: usize,
         nv: usize,
-    ) -> Result<Brep> {
+    ) -> Result<(Brep, bool)> {
         let bounds = measure::bbox(self.body()?);
         let flat = |p: Vec3| p - n * p.dot(n);
         let o = flat(samples[0]);
@@ -74,31 +124,26 @@ impl Part {
                 ));
             }
         }
-        // A quadratic sampled densely still needs only three points per
-        // direction. Check the whole grid before removing redundant knots.
-        let mut nu = nu;
-        let mut nv = nv;
-        if nu > 3 && nv > 3 && nu % 2 == 1 && nv % 2 == 1 {
-            let quadratic = |start: usize, stride: usize, length: usize| {
-                let point = |i| samples[start + i * stride];
-                let (a, b, c) = (point(0), point(length / 2), point(length - 1));
-                (0..length).all(|i| {
-                    let t = i as f64 / (length - 1) as f64;
-                    let mid = b * 2. - (a + c) * 0.5;
-                    (a * ((1. - t) * (1. - t)) + mid * (2. * t * (1. - t)) + c * (t * t) - point(i))
-                        .norm()
-                        < 1e-9
-                })
-            };
-            if (0..nu).all(|i| quadratic(i * nv, 1, nv)) && (0..nv).all(|j| quadratic(j, nv, nu)) {
-                samples = samples
-                    .chunks_exact(nv)
-                    .step_by(nu / 2)
-                    .flat_map(|r| r.iter().step_by(nv / 2).copied())
-                    .collect();
-                (nu, nv) = (3, 3);
-            }
-        }
+        // On a uniform grid a quadratic has vanishing third differences.
+        // Test every row and column, including the samples we will discard.
+        let quadratic = |start: usize, stride: usize, len: usize| {
+            let at = |i| samples[start + i * stride];
+            (0..len - 3).all(|i| (at(i + 3) - at(i) - (at(i + 2) - at(i + 1)) * 3.).norm() < 1e-10)
+        };
+        let exact = nu >= 4
+            && nv >= 4
+            && (0..nu).all(|i| quadratic(i * nv, 1, nv))
+            && (0..nv).all(|j| quadratic(j, nv, nu));
+        let (nu, nv) = if exact && nu % 2 == 1 && nv % 2 == 1 {
+            samples = samples
+                .chunks_exact(nv)
+                .step_by(nu / 2)
+                .flat_map(|r| r.iter().step_by(nv / 2).copied())
+                .collect();
+            (3, 3)
+        } else {
+            (nu, nv)
+        };
         let (u, v) = (parameters(nu), parameters(nv));
         // Interpolation is linear in the samples. Solve each row and then
         // each column of its control points to obtain the two spline bases.
@@ -162,7 +207,7 @@ impl Part {
                 .collect();
             faces.push(patch(knots, &linear, len, 2, wall, "wall")?);
         }
-        Ok(sew::sew(&faces, 1e-7, id)?)
+        Ok((sew::sew(&faces, 1e-7, id)?, exact))
     }
 }
 
@@ -266,7 +311,7 @@ impl Part {
                 }
             }
         }
-        let cutter = self.grid_tool(cap, dir, samples, N, N)?;
+        let (cutter, _) = self.grid_tool(cap, dir, samples, N, N)?;
         let inset = Region::of(&sketch.profiles[0])?.offset(-wall)?.profiles()?;
         let [profile] = inset.as_slice() else {
             return Ok(None);

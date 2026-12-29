@@ -1,5 +1,5 @@
-"""Rebuild ACL's rounded, polygonal ASCII subset from DejaVu Sans Bold.
-Run with fontTools 4.69.1 on DejaVuSans-Bold.ttf from matplotlib 3.11.2.
+"""Rebuild ACL's polygonal ASCII subsets from DejaVu Sans and DejaVu Sans Bold.
+Pass the matplotlib 3.11.2 ttf directory. Requires fontTools 4.69.1.
 The generated data is covered by docs/notices/dejavu.txt.
 """
 import json
@@ -32,10 +32,13 @@ class Outline(BasePen):
         loop = self.loops[-1]
         if loop[-1] == loop[0]:
             loop.pop()
+        # Some TrueType glyphs include isolated points without an outline.
+        if not loop:
+            self.loops.pop()
 
 
-def main():
-    font = TTFont(sys.argv[1])
+def generate(path, name):
+    font = TTFont(path)
     glyphs = font.getGlyphSet()
     cmap = font.getBestCmap()
     data = {}
@@ -45,9 +48,11 @@ def main():
         glyph.draw(pen)
         data[chr(code)] = [glyph.width, pen.loops]
     cap = font["glyf"][cmap[ord("H")]].yMax
-    target = Path(__file__).resolve().parents[1] / "src/mechanics/compiler/kernel/lettering.json"
+    target = Path(__file__).resolve().parents[1] / "src/mechanics/compiler/kernel" / name
     target.write_text(json.dumps([cap, data], separators=(",", ":")) + "\n")
 
 
 if __name__ == "__main__":
-    main()
+    fonts = Path(sys.argv[1])
+    generate(fonts / "DejaVuSans-Bold.ttf", "lettering.json")
+    generate(fonts / "DejaVuSans.ttf", "sans.json")

@@ -138,6 +138,32 @@ fn reversed_joint_declaration_order_does_not_change_the_pose() {
         fs::write(&path, src.replace("first:90 deg", invalid)).unwrap();
         assert!(folded().is_err(), "{invalid}");
     }
+    let lift = src
+        .replace("second=revolute", "second=prismatic")
+        .replace("ratio:-1", "per_turn:12 mm");
+    fs::write(&path, &lift).unwrap();
+    close(
+        folded().unwrap().details.frames["link[1].pin"].origin_mm[2],
+        3.,
+    );
+    let turn = src
+        .replace("first=revolute", "first=prismatic")
+        .replace("limit:-90..90 deg", "at:2 mm")
+        .replace("first:90 deg", "first:6 mm")
+        .replace("ratio:-1", "at:10 deg,ratio:20 deg/mm");
+    fs::write(&path, &turn).unwrap();
+    let tip = folded().unwrap().details.frames["link[1].tip"].origin_mm;
+    close(tip[0], 3.);
+    close(tip[1], 3.);
+    close(tip[2], 6.);
+    for invalid in [
+        turn.replace("deg/mm", "mm/deg"),
+        turn.replace("20 deg/mm", "20"),
+        lift.replace("per_turn:12 mm", "per_turn:12 mm,ratio:1"),
+    ] {
+        fs::write(&path, invalid).unwrap();
+        assert!(folded().is_err());
+    }
     fs::write(
         &path,
         src.replace("limit:-90..90 deg", "follows:second")

@@ -148,6 +148,14 @@ fn calculate(op: &str, (a, u): (f64, Unit), (b, v): (f64, Unit)) -> Result<Expr>
         "*" if u == Scalar => (a * b, v),
         "*" if v == Scalar => (a * b, u),
         "*" if u == Length && v == Length => (a * b, Area),
+        "*" if matches!((u, v), (AnglePerLength, Length) | (Length, AnglePerLength)) => {
+            (a * b, Angle)
+        }
+        "*" if matches!((u, v), (LengthPerAngle, Angle) | (Angle, LengthPerAngle)) => {
+            (a * b, Length)
+        }
+        "/" if u == Angle && v == Length => (a / b, AnglePerLength),
+        "/" if u == Length && v == Angle => (a / b, LengthPerAngle),
         "/" if u == v => (a / b, Scalar),
         "/" if v == Scalar => (a / b, u),
         "/" if u == Area && v == Length => (a / b, Length),

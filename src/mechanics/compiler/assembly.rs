@@ -16,6 +16,35 @@ struct Coordinate {
     motion: Option<Unit>,
     angle: f64,
     travel: f64,
+    position: f64,
+    rest: f64,
+}
+
+impl Coordinate {
+    fn follower(&self, unit: Unit, args: &Args) -> Result<(f64, f64)> {
+        let rate = match (self.motion, unit) {
+            (Some(Unit::Angle), Unit::Length) => Unit::LengthPerAngle,
+            (Some(Unit::Length), Unit::Angle) => Unit::AnglePerLength,
+            (Some(from), to) if from == to => Unit::Scalar,
+            _ => return Err(Diagnostic::new("cannot follow a fixed joint")),
+        };
+        let ratio = match (args.opt("ratio"), args.opt("per_turn")) {
+            (Some(r), None) => r.value(rate)?,
+            (None, Some(p)) if rate == Unit::LengthPerAngle => p.mm()? / 360.,
+            (None, None) if rate == Unit::Scalar => 1.,
+            _ => return Err(Diagnostic::new("expected a compatible ratio or per_turn")),
+        };
+        // An explicit follower coordinate anchors the pair at the declared
+        // rest pose. A fixed mounting angle or gap is independent of motion.
+        let rest = match (args.opt("at"), args.opt("offset")) {
+            (Some(at), None) => at.value(unit)?,
+            (None, offset) => {
+                self.rest * ratio + offset.map(|v| v.value(unit)).transpose()?.unwrap_or(0.)
+            }
+            _ => return Err(Diagnostic::new("choose either at or offset for a follower")),
+        };
+        Ok((rest + (self.position - self.rest) * ratio, rest))
+    }
 }
 
 fn coordinates(joints: &[(String, Expr)], pose: &Args) -> Result<BTreeMap<String, Coordinate>> {
@@ -35,7 +64,7 @@ fn coordinates(joints: &[(String, Expr)], pose: &Args) -> Result<BTreeMap<String
                 2..=2,
                 &[
                     "same_way", "limit", "at", "follows", "ratio", "offset", "angle", "gap",
-                    "offset_a", "motor",
+                    "offset_a", "motor", "per_turn",
                 ],
             )?;
             let u = match kind {
@@ -52,42 +81,38 @@ fn coordinates(joints: &[(String, Expr)], pose: &Args) -> Result<BTreeMap<String
                     .transpose()?
                     .unwrap_or(0.),
                 travel: a.length("gap", 0.)?,
+                position: 0.,
+                rest: 0.,
             };
             if let Some(u) = u {
-                let position = if let Some(f) = a.opt("follows") {
-                    if a.opt("at").is_some() || driven.contains_key(id) {
+                let (position, rest) = if let Some(f) = a.opt("follows") {
+                    if driven.contains_key(id) {
                         return Err(Diagnostic::new("a pose can only drive independent joints"));
                     }
                     let Some(other) = values.get(f.name()?) else {
                         continue;
                     };
-                    if other.motion != Some(u) {
+                    other.follower(u, a)?
+                } else {
+                    if a.opt("ratio").is_some()
+                        || a.opt("offset").is_some()
+                        || a.opt("per_turn").is_some()
+                    {
                         return Err(Diagnostic::new(
-                            "follower requires the same motion as its leader",
+                            "ratio, per_turn and offset require follows",
                         ));
                     }
-                    let base = if u == Unit::Angle {
-                        other.angle
-                    } else {
-                        other.travel
-                    };
-                    base * a.opt("ratio").map(Expr::scalar).transpose()?.unwrap_or(1.)
-                        + a.opt("offset")
-                            .map(|v| v.value(u))
-                            .transpose()?
-                            .unwrap_or(0.)
-                } else {
-                    if a.opt("ratio").is_some() || a.opt("offset").is_some() {
-                        return Err(Diagnostic::new("ratio and offset require follows"));
-                    }
-                    driven
+                    let rest = a.opt("at").map(|v| v.value(u)).transpose()?.unwrap_or(0.);
+                    let position = driven
                         .remove(id)
                         .as_ref()
-                        .or_else(|| a.opt("at"))
                         .map(|v| v.value(u))
                         .transpose()?
-                        .unwrap_or(0.)
+                        .unwrap_or(rest);
+                    (position, rest)
                 };
+                c.position = position;
+                c.rest = rest;
                 if let Some(limits) = a.opt("limit") {
                     let [lo, hi] = limits.range(u)?;
                     if position < lo || position > hi {
@@ -99,7 +124,7 @@ fn coordinates(joints: &[(String, Expr)], pose: &Args) -> Result<BTreeMap<String
                 } else {
                     c.travel += position
                 }
-            } else if ["limit", "at", "follows", "ratio", "offset"]
+            } else if ["limit", "at", "follows", "ratio", "offset", "per_turn"]
                 .iter()
                 .any(|k| a.opt(k).is_some())
             {

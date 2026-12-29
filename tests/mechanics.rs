@@ -27,7 +27,7 @@ fn modules_are_explicit_and_checked() {
 }
 
 #[test]
-fn revolve_a_hollow_sleeve() {
+fn hollow_tube_and_revolved_sleeve_have_equal_volume() {
     let s = r#"partdown 3 part "Sleeve" {
         sketch section on xz { wall = rect(2 mm, 12 mm, center: [5 mm, 6 mm]) }
         shell1 = revolve(section, axis: y)
@@ -37,6 +37,24 @@ fn revolve_a_hollow_sleeve() {
     close(m.solid.volume_mm3(), PI * (36. - 16.) * 12.);
     assert!(m.step().contains("CYLINDRICAL_SURFACE"));
     assert!(m.stl().unwrap().len() > 84);
+    let tube = r#"partdown 3 part "Tube" {
+        t=tube(spline([[0,0,0],[0,0,4],[0,0,12]]), d:12,wall:2)
+    }"#;
+    let build = |s: &str| compile(s, &Overrides::new());
+    close(
+        build(tube).unwrap().solid.volume_mm3(),
+        m.solid.volume_mm3(),
+    );
+    for arg in ["wall:0", "wall:6", "along:[[0,0,0],[0,0,4]]"] {
+        assert!(build(&tube.replace("wall:2", arg)).is_err());
+    }
+    // The natural spline has slopes ±3/4 at the ports. A unit radius
+    // therefore projects 0.6 mm past each end of the centreline.
+    let bent = r#"partdown 3 part "Hose" {
+        t=tube(along:spline([[0,0,0],[10,5,0],[20,0,0]]),d:2)
+    }"#;
+    close(build(bent).unwrap().solid.size_mm()[0], 21.2);
+    assert!(build(&bent.replace("10,5", "0,0")).is_err());
 }
 
 #[test]
@@ -159,6 +177,19 @@ fn variable_pitch_and_profile_shift_produce_solids_and_disclose_approximations()
     // Pitch integral = 7 mm. Caps add just under one wire diameter.
     assert!((m.solid.size_mm()[2] - 8.).abs() < 0.01);
     assert!(m.details.warnings.iter().any(|w| w.contains("spline")));
+    let constant = spring.replace("[end_pitch, mid_pitch, mid_pitch, end_pitch]", "[2,2,2]");
+    let exact = compile(&constant, &Overrides::new()).unwrap();
+    assert!(exact.details.warnings.is_empty());
+    let scalar = constant
+        .replace("[0.5, 1, 0.5]", "2")
+        .replace("[2,2,2]", "2");
+    close(
+        exact.solid.volume_mm3(),
+        compile(&scalar, &Overrides::new())
+            .unwrap()
+            .solid
+            .volume_mm3(),
+    );
     let gear = include_str!("../examples/pinion.acl");
     let m = compile(gear, &Overrides::new()).unwrap();
     let bored = compile(gear, &Overrides::from([("bore".to_owned(), 6.)])).unwrap();
@@ -167,6 +198,19 @@ fn variable_pitch_and_profile_shift_produce_solids_and_disclose_approximations()
         6. * PI * (36. - 25.) / 4.,
     );
     assert!(m.details.warnings.iter().any(|w| w.contains("gear")));
+    let ring = r#"partdown 3 part "Ring" {
+        sketch p on xy { rim=circle(d:50)-gear(40,module:1,inside:true,backlash:0.05) }
+        gear_body=extrude(p,3)
+    }"#;
+    let volume = |s: &str| compile(s, &Overrides::new()).unwrap().solid.volume_mm3();
+    assert!(volume(ring) < volume(&ring.replace("0.05", "0")));
+    assert!(
+        compile(
+            &ring.replace("inside:true", "inside:true,shift:1"),
+            &Overrides::new()
+        )
+        .is_err()
+    );
     for src in [
         spring.replace("0.5, 1, 0.5", "0.5, 0, 0.5"),
         gear.replace("shift: 0.25", "shift: 0.25, extra: 12"),
@@ -202,6 +246,7 @@ fn overlapping_fastener_seats_do_not_relax_pilot_checks() {
         30. * 18. * 6. - 4. * 2. * PI * 1.5 * 1.5 - 2. * (2. * PI * 3.5 * 3.5 - lens),
     );
     assert!(m.details.warnings.iter().any(|w| w.contains("recesses")));
+    assert_eq!(m.details.metadata["recess_overlap_mm"]["seats"], 1.);
     let overlapping = src.replace("d:3 mm", "d:6.5 mm");
     assert!(compile(&overlapping, &Overrides::new()).is_err());
 }
@@ -216,6 +261,7 @@ fn open_stroke_has_flat_ends_and_mitered_corners() {
     let m = compile(src, &Overrides::new()).unwrap();
     close(m.solid.volume_mm3(), 16. * 2. * 3.);
     assert_eq!(m.solid.size_mm(), [11., 7., 3.]);
+    assert!(m.details.warnings.is_empty());
 }
 
 #[test]

@@ -19,7 +19,7 @@ Before a public release, confirm the copyright holder and fixture rights, add th
 
 The full compiler builds the pinned [SpringRep sources and local patches](../vendor/springrep/UPSTREAM.md) from the checkout. The kernel keeps its upstream licenses. Open Cascade runs only in separate verification tools. [PartUp](https://github.com/pzfreo/partup) can be run externally for comparison. Its code, IR and assets are absent from the current ACL source tree and distribution. Historical previews used it as a dependency.
 
-The polygonal ASCII lettering in the full build derives from DejaVu Sans Bold. [Font terms](notices/dejavu.txt) accompany the data. To regenerate it run `python3 tools/font.py /path/to/DejaVuSans-Bold.ttf` using the font distributed with Matplotlib 3.11.2 and fontTools 4.69.1. This step is optional.
+The polygonal ASCII lettering in the full build derives from DejaVu Sans and DejaVu Sans Bold. [Font terms](notices/dejavu.txt) accompany the data. To regenerate both subsets run `python3 tools/font.py /path/to/matplotlib/mpl-data/fonts/ttf` using the fonts distributed with Matplotlib 3.11.2 and fontTools 4.69.1. This step is optional.
 
 The preview API uses `Model.solid.drilled_holes() -> Option<usize>` because a general solid has no reliable drill count. The prior `hole_count()` method is specific to prism stock.
 

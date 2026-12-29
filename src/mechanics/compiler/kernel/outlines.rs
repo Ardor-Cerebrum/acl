@@ -2,7 +2,7 @@
 use super::{Args, Diagnostic, Expr, Result, Vec2, point};
 use std::f64::consts::{PI, TAU};
 pub(super) fn gear(a: &Args) -> Result<Vec<Vec2>> {
-    a.validate(1..=1, &["module", "shift", "backlash", "turn"])?;
+    a.validate(1..=1, &["module", "shift", "backlash", "turn", "inside"])?;
     let teeth = a.pos[0].count()?;
     let module = a.get("module")?.positive()?;
     let shift = a.opt("shift").map(Expr::scalar).transpose()?.unwrap_or(0.);
@@ -10,22 +10,43 @@ pub(super) fn gear(a: &Args) -> Result<Vec<Vec2>> {
     if !(3..=128).contains(&teeth) {
         return Err(Diagnostic::new("expected 3 to 128 gear teeth"));
     }
-    shifted_gear(teeth, module, shift, backlash)
+    let inside = a.flag("inside")?;
+    if inside && shift != 0. {
+        return Err(Diagnostic::new(
+            "profile shift on an internal gear is unsupported",
+        ));
+    }
+    shifted_gear(teeth, module, shift, backlash, inside)
         .ok_or_else(|| Diagnostic::new("invalid gear dimensions"))
 }
 // Spur gear, 20 degree pressure angle, positive or negative profile shift.
 // Four chords per flank in roll-angle space, as observed in a ShapeKit export.
 // No claim about a hob, the root fillet or meshing under load.
-fn shifted_gear(teeth: usize, module: f64, shift: f64, backlash: f64) -> Option<Vec<Vec2>> {
+fn shifted_gear(
+    teeth: usize,
+    module: f64,
+    shift: f64,
+    backlash: f64,
+    inside: bool,
+) -> Option<Vec<Vec2>> {
     let n = teeth as f64;
     let pressure = 20_f64.to_radians();
     let radius = n * module / 2.;
-    let root = radius + module * (shift - 1.25);
-    let tip = radius + module * (1. + shift);
+    // An internal profile is the cutter for the space between teeth.
+    // Backlash widens that space. Its outer radius reaches the dedendum.
+    let (root, tip) = if inside {
+        (radius - module, radius + 1.25 * module)
+    } else {
+        (
+            radius + module * (shift - 1.25),
+            radius + module * (1. + shift),
+        )
+    };
     let base = radius * pressure.cos();
-    if root <= 0. || tip <= base || backlash < 0. || shift.abs() > 1. {
+    if root <= 0. || tip <= base || backlash < 0. || shift.abs() > 1. || (inside && root < base) {
         return None;
     }
+    let backlash = if inside { -backlash } else { backlash };
     let half =
         (PI / 2. + 2. * shift * pressure.tan() - backlash / module) / n + pressure.tan() - pressure;
     let roll = |r: f64| ((r / base).powi(2) - 1.).max(0.).sqrt();
@@ -57,7 +78,7 @@ fn shifted_gear(teeth: usize, module: f64, shift: f64, backlash: f64) -> Option<
     }
     Some(outline.into_iter().map(|[x, y]| Vec2::new(x, y)).collect())
 }
-pub(super) fn stroke(a: &Args) -> Result<Vec<Vec2>> {
+pub(super) fn stroke(a: &Args, warnings: &mut Vec<String>) -> Result<Vec<Vec2>> {
     a.validate(1..=1, &["width"])?;
     let p = a.pos[0]
         .list()?
@@ -68,7 +89,26 @@ pub(super) fn stroke(a: &Args) -> Result<Vec<Vec2>> {
         })
         .collect::<Result<Vec<_>>>()?;
     let radius = a.get("width")?.positive()? / 2.;
-    miter(&p, radius).ok_or_else(|| Diagnostic::new("invalid open stroke"))
+    let vertices = miter(&p, radius).ok_or_else(|| Diagnostic::new("invalid open stroke"))?;
+    // A flat-ended mitered strip has area width × centreline length.
+    // Tight turns can trim an inside corner and break this identity.
+    let length: f64 = p
+        .windows(2)
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .sum();
+    let area = vertices
+        .windows(2)
+        .map(|w| (w[0] - vertices[0]).cross(w[1] - vertices[0]))
+        .sum::<f64>()
+        .abs()
+        / 2.;
+    let target = length * radius * 2.;
+    if vertices.len() != 2 * p.len() || (area - target).abs() > 1e-9 * target.max(1.) {
+        warnings.push(
+            "A tight turn trimmed the inside of a mitered stroke. Check the local width.".into(),
+        );
+    }
+    Ok(vertices)
 }
 // Offset both sides of a literal open polyline. At interior vertices solve
 // dot(displacement, normal) = half_width for the two adjacent normals.

@@ -302,6 +302,30 @@ fn spline_run(
     Ok(BSpline::new(3, params, control)?)
 }
 
+// On each polynomial knot span the difference between a cubic and its
+// chord is itself a Bézier with zero endpoints. The two interior control
+// vectors bound the deviation by the convex hull property.
+fn flatten_span(curve: &BSpline, from: f64, to: f64, out: &mut Vec<NamedSegment>) -> Result<()> {
+    let a = curve.eval_ders(from, 1);
+    let b = curve.eval_ders(to, 1);
+    let chord = b[0] - a[0];
+    let error = |v: Vec3| (v * (to - from) - chord).norm() / 3.;
+    if out.len() >= 4096 {
+        return Err(Diagnostic::new("too many sketch segments"));
+    }
+    if error(a[1]).max(error(b[1])) <= 0.002 {
+        let xy = |p: Vec3| Vec2::new(p.x, p.y);
+        out.push(NamedSegment::line(xy(a[0]), xy(b[0]), "side"));
+        return Ok(());
+    }
+    let mid = (from + to) * 0.5;
+    if mid <= from || mid >= to {
+        return Err(Diagnostic::new("cannot meet the spline chord tolerance"));
+    }
+    flatten_span(curve, from, mid, out)?;
+    flatten_span(curve, mid, to, out)
+}
+
 fn path_segments(a: &Args, warnings: &mut Vec<String>, native: bool) -> Result<Vec<NamedSegment>> {
     a.validate(2..=4096, &[])?;
     let first = point(&a.pos[0])?;
@@ -312,8 +336,7 @@ fn path_segments(a: &Args, warnings: &mut Vec<String>, native: bool) -> Result<V
         let (name, b) = e.call()?;
         if name == "spline" {
             let curve = spline_run(p, last_line, b, warnings)?;
-            let (u, v) = curve.domain();
-            let end = curve.eval(v);
+            let end = curve.eval(curve.domain().1);
             if native {
                 segments.push(NamedSegment::new(
                     Segment::Spline {
@@ -323,17 +346,12 @@ fn path_segments(a: &Args, warnings: &mut Vec<String>, native: bool) -> Result<V
                     "side",
                 ));
             } else {
-                let n = b.pos[0].list()?.len() * 12;
-                if segments.len() + n > 4096 {
-                    return Err(Diagnostic::new("too many sketch segments"));
+                for span in curve.knots().windows(2) {
+                    if span[1] > span[0] {
+                        flatten_span(&curve, span[0], span[1], &mut segments)?;
+                    }
                 }
-                for i in 1..=n {
-                    let q = curve.eval(u + (v - u) * (i as f64 / n as f64));
-                    let q = Vec2::new(q.x, q.y);
-                    segments.push(NamedSegment::line(p, q, "side"));
-                    p = q;
-                }
-                warnings.push("Boolean sketch approximates a spline with line segments.".into());
+                warnings.push("Boolean sketch uses spline chords with a 0.002 mm deviation limit before clipping.".into());
             }
             p = Vec2::new(end.x, end.y);
             last_line = None;
@@ -521,6 +539,14 @@ fn combine(regions: impl IntoIterator<Item = Region>) -> Result<Region> {
     }
     Ok(r)
 }
+fn operation(op: &str) -> Result<Op> {
+    match op {
+        "+" => Ok(Op::Add),
+        "-" => Ok(Op::Cut),
+        "&" => Ok(Op::Intersect),
+        _ => Err(Diagnostic::new("invalid profile operator")),
+    }
+}
 impl SketchBuilder {
     fn region(&mut self, e: &Expr, w: &mut Vec<String>) -> Result<Region> {
         if let Expr::Name(s) = e {
@@ -532,12 +558,7 @@ impl SketchBuilder {
                 .ok_or_else(|| Diagnostic::new(format!("unknown sketch binding '{s}'")));
         }
         if let Expr::Binary(op, l, r) = e {
-            let op = match op.as_str() {
-                "+" => Op::Add,
-                "-" => Op::Cut,
-                "&" => Op::Intersect,
-                _ => return Err(Diagnostic::new("invalid profile operator")),
-            };
+            let op = operation(op)?;
             return Ok(self.region(l, w)?.combine(&self.region(r, w)?, op)?);
         }
         let (k, a) = e.call()?;
@@ -675,31 +696,104 @@ impl SketchBuilder {
             }
             "slot" => slot(a),
             "path" => path(a, w),
-            "text" => font::text(a, w),
+            "text" => font::text(a),
             "gear" => {
-                w.push(
+                let vertices = outlines::gear(a)?;
+                w.push(if a.flag("inside")? {
+                    "Internal gear uses four chords per flank and widens the tooth space by the pitch-circle backlash. Check tooth thickness and fit."
+                } else {
                     "Spur gear uses four chords per involute flank. Verify undercut and backlash."
-                        .into(),
-                );
+                }.into());
                 let angle = a.opt("turn").map(Expr::angle).transpose()?.unwrap_or(0.);
                 Ok(map(
-                    polygon(outlines::gear(a)?, None)?,
+                    polygon(vertices, None)?,
                     |p| turn(p, Vec2::ZERO, angle),
                     false,
                 ))
             }
             "stroke" if a.pos.len() > 1 => arc_stroke(a),
-            "stroke" => {
-                let vertices = outlines::stroke(a)?;
-                if a.pos[0].list()?.len() > 2 {
-                    w.push("Polyline stroke uses flat ends and miter joins.".into());
-                }
-                polygon(vertices, None)
-            }
+            "stroke" => polygon(outlines::stroke(a, w)?, None),
             _ => Err(Diagnostic::new(format!("unsupported profile '{k}'"))),
         }
     }
 }
+// Stretching one coordinate maps an axis-aligned ellipse to a circle and
+// preserves rectangular cuts. Restore each surviving arc as an exact conic.
+fn ellipse(id: &str, a: &Args, clip: Option<(&str, &Args)>) -> Result<Vec<Profile>> {
+    a.validate(2..=2, &["center"])?;
+    let c = center(a)?;
+    let rx = a.pos[0].positive()? / 2.;
+    let ry = a.pos[1].positive()? / 2.;
+    let disk = Profile::named_circle(Vec2::ZERO, 2. * rx, id);
+    let mut profiles = if let Some((op, b)) = clip {
+        b.validate(2..=2, &["center"])?;
+        let d = center(b)? - c;
+        let rect = Profile::rect(
+            Vec2::new(d.x, d.y * rx / ry),
+            b.pos[0].positive()?,
+            b.pos[1].positive()? * rx / ry,
+        );
+        let result = Region::of(&disk)?
+            .combine(&Region::of(&rect)?, operation(op)?)?
+            .merged();
+        result.check_simple()?;
+        result.profiles()?
+    } else {
+        vec![disk]
+    };
+    let restore = |p: Vec2| c + Vec2::new(p.x, p.y * ry / rx);
+    let arc = |start: f64, sweep: f64| {
+        if (rx - ry).abs() < 1e-10 {
+            if sweep.abs() == TAU {
+                return Segment::Circle {
+                    center: c,
+                    radius: rx,
+                    ccw: sweep > 0.,
+                };
+            }
+            return Segment::Arc {
+                center: c,
+                radius: rx,
+                start,
+                sweep,
+            };
+        }
+        let rotation = if rx < ry { PI / 2. } else { 0. };
+        Segment::Ellipse {
+            center: c,
+            rotation,
+            major: rx.max(ry),
+            minor: rx.min(ry),
+            start: if sweep.abs() == TAU {
+                0.
+            } else {
+                start - rotation
+            },
+            sweep,
+        }
+    };
+    for edge in profiles
+        .iter_mut()
+        .flat_map(|p| &mut p.loops)
+        .flat_map(|l| &mut l.segments)
+    {
+        let segment = match edge.segment {
+            Segment::Line { a, b } => Segment::Line {
+                a: restore(a),
+                b: restore(b),
+            },
+            Segment::Arc { start, sweep, .. } => arc(start, sweep),
+            Segment::Circle { ccw, .. } => arc(0., if ccw { TAU } else { -TAU }),
+            _ => return Err(Diagnostic::new("unexpected ellipse boundary")),
+        };
+        *edge = NamedSegment::new(segment, id);
+    }
+    if profiles.is_empty() {
+        return Err(Diagnostic::new("empty ellipse profile"));
+    }
+    Ok(profiles)
+}
+
 pub(super) fn sketch(
     items: Vec<(String, Expr)>,
     warnings: &mut Vec<String>,
@@ -716,58 +810,20 @@ pub(super) fn sketch(
         }
         return Ok(vec![Profile::outline(segments)]);
     }
-    if let [(id, Expr::Binary(op, left, right))] = items.as_slice()
-        && op == "&"
-        && let Expr::Call(k, a) = left.as_ref()
-        && k == "ellipse"
-        && let Expr::Call(m, b) = right.as_ref()
-        && m == "rect"
-        && b.opt("corner").is_none()
-    {
-        // Preserve exact semi-ellipses, particularly when revolving a meridian.
-        a.validate(2..=2, &["center"])?;
-        b.validate(2..=2, &["center"])?;
-        let (rx, ry) = (a.pos[0].positive()? / 2., a.pos[1].positive()? / 2.);
-        let c = center(a)?;
-        let d = center(b)? - c;
-        let (w, h) = (b.pos[0].positive()? / 2., b.pos[1].positive()? / 2.);
-        if w >= rx + d.x.abs() && (d.y.abs() - h).abs() < 1e-8 && h * 2. >= ry && rx >= ry {
-            let arc = Segment::Ellipse {
-                center: c,
-                rotation: 0.,
-                major: rx,
-                minor: ry,
-                start: if d.y > 0. { 0. } else { PI },
-                sweep: PI,
-            };
-            let chord = NamedSegment::line(arc.end(), arc.start(), id);
-            return Ok(vec![Profile::outline(vec![
-                NamedSegment::new(arc, id),
-                chord,
-            ])]);
+    if let [(id, expr)] = items.as_slice() {
+        match expr {
+            Expr::Call(k, a) if k == "ellipse" => return ellipse(id, a, None),
+            Expr::Binary(op, left, right)
+                if let Expr::Call(k, a) = left.as_ref()
+                    && k == "ellipse"
+                    && let Expr::Call(m, b) = right.as_ref()
+                    && m == "rect"
+                    && b.opt("corner").is_none() =>
+            {
+                return ellipse(id, a, Some((op, b)));
+            }
+            _ => {}
         }
-    }
-    // Region supports lines and circles. Preserve a native conic for a standalone ellipse.
-    if let [(id, Expr::Call(k, a))] = items.as_slice()
-        && k == "ellipse"
-    {
-        a.validate(2..=2, &["center"])?;
-        let u = a.pos[0].positive()? * 0.5;
-        let v = a.pos[1].positive()? * 0.5;
-        let center = center(a)?;
-        let mut p = Profile::circle(center, u * 2.);
-        if (u - v).abs() > 1e-10 {
-            p.loops[0].segments[0].segment = springrep::profile::Segment::Ellipse {
-                center,
-                rotation: if u < v { PI / 2. } else { 0. },
-                major: u.max(v),
-                minor: u.min(v),
-                start: 0.,
-                sweep: TAU,
-            };
-        }
-        p.loops[0].segments[0].names = [id.clone()].into_iter().collect();
-        return Ok(vec![p]);
     }
     let mut s = SketchBuilder::default();
     let mut ids = Vec::new();

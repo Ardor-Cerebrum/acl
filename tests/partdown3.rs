@@ -36,6 +36,17 @@ fn area_of_a_semi_circle_and_true_ellipse() {
     close(half.solid.volume_mm3(), PI * 40.);
     let oval = part("sketch p on xy { curve=ellipse(10 mm,16 mm) } b=extrude(p,3 mm)");
     close(oval.solid.volume_mm3(), PI * 120.);
+    let clipped =
+        part("sketch p on xy { curve=ellipse(10,16)-rect(7,20,center:[3.5,0]) } b=extrude(p,3)");
+    close(clipped.solid.volume_mm3(), PI * 60.);
+    assert!(clipped.details.warnings.is_empty());
+    assert!(clipped.step().contains("ELLIPSE("));
+    let arch = part(
+        "sketch p on xy { curve=path([-4,0],line([4,0]),spline([[0,4],[-4,0]]))-rect(2,2) } b=extrude(p,1)",
+    );
+    // The two equal chord lengths give y = 4 - x²/4 on [-4, 4].
+    assert!((arch.solid.volume_mm3() - (64. / 3. - 2.)).abs() < 8. * 0.002);
+    assert!(arch.details.warnings.iter().any(|w| w.contains("0.002 mm")));
     invalid("sketch p on xy { line=path([0,0],arc([5,0],through:[3,0])) } b=extrude(p,2)");
 }
 
@@ -246,7 +257,15 @@ fn surface_cut_partitions_the_block_at_the_sampled_paraboloid() {
     // Integrate z = 6 - 2 (x/5)^2 - (y/5)^2 over [-4,4] x [-3,3].
     close(m.solid.volume_mm3(), 261.76);
     assert!(!m.stl().unwrap().is_empty());
-    assert!(!m.details.warnings.is_empty());
+    assert!(m.details.warnings.is_empty());
+    let curved = pad(&s.replace("drop * u * u", "drop * u * u * u * u"));
+    assert!(
+        curved
+            .details
+            .warnings
+            .iter()
+            .any(|w| w.contains("interpolant"))
+    );
     let other = pad(&s.replace("[0, 0, 1]", "[0, 0, -1]"));
     close(m.solid.volume_mm3() + other.solid.volume_mm3(), 480.);
     let dense = pad(&s.replace("count: 5", "count: 6"));
@@ -259,6 +278,35 @@ fn surface_cut_partitions_the_block_at_the_sampled_paraboloid() {
     ] {
         assert!(compile(&wrong, &Overrides::new()).is_err());
     }
+}
+
+#[test]
+fn skin_uses_grid_order_and_normal_thickness() {
+    let grid = "let g=[[[0,0,0],[0,3,0]],[[3,0,4],[3,3,4]],[[9,0,12],[9,3,12]]]";
+    let s = format!("{grid} face=skin(g,thick:5,side:inside)");
+    let m = part(&s);
+    close(m.solid.volume_mm3(), 15. * 3. * 5.);
+    for (actual, wanted) in m.solid.size_mm().into_iter().zip([13., 3., 15.]) {
+        close(actual, wanted);
+    }
+    let block = "sketch p on xy { a=rect(10,10) } b=extrude(p,4)";
+    let cut = part(&format!(
+        "{block} c=cut(skin:[[[0,0,4],[0,2,4]],[[3,0,4],[3,2,4]]],thick:1)"
+    ));
+    close(cut.solid.volume_mm3(), 394.);
+    invalid(&s.replace("inside", "outside"));
+    invalid(&s.replace("[3,3,4]", "[3,3,5]"));
+    invalid(&s.replace("[3,0,4]", "[12,0,16]"));
+}
+
+#[test]
+fn regular_and_bold_lettering_have_distinct_outlines() {
+    let s = r#"sketch p on xy { mark=text("u",font:sans,height:5) } raised=extrude(p,1)"#;
+    let regular = part(s);
+    let bold = part(&s.replace("sans", "bold"));
+    assert!(regular.solid.volume_mm3() < bold.solid.volume_mm3());
+    assert!(regular.details.warnings.is_empty());
+    invalid(&s.replace("sans", "missing"));
 }
 
 #[test]
