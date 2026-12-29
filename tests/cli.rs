@@ -58,6 +58,7 @@ fn builds_do_not_clobber_existing_files_or_write_invalid_parts() {
     fs::remove_dir(dir).unwrap();
 }
 
+#[cfg(feature = "brep")]
 #[test]
 fn strict_mode_stops_before_writing_an_approximation() {
     let d = tempfile::tempdir().unwrap();
@@ -77,6 +78,7 @@ fn strict_mode_stops_before_writing_an_approximation() {
     assert!(!out.exists());
 }
 
+#[cfg(feature = "brep")]
 #[test]
 fn strict_mode_exports_a_checked_assembly_pose() {
     let d = tempfile::tempdir().unwrap();

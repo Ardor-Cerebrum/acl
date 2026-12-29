@@ -1,3 +1,4 @@
+#![cfg(feature = "brep")]
 use ardor_cad::{Domain, Overrides, SourceHeader, compile, compile_file};
 use std::{f64::consts::PI, fs, path::Path};
 

@@ -7,9 +7,17 @@ An ACL 1 file starts with a version, an optional module and one named design. `m
 | Boundary | Responsibility |
 | --- | --- |
 | [Document](../src/document.rs) | Header, source limits, module selection, typed diagnostics and numeric overrides |
-| [Mechanics](../src/mechanics/) | Resolving sibling files, evaluating parametric solids, poses and constraints, publishing frames and measurements |
+| [Syntax](../src/mechanics/compiler/syntax.rs) | Direct parsing of ACL 1 and supported Partdown 2 and 3 forms into statements and expressions |
+| [Evaluation](../src/mechanics/compiler/eval.rs) | Units, arithmetic, parameters, formulas and expansion limits |
+| [Project](../src/mechanics/compiler/project.rs) | Bounded in-memory sibling loading, cycle detection, caching of default instances |
+| [Assembly](../src/mechanics/compiler/assembly.rs) | Component graph, joint limits, followers, named poses, checks and reported frames |
+| [Geometry](../src/mechanics/compiler/kernel/) | Profile and feature construction, geometric queries, STEP exchange and tessellation through the SpringRep API |
 | [Stock](../src/parser.rs) | Small centred extrusion grammar with the original analytic STEP and STL writers |
 | [CLI](../src/main.rs) | Input mode, output protection, strict warning handling and JSON serialization |
+
+The optional `brep` feature is on by default. All references to SpringRep types are inside the geometry module. Replacing it requires implementing equivalent operations and verifying their behaviour. There is no runtime plugin loader. The stock build has no general-purpose geometry dependency.
+
+PartUp runs only as a separate executable launched explicitly by [tools/compare.py](../tools/compare.py). Neither compilation nor the Rust tests require it. ACL parses its own documents directly. A failed build cannot invoke a fallback compiler.
 
 This split keeps the first module statically linked. Adding a second domain will require a domain-specific result alongside the current mechanical `Model`. Keep the existing mechanical entry points for callers. Introduce a shared type only when two domains need the same behaviour.
 

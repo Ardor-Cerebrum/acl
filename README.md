@@ -2,11 +2,11 @@
 
 ACL describes physical designs as text. The first domain, **mechanics**, builds parametric parts and assemblies from ACL 1 and a [tested subset of Partdown 2 and 3](docs/compatibility.md). It runs locally as a Rust library or as the standalone `acl` executable. No Node.js, Python, hosted service or CAD installation is required at runtime.
 
-**Private prototype.** Complex operations use [PartUp](https://github.com/pzfreo/partup) and [SpringRep](https://github.com/pzfreo/springrep) at pinned revisions. The file-based tests include 111 inputs and 21 independent STEP comparisons. See the [observed differences](docs/compatibility.md) before using a model.
+ACL parses and evaluates designs directly. It owns the units, parameters, features, assembly constraints and checks. The full compiler uses [SpringRep](https://github.com/springcraft-ai/springrep) for solid geometry. A smaller build supports [stock parts](docs/language.md#original-stock-grammar) with ACL's own geometry and exporters.
 
 ## Build a part
 
-Use current stable Rust and Cargo. The first build fetches pinned Git and registry dependencies. Run these commands from the repository root.
+Use current stable Rust and Cargo. The first build fetches the registry packages listed in Cargo.lock. Run these commands from the repository root.
 
 ```sh
 cargo build --release --locked
@@ -29,6 +29,14 @@ part "Drilling jig" {
 }
 ```
 
+## Adjust a spring
+
+[Return spring](examples/spring.acl) uses a variable-pitch helix. Increasing the middle pitch from 4 to 6 mm adds 3 mm to the coil height. The compiler checks the end pitch against the wire diameter and flags the spline approximation.
+
+```sh
+./target/release/acl info examples/spring.acl --set mid_pitch=6 --json
+```
+
 ## Inspect a moving assembly
 
 [Carriage](examples/slider/main.asm) loads a base and shuttle. It checks the clearance in the selected pose. Its two solids occupy 60 × 30 × 12 mm at rest and 60 × 30 × 32 mm when raised.
@@ -43,7 +51,7 @@ part "Drilling jig" {
 - `build` writes STEP (`.step` or `.stp`) or binary STL (`.stl`). Existing files are protected. A failed design check blocks export.
 - `--strict` also blocks exports with compiler warnings. Read them when trying the [pinion](examples/pinion.acl), [spring](examples/spring.acl) and [stud](examples/stud.acl).
 - Use `-` for self-contained parts. Load projects from disk. Repeat `--set name=value` to override parameters in mm, degrees, grams or unitless numbers.
-- With `--json`, successes go to stdout. Errors go to stderr with a nonzero exit status. Some imported or expanded statements report coordinates in the translated document.
+- With `--json`, successes go to stdout. Errors go to stderr with a nonzero exit status. Imported component errors include the sibling file name.
 
 ## Check a board under a lid
 
@@ -83,8 +91,10 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-The [domain boundaries](docs/modules.md) separate the document header and diagnostics from mechanical construction. The file compiler stages reachable siblings in a temporary directory. The compiler has no script evaluator. Limit CPU and memory externally when processing untrusted geometry.
+The [domain boundaries](docs/modules.md) separate the document header and diagnostics from mechanical construction. The file compiler reads only referenced siblings and evaluates them in memory. The compiler has no script evaluator. Limit CPU and memory externally when processing untrusted geometry.
 
-The [file checker](tools/verify.py) can independently re-open STEP in Open Cascade. Python is optional for this test only. See [reproduction commands](docs/compatibility.md#reproduce-the-comparisons).
+For the stock subset, run `cargo build --locked --release --no-default-features --target-dir target/stock`. This build omits SpringRep, general features and assemblies. Test it with `target/stock/release/acl info examples/jig.acl`.
+
+The [file checker](tools/verify.py) reopens STEP in Open Cascade. The [comparison tool](tools/compare.py) runs a separate PartUp executable when requested. Both are optional development tools. See the [file results and reproduction commands](docs/compatibility.md).
 
 Registry publication is disabled. MIT is the proposed license for a future public release. See [source provenance and release notes](docs/release.md).

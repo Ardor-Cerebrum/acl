@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![cfg_attr(feature="brep",doc = include_str!("../README.md"))]
 #![forbid(unsafe_code)]
 
 mod document;
@@ -67,6 +67,7 @@ impl Model {
     pub fn step(&self) -> String {
         match &self.solid {
             Solid::Prism(p) => step::encode(&self.title, p),
+            #[cfg(feature = "brep")]
             Solid::Brep(b) => b.step.clone(),
         }
     }
@@ -74,6 +75,7 @@ impl Model {
     pub fn stl(&self) -> Result<Vec<u8>, String> {
         match &self.solid {
             Solid::Prism(p) => mesh::encode(p),
+            #[cfg(feature = "brep")]
             Solid::Brep(b) => b.stl(),
         }
     }

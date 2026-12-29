@@ -4,7 +4,6 @@ use crate::Diagnostic;
 pub(crate) struct Token<'a> {
     pub text: &'a str,
     pub line: usize,
-    pub start: usize,
     pub column: usize,
 }
 
@@ -26,7 +25,6 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
     if source.len() > 1024 * 1024 {
         return Err(Token {
             text: "",
-            start: source.len() - rest.len(),
             line,
             column,
         }
@@ -51,7 +49,6 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
         }
         let mut token = Token {
             text: "",
-            start: source.len() - rest.len(),
             line,
             column,
         };
@@ -109,7 +106,6 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
     }
     result.push(Token {
         text: "",
-        start: source.len() - rest.len(),
         line,
         column,
     });

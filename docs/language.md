@@ -18,12 +18,23 @@ part "Sleeve" {
 
 ## Mechanical projects
 
-- A local `use base = part("body.acl")` binds one sibling. The referenced file owns its header. An imported child may also be a `.part` or `.asm`. If the named part or assembly is missing, a matching `.part.txt` or `.asm.txt` is tried. A project can mix ACL and Partdown files. See [slider](../examples/slider/).
-- Import paths must name regular files in the same directory. No absolute paths, subdirectories, hidden names, symlinks or cycling dependencies. The loader caps depth at 16, sibling count at 256, text at 1 MiB per file, binary assets at 16 MiB each and project inputs at 32 MiB. The temporary stage contains only referenced inputs.
-- `let z0 = base.seat_z` in an assembly can use simple scalar expressions from an unmodified sibling. Supported expressions include numbers with units, references, negation and arithmetic. Complex bindings and cross-file parameter overrides have narrower support.
+- A local `use base = part("body.acl")` binds one sibling. Use `use tile = part("tile.acl", edge: 3 cm)` to override a parameter or `use pair = part("pin.acl", copies: 2)` to place multiple instances in an assembly. The referenced file owns its header. An imported child may also be a `.part` or `.asm`. If the named part or assembly is missing, a matching `.part.txt` or `.asm.txt` is tried. A project can mix ACL and Partdown files. See [slider](../examples/slider/).
+- Import paths must name regular files in the same directory. No absolute paths, subdirectories, hidden names, symlinks or cycling dependencies. The loader caps depth at 16, sibling count at 256, text at 1 MiB per file, binary assets at 16 MiB each and project inputs at 32 MiB. Components are evaluated in memory. A sibling STEP solid can be introduced with `blank = import("stock.step")`. Partial imports fail.
+- `let z0 = base.seat_z` uses the evaluated scalar of a sibling, including its parameter overrides. Component parameters are evaluated in their own scope. Lengths normalize to mm, angles to degrees and mass to grams.
 - Frames specify a location, a Z direction and optionally an X direction. Joint examples include fixed, revolute and prismatic. A named `pose raised = [lift: 20 mm]` supplies coordinates to independent joints. `--pose raised` rebuilds the assembly, including followers and checks. There is no continuous collision guarantee between poses.
-- Mechanical features and metadata use PartUp's [shared grammar](https://github.com/pzfreo/partup/tree/0d8466183a38f47b843cf4bdbf0cc2756500c130/docs/guide/partdown-2/reference). This link describes the dependency. ACL's [evidence and limits](compatibility.md) take precedence for this implementation.
 - Output units are mm and mm³. Assembly volume sums individual solids. Overlap and fit checks depend on the statements in the model. A successful export alone cannot establish manufacturability.
+
+## General mechanical features
+
+The compiler reads ACL and the supported Partdown dialects into the same syntax tree. Identifiers are scoped to the design. An expression such as `sqrt(width * width + rise * rise)` produces a length. Calls accept positional arguments followed by named arguments. Unknown feature operations and duplicate arguments are errors.
+
+- Declare dimensions with `param` and `let`. Use `let box = formula(w, is: rect(w, w))` for a reusable profile. A comparison like `check pitch >= wire + 0.4 mm` blocks a part that violates a design constraint.
+- Declare sketches on `xy`, `xz`, `yz`, a named frame or a feature face. An offset follows the plane normal. For example, `xz(4 mm)` lies at Y = −4 mm. Profile names used by other profiles are construction geometry. The remaining profiles are combined.
+- Combine profiles with `+`, `-` and `&`. Place shapes with `turn`, `mirror`, `spin` and `repeat`. Point lists can come from `grid`, `row`, `ring`, `mirrored` and rectangular `spread`.
+- An extrusion adds material. `cut(plan)` crosses the entire part on both sides of the sketch. A depth limits the cut to the negative normal. A negative `from` offset starts it above the plane. `cut(plan, axis: y)` makes a revolved cut. `hole` supports depths, counterbores, 90° countersinks and selected metric pilot sizes.
+- Other operations include revolutions, lofts, tube sweeps, external threads, fillets and chamfers. See [limits and approximations](compatibility.md) before using their output.
+- Materials, colours, bought components, mass, designations and process routes are reported in JSON. Colour metadata does not guarantee per-face styling in STEP.
+- In assemblies, `same_way: true` aligns frame normals. A prismatic coordinate translates along the parent Z axis and a revolute coordinate turns about it. Every copy can have one placement joint. Unattached components stay at the world origin. A follower of the same motion kind uses a ratio and optional offset. A pose drives independent joints. Collision and clearance checks run on the selected placement.
 
 ## Original stock grammar
 

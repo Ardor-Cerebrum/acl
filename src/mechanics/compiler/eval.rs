@@ -1,0 +1,360 @@
+//! Unit-aware constant evaluation for mechanical programs. Numeric and
+//! geometric expressions share syntax. Only calls known here are folded.
+use super::{
+    Diagnostic, Result,
+    syntax::{Args, Expr, Unit},
+};
+use crate::Parameter;
+use Unit::*;
+use std::collections::BTreeMap;
+
+pub(super) type Scope = BTreeMap<String, Expr>;
+
+impl Expr {
+    pub fn name(&self) -> Result<&str> {
+        match self {
+            Self::Name(n) => Ok(n),
+            _ => Err(Diagnostic::new("expected a name")),
+        }
+    }
+    pub fn text(&self) -> Result<&str> {
+        match self {
+            Self::Text(n) => Ok(n),
+            _ => Err(Diagnostic::new("expected a string")),
+        }
+    }
+    pub fn list(&self) -> Result<&[Expr]> {
+        match self {
+            Self::List(a) => Ok(a),
+            _ => Err(Diagnostic::new("expected a list")),
+        }
+    }
+    pub fn call(&self) -> Result<(&str, &Args)> {
+        match self {
+            Self::Call(n, a) => Ok((n, a)),
+            _ => Err(Diagnostic::new("expected a function call")),
+        }
+    }
+    pub fn number(&self) -> Result<(f64, Unit)> {
+        match self {
+            Self::Num(n, u) if n.is_finite() => Ok((*n, *u)),
+            Self::Name(n) => Err(Diagnostic::new(format!("unknown dimension '{n}'"))),
+            _ => Err(Diagnostic::new("expected a finite number")),
+        }
+    }
+    pub fn value(&self, expected: Unit) -> Result<f64> {
+        let (v, u) = self.number()?;
+        if u == expected || (u == Scalar && matches!(expected, Length | Angle | Mass)) {
+            Ok(v)
+        } else {
+            Err(Diagnostic::new(format!(
+                "incompatible units, expected {expected:?}, got {u:?}"
+            )))
+        }
+    }
+    pub fn scalar(&self) -> Result<f64> {
+        self.value(Scalar)
+    }
+    pub fn count(&self) -> Result<usize> {
+        let n = self.scalar()?;
+        if n.fract() != 0. || !(1. ..=1024.).contains(&n) {
+            return Err(Diagnostic::new("invalid count"));
+        }
+        Ok(n as usize)
+    }
+    pub fn mm(&self) -> Result<f64> {
+        let v = self.value(Length)?;
+        if v.abs() > 1e6 {
+            return Err(Diagnostic::new("length exceeds 1000000 mm"));
+        }
+        Ok(v)
+    }
+    pub fn positive(&self) -> Result<f64> {
+        let n = self.mm()?;
+        if n < 1e-6 {
+            return Err(Diagnostic::new("expected a positive length"));
+        }
+        Ok(n)
+    }
+    pub fn angle(&self) -> Result<f64> {
+        Ok(self.value(Angle)?.to_radians())
+    }
+    pub fn boolean(&self) -> Result<bool> {
+        match self.name()? {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            _ => Err(Diagnostic::new("expected a Boolean")),
+        }
+    }
+    pub fn range(&self, unit: Unit) -> Result<[f64; 2]> {
+        if let Self::Binary(op, l, r) = self
+            && op == ".."
+        {
+            let pair = [l.value(unit)?, r.value(unit)?];
+            if pair[0] <= pair[1] {
+                return Ok(pair);
+            }
+        }
+        Err(Diagnostic::new("invalid parameter range"))
+    }
+}
+impl Args {
+    pub fn flag(&self, name: &str) -> Result<bool> {
+        Ok(self
+            .opt(name)
+            .map(Expr::boolean)
+            .transpose()?
+            .unwrap_or(false))
+    }
+    pub fn word<'a>(&'a self, name: &str, default: &'a str) -> Result<&'a str> {
+        Ok(self
+            .opt(name)
+            .map(Expr::name)
+            .transpose()?
+            .unwrap_or(default))
+    }
+    pub fn length(&self, name: &str, default: f64) -> Result<f64> {
+        Ok(self.opt(name).map(Expr::mm).transpose()?.unwrap_or(default))
+    }
+    pub fn diameter(&self) -> Result<f64> {
+        match (self.opt("d"), self.opt("r")) {
+            (Some(d), None) => d.positive(),
+            (None, Some(r)) => Ok(2. * r.positive()?),
+            _ => Err(Diagnostic::new("specify one diameter or radius")),
+        }
+    }
+    pub fn expand(&self, scope: &Scope, budget: &mut usize, depth: usize) -> Result<Self> {
+        let mut out = Args::default();
+        for v in &self.pos {
+            out.pos.push(expand(v, scope, budget, depth + 1)?)
+        }
+        for (k, v) in &self.named {
+            out.named
+                .insert(k.clone(), expand(v, scope, budget, depth + 1)?);
+        }
+        Ok(out)
+    }
+}
+
+fn calculate(op: &str, (a, u): (f64, Unit), (b, v): (f64, Unit)) -> Result<Expr> {
+    if op == "/" && b == 0. {
+        return Err(Diagnostic::new("division by zero"));
+    }
+    let (n, unit) = match op {
+        "+" | "-" if u == v || (a == 0. && u == Scalar) || (b == 0. && v == Scalar) => (
+            if op == "+" { a + b } else { a - b },
+            if u == Scalar { v } else { u },
+        ),
+        "*" if u == Scalar => (a * b, v),
+        "*" if v == Scalar => (a * b, u),
+        "*" if u == Length && v == Length => (a * b, Area),
+        "/" if u == v => (a / b, Scalar),
+        "/" if v == Scalar => (a / b, u),
+        "/" if u == Area && v == Length => (a / b, Length),
+        _ => {
+            return Err(Diagnostic::new(format!(
+                "incompatible units in {u:?} {op} {v:?}"
+            )));
+        }
+    };
+    finite(n, unit)
+}
+fn finite(n: f64, u: Unit) -> Result<Expr> {
+    if n.is_finite() {
+        Ok(Expr::Num(n, u))
+    } else {
+        Err(Diagnostic::new("non-finite arithmetic result"))
+    }
+}
+fn math(name: &str, a: Args) -> Result<Expr> {
+    match name {
+        "sin" | "cos" | "tan" => {
+            a.validate(1..=1, &[])?;
+            let r = a.pos[0].angle()?;
+            finite(
+                match name {
+                    "sin" => r.sin(),
+                    "cos" => r.cos(),
+                    _ => r.tan(),
+                },
+                Scalar,
+            )
+        }
+        "atan2" => {
+            a.validate(2..=2, &[])?;
+            let (y, u) = a.pos[0].number()?;
+            let x = a.pos[1].value(u)?;
+            finite(y.atan2(x).to_degrees(), Angle)
+        }
+        "sqrt" => {
+            a.validate(1..=1, &[])?;
+            let (x, u) = a.pos[0].number()?;
+            finite(
+                x.sqrt(),
+                match u {
+                    Scalar => Scalar,
+                    Area => Length,
+                    _ => return Err(Diagnostic::new("sqrt expects an area or scalar")),
+                },
+            )
+        }
+        "abs" | "min" | "max" => {
+            let count = if name == "abs" { 1 } else { 2 };
+            a.validate(count..=count, &[])?;
+            let (v, u) = a.pos[0].number()?;
+            finite(
+                match name {
+                    "min" => v.min(a.pos[1].value(u)?),
+                    "max" => v.max(a.pos[1].value(u)?),
+                    _ => v.abs(),
+                },
+                u,
+            )
+        }
+        _ => Ok(Expr::Call(name.into(), a)),
+    }
+}
+
+fn expand(e: &Expr, scope: &Scope, budget: &mut usize, depth: usize) -> Result<Expr> {
+    if depth > 64 || *budget == 0 {
+        return Err(Diagnostic::new("expression expansion limit exceeded"));
+    }
+    *budget -= 1;
+    let sub = |v: &Expr, b: &mut usize| expand(v, scope, b, depth + 1);
+    match e {
+        Expr::Name(s) => {
+            if let Some(v) = scope.get(s) {
+                return copy_value(v, budget);
+            }
+            if let Some((id, index)) = s.strip_suffix(']').and_then(|s| s.split_once('['))
+                && let Some(v) = scope.get(id)
+            {
+                let ix = index.parse::<usize>().map_err(Diagnostic::new)?;
+                return copy_value(
+                    v.list()?
+                        .get(ix)
+                        .ok_or_else(|| Diagnostic::new("index out of bounds"))?,
+                    budget,
+                );
+            }
+            Ok(e.clone())
+        }
+        Expr::List(v) => v
+            .iter()
+            .map(|v| sub(v, budget))
+            .collect::<Result<_>>()
+            .map(Expr::List),
+        Expr::Call(name, a) => {
+            let a = a.expand(scope, budget, depth)?;
+            if let Some(Expr::Call(k, f)) = scope.get(name)
+                && k == "formula"
+            {
+                a.validate(f.pos.len()..=f.pos.len(), &[])?;
+                let mut local = Scope::new();
+                for (k, v) in scope {
+                    local.insert(k.clone(), copy_value(v, budget)?);
+                }
+                for (key, value) in f.pos.iter().zip(a.pos) {
+                    local.insert(key.name()?.into(), value);
+                }
+                return expand(f.get("is")?, &local, budget, depth + 1);
+            }
+            math(name, a)
+        }
+        Expr::Binary(op, l, r) => {
+            let (l, r) = (sub(l, budget)?, sub(r, budget)?);
+            if matches!(op.as_str(), "+" | "-" | "*" | "/")
+                && matches!(l, Expr::Num(..))
+                && matches!(r, Expr::Num(..))
+            {
+                return calculate(op, l.number()?, r.number()?);
+            }
+            Ok(Expr::Binary(op.clone(), Box::new(l), Box::new(r)))
+        }
+        _ => Ok(e.clone()),
+    }
+}
+
+pub(super) fn copy_value(v: &Expr, budget: &mut usize) -> Result<Expr> {
+    fn charge(v: &Expr, depth: usize, budget: &mut usize) -> Result<()> {
+        let cost = match v {
+            Expr::Text(s) | Expr::Name(s) => 1 + s.len() / 16,
+            _ => 1,
+        };
+        if depth > 64 || *budget < cost {
+            return Err(Diagnostic::new("expression expansion limit exceeded"));
+        }
+        *budget -= cost;
+        match v {
+            Expr::List(xs) => {
+                for x in xs {
+                    charge(x, depth + 1, budget)?
+                }
+            }
+            Expr::Call(_, args) => {
+                for x in args.pos.iter().chain(args.named.values()) {
+                    charge(x, depth + 1, budget)?
+                }
+            }
+            Expr::Binary(_, l, r) => {
+                charge(l, depth + 1, budget)?;
+                charge(r, depth + 1, budget)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    charge(v, 0, budget)?;
+    Ok(v.clone())
+}
+
+pub(super) fn resolve(e: &Expr, scope: &Scope, budget: &mut usize) -> Result<Expr> {
+    expand(e, scope, budget, 0)
+}
+
+pub(super) fn parameter(
+    name: &str,
+    ty: Option<&str>,
+    value: &Expr,
+    range: Option<&Expr>,
+    label: Option<&str>,
+    override_value: Option<&Expr>,
+) -> Result<(Parameter, Expr)> {
+    let kind = ty.unwrap_or(match value.number()?.1 {
+        Length => "length",
+        Angle => "angle",
+        Mass => "mass",
+        Scalar => "ratio",
+        _ => return Err(Diagnostic::new("unsupported parameter dimension")),
+    });
+    let u = match kind {
+        "length" => Length,
+        "angle" => Angle,
+        "mass" => Mass,
+        "count" | "ratio" | "number" => Scalar,
+        _ => return Err(Diagnostic::new("unsupported parameter type")),
+    };
+    let range = range.map(|r| r.range(u)).transpose()?;
+    let check = |v: &Expr| -> Result<f64> {
+        let n = v.value(u)?;
+        if range.is_some_and(|[lo, hi]| n < lo || n > hi) {
+            return Err(Diagnostic::new(format!("{name} outside range")));
+        }
+        if kind == "count" && (n < 0. || n.fract() != 0.) {
+            return Err(Diagnostic::new("invalid count"));
+        }
+        Ok(n)
+    };
+    let default = check(value)?;
+    let value = override_value.map(check).transpose()?.unwrap_or(default);
+    Ok((
+        Parameter {
+            name: name.into(),
+            kind: kind.into(),
+            value,
+            range,
+            label: Some(label.unwrap_or(name).into()),
+        },
+        Expr::Num(value, u),
+    ))
+}

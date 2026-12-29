@@ -79,6 +79,7 @@ struct Parser<'a> {
 
 /// Keep semantic errors in the original, limited stock grammar. Everything
 /// else is handed to the feature compiler, including new sketch functions.
+#[cfg(feature = "brep")]
 pub(crate) fn prism_syntax(t: &[Token]) -> bool {
     if t.iter().filter(|t| t.text == "sketch").count() != 1
         || t.iter().filter(|t| t.text == "extrude").count() != 1

@@ -3,7 +3,7 @@
 use crate::{
     Diagnostic, Model, Overrides,
     lexer::{Token, lex},
-    mechanics, parser,
+    parser,
 };
 use serde::Serialize;
 use std::{fs::File, io::Read, path::Path};
@@ -84,6 +84,12 @@ pub(crate) fn compile(
     if overrides.values().any(|n| !n.is_finite()) {
         return Err(Diagnostic::new("expected finite overrides"));
     }
+    #[cfg(not(feature = "brep"))]
+    {
+        let _ = path;
+        parser::compile(&tokens, overrides)
+    }
+    #[cfg(feature = "brep")]
     match header.domain {
         Domain::Mechanics => {
             if !header.assembly {
@@ -92,20 +98,21 @@ pub(crate) fn compile(
                     Ok(m) => return Ok(m),
                     Err(e) if parser::prism_syntax(&tokens) => return Err(e),
                     Err(native) if native.message.starts_with("unsupported operation") => {
-                        return mechanics::build(source, path, header, overrides, pose).map_err(
-                            |e| {
-                                if e.message.starts_with("unsupported solid operation") {
-                                    native
-                                } else {
-                                    e
-                                }
-                            },
-                        );
+                        return crate::mechanics::build(
+                            source, &tokens, path, header, overrides, pose,
+                        )
+                        .map_err(|e| {
+                            if e.message.starts_with("unsupported solid operation") {
+                                native
+                            } else {
+                                e
+                            }
+                        });
                     }
                     _ => {}
                 }
             }
-            mechanics::build(source, path, header, overrides, pose)
+            crate::mechanics::build(source, &tokens, path, header, overrides, pose)
         }
     }
 }
