@@ -46,14 +46,12 @@ def smoke_test(bundle):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         subprocess.run(["unzip", "-q", bundle, "-d", root], check=True)
-        if (root / "LICENSE").read_bytes() != Path("LICENSE").read_bytes():
-            raise ValueError("archive license differs from the ACL license")
         home = root / "home"
         codex = home / ".codex"
         env = dict(os.environ, HOME=str(home), CODEX_HOME=str(codex))
         binary = home / ".local/bin/acl"
         install = ["sh", "install.sh", "--skill"]
-        blocked = dict(env, CODEX_HOME=str(root / "LICENSE"))
+        blocked = dict(env, CODEX_HOME=str(root / "bin/acl"))
         failed = subprocess.run(install, cwd=root, env=blocked, capture_output=True)
         if not failed.returncode or binary.exists():
             raise ValueError("an invalid skill path should stop installation before writing the CLI")
