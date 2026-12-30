@@ -262,6 +262,40 @@ fn dimension_edits_reuse_siblings_and_preserve_the_last_checked_pose() {
 }
 
 #[test]
+fn an_explicit_default_can_split_and_rejoin_a_shared_mesh() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("body.acl"), BASE).unwrap();
+    let path = dir.path().join("pair.asm");
+    fs::write(
+        &path,
+        r#"acl 1 assembly "Pair" {
+        param width = 60 mm
+        use base = part("body.acl", width: width)
+        use spare = part("body.acl")
+        joint first = fixed(world, base.origin)
+        joint second = fixed(world, spare.origin, gap: 20 mm)
+    }"#,
+    )
+    .unwrap();
+    let mut session = AssemblySession::open(&path, &Overrides::new(), None).unwrap();
+    let original = session.scene().unwrap();
+    let spare = original.mesh("spare").unwrap();
+    for width in [72., 60., 45.] {
+        session
+            .set_parameters(&Overrides::from([("width".into(), width)]))
+            .unwrap();
+        let scene = session.scene().unwrap();
+        assert!(std::ptr::eq(spare, scene.mesh("spare").unwrap()));
+        assert_eq!(
+            std::ptr::eq(spare, scene.mesh("base").unwrap()),
+            width == 60.
+        );
+        let deps = session.dependencies();
+        assert_eq!(deps["base"].same_definition(&deps["spare"]), width == 60.);
+    }
+}
+
+#[test]
 fn copies_accept_their_reported_joint_paths_independently() {
     let dir = tempfile::tempdir().unwrap();
     for file in ["body.acl", "shuttle.part", "main.asm"] {

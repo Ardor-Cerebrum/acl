@@ -38,17 +38,23 @@ impl Dependency {
     }
 }
 
-// Resolved numeric arguments in canonical units. Never conflate incompatible
-// dimensions or round small edits to display precision.
+// Keep units on incoming arguments. Only after validation can an explicit
+// argument and an omitted default share a definition by parameter value.
 #[derive(Eq, PartialEq, Ord, PartialOrd)]
-struct Binding {
-    file: String,
-    kind: String,
-    settings: Vec<(String, Unit, u64)>,
+enum Binding {
+    Arguments {
+        file: String,
+        kind: String,
+        settings: Vec<(String, Unit, u64)>,
+    },
+    Parameters {
+        file: String,
+        values: Vec<u64>,
+    },
 }
 
 impl Binding {
-    fn new(file: &str, kind: &str, vars: &Scope) -> Option<Self> {
+    fn arguments(file: &str, kind: &str, vars: &Scope) -> Option<Self> {
         let settings = vars
             .iter()
             .map(|(key, value)| {
@@ -56,7 +62,7 @@ impl Binding {
                 Some((key.clone(), unit, n.to_bits()))
             })
             .collect::<Option<_>>()?;
-        Some(Self {
+        Some(Self::Arguments {
             file: file.to_owned(),
             kind: kind.to_owned(),
             settings,
@@ -197,7 +203,7 @@ impl Project {
             Diagnostic::new(format!("wrong design type for '{name}'"))
                 .code(crate::ErrorCode::ImportFailed)
         };
-        let binding = Binding::new(name, kind, vars);
+        let binding = Binding::arguments(name, kind, vars);
         if let Some(key) = &binding
             && let Some(design) = self.definitions.get(key).and_then(Weak::upgrade)
         {
@@ -272,10 +278,28 @@ impl Project {
         } else {
             child
         };
-        let child = Rc::new(child);
+        let child = self.share(name, child);
         if let Some(key) = binding {
             self.definitions.insert(Rc::new(key), Rc::downgrade(&child));
         }
         Ok(child)
+    }
+
+    fn share(&mut self, name: &str, child: Design) -> Rc<Design> {
+        let params = child.parameters();
+        if params.is_empty() {
+            return Rc::new(child);
+        }
+        // The frozen file fixes parameter order, kinds and default expressions.
+        let key = Binding::Parameters {
+            file: name.into(),
+            values: params.iter().map(|p| p.value.to_bits()).collect(),
+        };
+        let entry = self.definitions.entry(Rc::new(key)).or_default();
+        entry.upgrade().unwrap_or_else(|| {
+            let design = Rc::new(child);
+            *entry = Rc::downgrade(&design);
+            design
+        })
     }
 }
