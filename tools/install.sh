@@ -13,17 +13,19 @@ if [ -e "$bin" ] || [ -L "$bin" ]; then
     echo "Already exists: $bin" >&2
     exit 1
 fi
-if [ "${1:-}" = "--skill" ] && { [ -e "$skill" ] || [ -L "$skill" ]; }; then
-    echo "Already exists: $skill" >&2
-    exit 1
-fi
 
 ./bin/acl --version
 mkdir -p "$(dirname "$bin")"
-install -m 755 bin/acl "$bin"
-echo "Installed $bin"
 if [ "${1:-}" = "--skill" ]; then
     mkdir -p "$(dirname "$skill")"
-    cp -R skills/ardor-acl "$skill"
+    # Only roll back a directory this invocation created. mkdir also rejects symlinks.
+    mkdir "$skill"
+    trap 'rm -rf -- "$skill"' EXIT
+    cp -R skills/ardor-acl/. "$skill/"
+fi
+install -m 755 bin/acl "$bin"
+trap - EXIT
+echo "Installed $bin"
+if [ "${1:-}" = "--skill" ]; then
     echo "Installed $skill"
 fi

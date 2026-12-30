@@ -51,8 +51,13 @@ def smoke_test(bundle):
         home = root / "home"
         codex = home / ".codex"
         env = dict(os.environ, HOME=str(home), CODEX_HOME=str(codex))
-        subprocess.run(["sh", "install.sh", "--skill"], cwd=root, env=env, check=True)
         binary = home / ".local/bin/acl"
+        install = ["sh", "install.sh", "--skill"]
+        blocked = dict(env, CODEX_HOME=str(root / "LICENSE"))
+        failed = subprocess.run(install, cwd=root, env=blocked, capture_output=True)
+        if not failed.returncode or binary.exists():
+            raise ValueError("an invalid skill path should stop installation before writing the CLI")
+        subprocess.run(install, cwd=root, env=env, check=True)
         skill = codex / "skills/ardor-acl/SKILL.md"
         if not (skill.parent / "agents/openai.yaml").is_file():
             raise ValueError("missing agent metadata")
