@@ -8,18 +8,15 @@ pub(crate) struct Token<'a> {
 }
 
 impl Token<'_> {
-    pub fn error(self, message: impl Into<String>) -> Diagnostic {
-        Diagnostic {
-            line: self.line,
-            column: self.column,
-            message: message.into(),
-        }
+    pub fn error(self, message: impl ToString) -> Diagnostic {
+        Diagnostic::new(message).at_statement(self.line, self.column)
     }
 }
 
 pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
     let mut result = Vec::new();
     let mut rest = source;
+    let mut closing = Vec::new();
     let (mut line, mut column) = (1, 1);
     if source.len() > 1024 * 1024 {
         return Err(Token {
@@ -78,7 +75,7 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
             }
         } else if rest.starts_with("..") {
             2
-        } else if "()[]{}+-*/,.:=".contains(first) {
+        } else if "()[]{}+-*/,.:=&<>!^%".contains(first) {
             1
         } else {
             return Err(token.error(format!("unexpected character {first:?}")));
@@ -86,6 +83,18 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token<'_>>, Diagnostic> {
         token.text = &rest[..n];
         if result.len() == 100_000 {
             return Err(token.error("too many tokens"));
+        }
+        match token.text {
+            "(" => closing.push(")"),
+            "[" => closing.push("]"),
+            "{" => closing.push("}"),
+            ")" | "]" | "}" if closing.pop() != Some(token.text) => {
+                return Err(token.error("unmatched closing delimiter"));
+            }
+            _ => {}
+        }
+        if closing.len() > 96 {
+            return Err(token.error("delimiter nesting exceeds 96"));
         }
         result.push(token);
         column += token.text.chars().count();

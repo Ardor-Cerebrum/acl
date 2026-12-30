@@ -1,0 +1,395 @@
+#![cfg(feature = "brep")]
+use ardor_cad::{Domain, Overrides, SourceHeader, compile, compile_file};
+use std::{f64::consts::PI, fs, path::Path};
+
+const SLIDER: &str = "examples/slider/main.asm";
+const BASE: &str = include_str!("../examples/slider/body.acl");
+
+fn close(a: f64, b: f64) {
+    assert!((a - b).abs() < 1e-5, "{a} != {b}");
+}
+
+#[test]
+fn modules_are_explicit_and_checked() {
+    let hdr = SourceHeader::parse(BASE).unwrap();
+    assert_eq!(hdr.domain, Domain::Mechanics);
+    assert!(!hdr.assembly);
+    for input in [
+        "",
+        "acl",
+        "acl 1 module",
+        "acl 1 module mechanics",
+        "acl 1 module electronics part \"T\" {}",
+        "partdown 3 module mechanics part \"T\" {}",
+    ] {
+        assert!(SourceHeader::parse(input).is_err(), "{input}");
+    }
+}
+
+#[test]
+fn hollow_tube_and_revolved_sleeve_have_equal_volume() {
+    let s = r#"partdown 3 part "Sleeve" {
+        sketch section on xz { wall = rect(2 mm, 12 mm, center: [5 mm, 6 mm]) }
+        shell1 = revolve(section, axis: y)
+    }"#;
+    let m = compile(s, &Overrides::new()).unwrap();
+    assert_eq!(m.solid.solids(), 1);
+    close(m.solid.volume_mm3(), PI * (36. - 16.) * 12.);
+    assert!(m.step().contains("CYLINDRICAL_SURFACE"));
+    assert!(m.stl().unwrap().len() > 84);
+    let tube = r#"partdown 3 part "Tube" {
+        t=tube(spline([[0,0,0],[0,0,4],[0,0,12]]), d:12,wall:2)
+    }"#;
+    let build = |s: &str| compile(s, &Overrides::new());
+    close(
+        build(tube).unwrap().solid.volume_mm3(),
+        m.solid.volume_mm3(),
+    );
+    for arg in ["wall:0", "wall:6", "along:[[0,0,0],[0,0,4]]"] {
+        assert!(build(&tube.replace("wall:2", arg)).is_err());
+    }
+    // The natural spline has slopes ±3/4 at the ports. A unit radius
+    // therefore projects 0.6 mm past each end of the centreline.
+    let bent = r#"partdown 3 part "Hose" {
+        t=tube(along:spline([[0,0,0],[10,5,0],[20,0,0]]),d:2)
+    }"#;
+    close(build(bent).unwrap().solid.size_mm()[0], 21.2);
+    assert!(build(&bent.replace("10,5", "0,0")).is_err());
+}
+
+#[test]
+fn metadata_and_parameters_survive_general_features() {
+    let m = compile(BASE, &Overrides::from([("width".into(), 70.)])).unwrap();
+    assert_eq!(m.material.as_deref(), Some("Aluminium"));
+    close(m.solid.size_mm()[0], 70.);
+    assert_eq!(m.details.frames["origin"].origin_mm, [0.; 3]);
+    let meta = &m.details.metadata;
+    close(meta["material"]["density_g_mm3"].as_f64().unwrap(), 0.0027);
+    assert_eq!(meta["routes"][0]["steps"].as_array().unwrap().len(), 2);
+    for key in ["absent", "width"] {
+        assert!(compile(BASE, &Overrides::from([(key.into(), 110.)])).is_err());
+    }
+}
+
+#[test]
+fn assembly_uses_dimensions_and_rechecks_named_poses() {
+    let at = |pose| compile_file(Path::new(SLIDER), &Overrides::new(), pose);
+    let rest = at(None).unwrap();
+    assert!(rest.details.assembly);
+    assert_eq!(rest.solid.solids(), 2);
+    assert_eq!(rest.details.dependencies, ["body.acl", "shuttle.part"]);
+    assert_eq!(rest.details.checks.len(), 2);
+    assert!(rest.details.checks.iter().all(|c| c["passed"] == true));
+    close(rest.solid.size_mm()[2], 12.);
+    let raised = at(Some("raised")).unwrap();
+    assert_eq!(raised.details.poses, ["raised"]);
+    assert_eq!(raised.details.metadata["components"][0]["file"], "body.acl");
+    assert_eq!(raised.details.metadata["joints"][1]["travel_mm"], 20.);
+    close(raised.details.frames["slider.origin"].origin_mm[2], 27.);
+    close(raised.solid.size_mm()[2], 32.);
+    close(raised.solid.volume_mm3(), rest.solid.volume_mm3());
+    assert_ne!(rest.step(), raised.step());
+    assert_eq!(at(Some("nowhere")).unwrap_err().choices, ["raised"]);
+    assert!(
+        compile_file(
+            Path::new("examples/slider/body.acl"),
+            &Overrides::new(),
+            Some("raised")
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn failed_design_checks_block_export() {
+    let tmp = tempfile::tempdir().unwrap();
+    for f in ["body.acl", "shuttle.part"] {
+        fs::copy(Path::new("examples/slider").join(f), tmp.path().join(f)).unwrap();
+    }
+    let entry = tmp.path().join("test.asm");
+    fs::write(
+        &entry,
+        include_str!("../examples/slider/main.asm").replace("0.75 mm", "2 mm"),
+    )
+    .unwrap();
+    let diagnostic = compile_file(&entry, &Overrides::new(), None).unwrap_err();
+    assert!(diagnostic.message.contains("clearance"), "{diagnostic}");
+    assert_eq!(diagnostic.code, ardor_cad::ErrorCode::CheckFailed);
+    compile_file(&entry, &Overrides::new(), Some("raised")).unwrap();
+
+    let source = include_str!("../examples/slider/main.asm");
+    fs::write(&entry, source.replace("lift: 20 mm", "lift: 50 mm")).unwrap();
+    let limit = compile_file(&entry, &Overrides::new(), Some("raised")).unwrap_err();
+    assert_eq!((limit.line, limit.column), (10, 3));
+    assert!(limit.message.contains("0..30, got 50"));
+    fs::write(&entry, source.replace("lift: 20 mm", "left: 20 mm")).unwrap();
+    let joint = compile_file(&entry, &Overrides::new(), None).unwrap_err();
+    assert_eq!(joint.line, 10);
+    assert_eq!(joint.choices, ["lift"]);
+}
+
+#[test]
+fn cross_version_imports_load_original_text_and_check_units() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = include_str!("../examples/pad.acl").replace("acl 1", "partdown 3");
+    let pad = tmp.path().join("pad.part.txt");
+    fs::write(&pad, &src).unwrap();
+    let entry = tmp.path().join("base.part");
+    let main = r#"partdown 2 part "Base" { use slab = part("pad.part", width: 3 cm) body = import(slab) }"#;
+    fs::write(&entry, main).unwrap();
+    let m = compile_file(&entry, &Overrides::new(), None).unwrap();
+    close(m.solid.volume_mm3(), 30. * 12. * 4.);
+    assert_eq!(m.dialect, "partdown 2");
+    assert_eq!(fs::read_to_string(pad).unwrap(), src);
+    assert!(compile(main, &Overrides::new()).is_err());
+    fs::write(&entry, main.replace("3 cm", "30 deg")).unwrap();
+    assert!(compile_file(&entry, &Overrides::new(), None).is_err());
+}
+
+#[test]
+fn imports_cannot_escape_or_loop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let entry = tmp.path().join("a.part");
+    for (name, error) in [
+        ("../pad.part", "sibling"),
+        ("a.part", "cyclic"),
+        ("/tmp/b.part", "sibling"),
+    ] {
+        let src = format!(r#"acl 1 part "Demo" {{ use b=part("{name}") body=import(b) }}"#);
+        fs::write(&entry, src).unwrap();
+        let err = compile_file(&entry, &Overrides::new(), None).unwrap_err();
+        assert!(err.message.contains(error), "{err}");
+    }
+    #[cfg(unix)]
+    {
+        let link = tmp.path().join("link.part");
+        std::os::unix::fs::symlink(&entry, link).unwrap();
+        fs::write(
+            &entry,
+            r#"acl 1 part "Demo" { use b=part("link.part") body=import(b) }"#,
+        )
+        .unwrap();
+        let err = compile_file(&entry, &Overrides::new(), None).unwrap_err();
+        assert!(err.message.contains("regular sibling"), "{err}");
+    }
+}
+
+#[test]
+fn variable_pitch_and_profile_shift_produce_solids_and_disclose_approximations() {
+    let spring = include_str!("../examples/spring.acl");
+    let m = compile(spring, &Overrides::new()).unwrap();
+    close(m.solid.size_mm()[0], 15.);
+    // Pitch integral = 7 mm. Caps add just under one wire diameter.
+    assert!((m.solid.size_mm()[2] - 8.).abs() < 0.01);
+    assert!(m.details.warnings.iter().any(|w| w.contains("spline")));
+    let constant = spring.replace("[end_pitch, mid_pitch, mid_pitch, end_pitch]", "[2,2,2]");
+    let exact = compile(&constant, &Overrides::new()).unwrap();
+    assert!(exact.details.warnings.is_empty());
+    let scalar = constant
+        .replace("[0.5, 1, 0.5]", "2")
+        .replace("[2,2,2]", "2");
+    close(
+        exact.solid.volume_mm3(),
+        compile(&scalar, &Overrides::new())
+            .unwrap()
+            .solid
+            .volume_mm3(),
+    );
+    let gear = include_str!("../examples/pinion.acl");
+    let m = compile(gear, &Overrides::new()).unwrap();
+    let bored = compile(gear, &Overrides::from([("bore".to_owned(), 6.)])).unwrap();
+    close(
+        m.solid.volume_mm3() - bored.solid.volume_mm3(),
+        6. * PI * (36. - 25.) / 4.,
+    );
+    assert!(m.details.warnings.iter().any(|w| w.contains("gear")));
+    let ring = r#"partdown 3 part "Ring" {
+        sketch p on xy { rim=circle(d:50)-gear(40,module:1,inside:true,backlash:0.05) }
+        gear_body=extrude(p,3)
+    }"#;
+    let volume = |s: &str| compile(s, &Overrides::new()).unwrap().solid.volume_mm3();
+    assert!(volume(ring) < volume(&ring.replace("0.05", "0")));
+    assert!(volume(&ring.replace("inside:true", "inside:true,shift:0.25")) < volume(ring));
+    let arc = ring.replace(
+        "inside:true",
+        "inside:true,pressure_angle:22 deg,arcs:true,segments:3",
+    );
+    let curved = compile(&arc, &Overrides::new()).unwrap();
+    assert!(curved.step().matches("CYLINDRICAL_SURFACE").count() > 80);
+    // Independent component volume from the published gripper STEP.
+    let reference = ring
+        .replace("d:50", "d:57.8")
+        .replace("40,module", "48,module")
+        .replace("0.05", "0.08,turn:3.75 deg")
+        .replace("p,3", "p,11");
+    close(volume(&reference), 8784.002534768);
+    for src in [
+        ring.replace("inside:true", "inside:true,shift:-1"),
+        ring.replace("inside:true", "inside:true,segments:0"),
+        ring.replace("inside:true", "inside:true,pressure_angle:90 deg"),
+        spring.replace("0.5, 1, 0.5", "0.5, 0, 0.5"),
+        gear.replace("shift: 0.25", "shift: 0.25, extra: 12"),
+        gear.replace("shift: 0.25", "shift: 0.25, shift: 0.2"),
+    ] {
+        assert!(compile(&src, &Overrides::new()).is_err());
+    }
+}
+
+#[test]
+fn external_thread_removes_material_and_rejects_unsupported_options() {
+    let src = include_str!("../examples/stud.acl");
+    let m = compile(src, &Overrides::new()).unwrap();
+    close(m.solid.size_mm()[2], 16.);
+    assert!((PI * 4. * 4. * 11. ..PI * 4. * 4. * 16.).contains(&m.solid.volume_mm3()));
+    assert!(m.details.warnings.iter().any(|w| w.contains("thread")));
+    let placed = src
+        .replace("on xy", "on yz")
+        .replace("r: 4 mm", "r: 4 mm, center: [3,5]")
+        .replace("shaft.top", "shaft.left, hand: left");
+    let other = compile(&placed, &Overrides::new()).unwrap();
+    close(other.solid.volume_mm3(), m.solid.volume_mm3());
+    assert!(compile(&src.replace("shaft.top", "shaft.right"), &Overrides::new()).is_err());
+    let sized = src.replace("length: 5 mm", r#"length:5,class:"6g""#);
+    let tight = compile(&sized, &Overrides::new()).unwrap();
+    close(
+        tight.details.metadata["thread_geometry"]["teeth"]["major_mm"]
+            .as_f64()
+            .unwrap(),
+        7.972,
+    );
+    let tapered = compile(
+        &sized.replace("length:5", "length:5,runout:2"),
+        &Overrides::new(),
+    )
+    .unwrap();
+    assert!(tight.solid.volume_mm3() < m.solid.volume_mm3());
+    assert!(tapered.solid.volume_mm3() > tight.solid.volume_mm3());
+    for replacement in [
+        r#"length:5,class:"6H""#,
+        "length:5,runout:4",
+        "length: 20 mm",
+        "length: 5 mm, unknown: 2",
+        "length: 0 mm",
+        "length: 5 mm, hand: both",
+    ] {
+        assert!(compile(&src.replace("length: 5 mm", replacement), &Overrides::new()).is_err());
+    }
+}
+
+#[test]
+fn metric_holes_distinguish_drills_from_helical_flanks() {
+    let block = r#"acl 1 module mechanics part "Tap" {
+        sketch s on xy { section=rect(20,20) }
+        base=extrude(s,5)
+        bore=hole(base.top,at:[0,0],depth:3,thread:"M12")
+    }"#;
+    let drill = compile(block, &Overrides::new()).unwrap();
+    close(drill.solid.volume_mm3(), 2000. - 3. * PI * 5.1_f64.powi(2));
+    let tapped = block.replace("\"M12\"", "\"M8×1\",modeled:true,hand:left");
+    let model = compile(&tapped, &Overrides::new()).unwrap();
+    let metadata = &model.details.metadata["thread_geometry"]["bore"];
+    assert_eq!(metadata["hand"], "left");
+    assert_eq!(metadata["pitch_mm"], 1.);
+    let minor = 8. - 5. * 3_f64.sqrt() / 8.;
+    close(metadata["minor_mm"].as_f64().unwrap(), minor);
+    let area = (2000. - model.solid.volume_mm3()) / 3.;
+    assert!(area > PI * (minor / 2.).powi(2) && area < PI * 16.);
+    assert!(
+        model
+            .details
+            .warnings
+            .iter()
+            .any(|w| w.contains("Internal thread"))
+    );
+    let blind = block.replace(r#""M12""#, r#""M6",modeled:true,class:"6H",runout:1.5"#);
+    let cut = compile(&blind, &Overrides::new()).unwrap();
+    assert!(
+        cut.solid.volume_mm3()
+            > compile(&blind.replace("1.5", "1"), &Overrides::new())
+                .unwrap()
+                .solid
+                .volume_mm3()
+    );
+    for bad in [
+        blind.replace("6H", "6g"),
+        blind.replace("depth:3,", ""),
+        blind.replace("1.5", "2.5"),
+        tapped.replace("M8×1", "M8x0"),
+        tapped.replace("depth:3", "depth:0.2"),
+        tapped.replace("modeled:true", "modeled:false"),
+        tapped.replace("at:[0,0]", "at:[[0,0],[7,0]]"),
+    ] {
+        assert!(compile(&bad, &Overrides::new()).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn overlapping_fastener_seats_do_not_relax_pilot_checks() {
+    let src = r#"partdown 3 part "Seats" {
+        sketch s on xy { p=rect(30 mm,18 mm) }
+        pad=extrude(s,6 mm)
+        seats=hole(pad.top, at:[[-3 mm,0],[3 mm,0]],d:3 mm,counterbore_d:7 mm,counterbore_depth:2 mm)
+    }"#;
+    let m = compile(src, &Overrides::new()).unwrap();
+    let lens = 2. * 3.5_f64.powi(2) * (3. / 3.5_f64).acos() - 3. * 13_f64.sqrt();
+    close(
+        m.solid.volume_mm3(),
+        30. * 18. * 6. - 4. * 2. * PI * 1.5 * 1.5 - 2. * (2. * PI * 3.5 * 3.5 - lens),
+    );
+    assert!(m.details.warnings.iter().any(|w| w.contains("recesses")));
+    assert_eq!(m.details.metadata["recess_overlap_mm"]["seats"], 1.);
+    let overlapping = src.replace("d:3 mm", "d:6.5 mm");
+    assert!(compile(&overlapping, &Overrides::new()).is_err());
+}
+
+#[test]
+fn open_stroke_has_flat_ends_and_mitered_corners() {
+    let src = r#"partdown 3 part "Bend" {
+        let line1 = [[0,0],[10 mm,0],[10 mm,6 mm]]
+        sketch s on xy { outline = stroke(line1, width: 2 mm) }
+        bar = extrude(s,3 mm)
+    }"#;
+    let m = compile(src, &Overrides::new()).unwrap();
+    close(m.solid.volume_mm3(), 16. * 2. * 3.);
+    assert_eq!(m.solid.size_mm(), [11., 7., 3.]);
+    assert!(m.details.warnings.is_empty());
+}
+
+#[test]
+fn assembly_failure_cannot_be_hidden_by_a_fit_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("body.acl"), BASE).unwrap();
+    let entry = tmp.path().join("test.asm");
+    let program = r#"acl 1 module mechanics assembly "Clash" {
+        use base = part("body.acl")
+        use fastener = part("body.acl")
+        joint a=fixed(world,base.origin,same_way:true)
+        joint b=fixed(world,fastener.origin,same_way:true)
+        fit pair=threaded(fastener,base)
+        check no_collisions(sweep: [])
+    }"#;
+    fs::write(&entry, program).unwrap();
+    let result = compile_file(&entry, &Overrides::new(), None).unwrap_err();
+    assert!(result.message.contains("no_collisions"), "{result}");
+    assert!(result.message.contains("pair"), "{result}");
+}
+
+#[test]
+fn board_and_chip_envelope_enforce_lid_clearance() {
+    let path = Path::new("examples/pcb-fit/main.acl");
+    let at = |h, pose| compile_file(path, &Overrides::from([("lid_height".into(), h)]), pose);
+    let assembly = at(4., None).unwrap();
+    assert_eq!(assembly.solid.solids(), 3);
+    assert_eq!(
+        assembly.details.frames["chip.base"].origin_mm,
+        [7., 1., 1.6]
+    );
+    close(assembly.details.checks[0]["measured"].as_f64().unwrap(), 1.);
+    let blocked = at(3.2, None).unwrap_err();
+    assert_eq!((blocked.line, blocked.column), (13, 3));
+    assert_eq!(blocked.file.as_deref(), Some(path));
+    assert!(blocked.message.contains("clearance"));
+    assert!(blocked.message.contains("0.2000 mm"));
+    let open = at(3.2, Some("open")).unwrap();
+    close(open.details.checks[0]["measured"].as_f64().unwrap(), 15.2);
+}

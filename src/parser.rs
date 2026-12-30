@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::geometry::{Point, Profile};
-use crate::lexer::{Token, lex};
-use crate::{Diagnostic, Model, Overrides, Parameter, Solid};
+use crate::geometry::{Point, Profile, Solid};
+use crate::lexer::Token;
+use crate::{Diagnostic, Model, Overrides, Parameter};
 
 type Result<T> = std::result::Result<T, Diagnostic>;
 
@@ -70,16 +70,63 @@ fn scale(unit: &str) -> Option<f64> {
 }
 
 struct Parser<'a> {
-    tokens: Vec<Token<'a>>,
+    tokens: &'a [Token<'a>],
     pos: usize,
     names: BTreeSet<&'a str>,
     numbers: BTreeMap<&'a str, Number>,
     locations: BTreeMap<&'a str, Vec<Point>>,
 }
 
-pub(crate) fn compile(source: &str, overrides: &Overrides) -> Result<Model> {
+/// Keep semantic errors in the original, limited stock grammar. Everything
+/// else is handed to the feature compiler, including new sketch functions.
+#[cfg(feature = "brep")]
+pub(crate) fn prism_syntax(t: &[Token]) -> bool {
+    if t.iter().filter(|t| t.text == "sketch").count() != 1
+        || t.iter().filter(|t| t.text == "extrude").count() != 1
+    {
+        return false;
+    }
+    let mut in_sketch = false;
+    let mut shapes = 0;
+    for w in t.windows(2) {
+        match w[0].text {
+            "sketch" => in_sketch = true,
+            "}" => in_sketch = false,
+            "=" if in_sketch => shapes += 1,
+            _ => {}
+        }
+        if shapes > 1 {
+            return false;
+        }
+        let (a, b) = (w[0].text, w[1].text);
+        match (a, b) {
+            ("on", plane) if plane != "xy" => return false,
+            (".", cap) if cap != "top" => return false,
+            (name, "(")
+                if name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    && !matches!(name, "rect" | "circle" | "extrude" | "hole") =>
+            {
+                return false;
+            }
+            (
+                "frame" | "use" | "check" | "made" | "bought" | "designation" | "color" | "mass"
+                | "deg" | "rad" | "kg" | "g" | "&",
+                _,
+            ) => return false,
+            (")", "+" | "-") => return false,
+            _ => {}
+        }
+    }
+    t.windows(3).all(|w| {
+        w[1].text != ":"
+            || matches!(w[0].text, "corner" | "d" | "both" | "at")
+            || matches!(w[2].text, "count" | "length" | "ratio")
+    })
+}
+
+pub(crate) fn compile(tokens: &[Token], overrides: &Overrides) -> Result<Model> {
     Parser {
-        tokens: lex(source)?,
+        tokens,
         pos: 0,
         names: BTreeSet::new(),
         numbers: BTreeMap::new(),
@@ -255,7 +302,9 @@ impl<'a> Parser<'a> {
             if let Some([min, max]) = range
                 && !(min..=max).contains(&v)
             {
-                return Err(at.error(format!("'{name}' outside range {min}..{max}")));
+                return Err(at
+                    .error(format!("'{name}' outside range {min}..{max}, got {v}"))
+                    .code(crate::ErrorCode::InvalidParameter));
             }
         }
         self.numbers.insert(name, number);
@@ -396,6 +445,9 @@ impl<'a> Parser<'a> {
             _ => return Err(header.error("expected acl 1, partdown 2 or partdown 3")),
         }
         let dialect = format!("{} {}", header.text, version.text);
+        if header.text == "acl" && self.accept("module") {
+            self.expect("mechanics")?;
+        }
         self.expect("part")?;
         let title = self.string()?;
         self.expect("{")?;
@@ -469,15 +521,20 @@ impl<'a> Parser<'a> {
         let declared: BTreeSet<_> = parameters.iter().map(|p| &p.name).collect();
         for key in overrides.keys() {
             if !declared.contains(key) {
-                return Err(header.error(format!("unknown parameter '{key}'")));
+                return Err(header
+                    .error(format!("unknown parameter '{key}'"))
+                    .code(crate::ErrorCode::InvalidParameter)
+                    .choices(declared));
             }
         }
         Ok(Model {
+            domain: crate::Domain::Mechanics,
             dialect,
             title,
             material,
             parameters,
-            solid,
+            solid: crate::Solid::Prism(solid),
+            details: Default::default(),
         })
     }
 }

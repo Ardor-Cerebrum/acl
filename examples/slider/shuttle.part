@@ -1,0 +1,13 @@
+acl 1
+module mechanics
+part "Shuttle" {
+  use stock = part("body.acl")
+  material "PETG"
+  color "#eb8544"
+  made by print(walls: 4, infill: 30)
+  sketch outline on xy { face = rect(stock.width / 2, 14 mm, corner: 2 mm) }
+  body = extrude(outline, 5 mm)
+  sketch pocket on body.top { notch = slot(from: [-6 mm, 0], to: [6 mm, 0], width: 4 mm) }
+  window = cut(pocket)
+  frame origin = place(origin: [0,0,0], z: [0,0,1], x: [1,0,0])
+}

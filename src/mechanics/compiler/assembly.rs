@@ -1,0 +1,694 @@
+//! Resolve coordinates and place each component exactly once. A fit
+//! declaration never exempts a pair from a requested interference check.
+mod motion;
+use super::{Args, Component, Details, Diagnostic, Expr, Frame, Geometry, Result, Unit, json};
+use crate::{Warning, WarningCode};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Default)]
+pub(super) struct Plan {
+    pub source: Option<std::path::PathBuf>,
+    pub order: Vec<String>,
+    pub joints: Vec<(String, Expr)>,
+    pub poses: BTreeMap<String, (usize, usize, Args)>,
+    pub fits: Vec<(String, Expr)>,
+    pub checks: Vec<(usize, usize, Expr)>,
+}
+
+struct Coordinate {
+    motion: Option<Unit>,
+    angle: f64,
+    travel: f64,
+    position: f64,
+    rest: f64,
+}
+
+impl Coordinate {
+    fn follower(&self, unit: Unit, args: &Args) -> Result<(f64, f64)> {
+        let rate = match (self.motion, unit) {
+            (Some(Unit::Angle), Unit::Length) => Unit::LengthPerAngle,
+            (Some(Unit::Length), Unit::Angle) => Unit::AnglePerLength,
+            (Some(from), to) if from == to => Unit::Scalar,
+            _ => return Err(Diagnostic::new("cannot follow a fixed joint")),
+        };
+        let ratio = match (args.opt("ratio"), args.opt("per_turn")) {
+            (Some(r), None) => r.value(rate)?,
+            (None, Some(p)) if rate == Unit::LengthPerAngle => p.mm()? / 360.,
+            (None, None) if rate == Unit::Scalar => 1.,
+            _ => return Err(Diagnostic::new("expected a compatible ratio or per_turn")),
+        };
+        // An explicit follower coordinate anchors the pair at the declared
+        // rest pose. A fixed mounting angle or gap is independent of motion.
+        let rest = match (args.opt("at"), args.opt("offset")) {
+            (Some(at), None) => at.value(unit)?,
+            (None, offset) => {
+                self.rest * ratio + offset.map(|v| v.value(unit)).transpose()?.unwrap_or(0.)
+            }
+            _ => return Err(Diagnostic::new("choose either at or offset for a follower")),
+        };
+        Ok((rest + (self.position - self.rest) * ratio, rest))
+    }
+}
+
+fn coordinates(joints: &[(String, Expr)], pose: &Args) -> Result<BTreeMap<String, Coordinate>> {
+    if !pose.pos.is_empty() {
+        return Err(Diagnostic::new("expected joint: value in pose"));
+    }
+    let mut values = BTreeMap::<String, Coordinate>::new();
+    let mut driven = pose.named.clone();
+    while values.len() < joints.len() {
+        let before = values.len();
+        for (id, e) in joints {
+            if values.contains_key(id) {
+                continue;
+            }
+            let (kind, a) = e.call()?;
+            a.validate(
+                2..=2,
+                &[
+                    "same_way", "limit", "at", "follows", "ratio", "offset", "angle", "gap",
+                    "offset_a", "motor", "per_turn",
+                ],
+            )?;
+            let u = match kind {
+                "fixed" => None,
+                "prismatic" => Some(Unit::Length),
+                "revolute" => Some(Unit::Angle),
+                _ => return Err(Diagnostic::new(format!("unsupported joint '{kind}'"))),
+            };
+            let mut c = Coordinate {
+                motion: u,
+                angle: a
+                    .opt("angle")
+                    .map(|v| v.value(Unit::Angle))
+                    .transpose()?
+                    .unwrap_or(0.),
+                travel: a.length("gap", 0.)?,
+                position: 0.,
+                rest: 0.,
+            };
+            if let Some(u) = u {
+                let (position, rest) = if let Some(f) = a.opt("follows") {
+                    if driven.contains_key(id) {
+                        return Err(Diagnostic::new("a pose can only drive independent joints"));
+                    }
+                    let Some(other) = values.get(f.name()?) else {
+                        continue;
+                    };
+                    other.follower(u, a)?
+                } else {
+                    if a.opt("ratio").is_some()
+                        || a.opt("offset").is_some()
+                        || a.opt("per_turn").is_some()
+                    {
+                        return Err(Diagnostic::new(
+                            "ratio, per_turn and offset require follows",
+                        ));
+                    }
+                    let rest = a.opt("at").map(|v| v.value(u)).transpose()?.unwrap_or(0.);
+                    let position = driven
+                        .remove(id)
+                        .as_ref()
+                        .map(|v| v.value(u))
+                        .transpose()?
+                        .unwrap_or(rest);
+                    (position, rest)
+                };
+                c.position = position;
+                c.rest = rest;
+                if let Some(limits) = a.opt("limit") {
+                    let [lo, hi] = limits.range(u)?;
+                    if position < lo || position > hi {
+                        return Err(Diagnostic::new(format!(
+                            "joint '{id}' outside limit {lo}..{hi}, got {position}"
+                        )));
+                    }
+                }
+                if u == Unit::Angle {
+                    c.angle += position
+                } else {
+                    c.travel += position
+                }
+            } else if ["limit", "at", "follows", "ratio", "offset", "per_turn"]
+                .iter()
+                .any(|k| a.opt(k).is_some())
+            {
+                return Err(Diagnostic::new("fixed joint cannot move"));
+            }
+            if !c.angle.is_finite() || !c.travel.is_finite() {
+                return Err(Diagnostic::new("non-finite joint coordinate"));
+            }
+            values.insert(id.clone(), c);
+        }
+        if values.len() == before {
+            return Err(Diagnostic::new("unknown leader or cyclic joint followers"));
+        }
+    }
+    if let Some(id) = driven.keys().next() {
+        let drivers = joints.iter().filter_map(|(key, expr)| {
+            let (kind, args) = expr.call().ok()?;
+            (kind != "fixed" && args.opt("follows").is_none()).then_some(key)
+        });
+        return Err(
+            Diagnostic::new(format!("pose references unknown or fixed joint '{id}'"))
+                .choices(drivers),
+        );
+    }
+    Ok(values)
+}
+
+fn place(
+    instances: &BTreeMap<String, &super::Design>,
+    children: &BTreeSet<&str>,
+    bindings: &[(String, Expr)],
+    values: &BTreeMap<String, Coordinate>,
+    frames: &mut BTreeMap<String, Frame>,
+) -> Result<BTreeMap<String, Geometry>> {
+    let mut placed = BTreeMap::<String, Geometry>::new();
+    for (id, d) in instances {
+        if children.contains(id.as_str()) {
+            continue;
+        }
+        for (name, f) in &d.details.frames {
+            frames.insert(format!("{id}.{name}"), f.clone());
+        }
+        placed.insert(id.clone(), d.geometry.instance());
+    }
+    while placed.len() < instances.len() {
+        let before = placed.len();
+        for (id, e) in bindings {
+            let (_, a) = e.call()?;
+            let (owner, name) = a.pos[1].name()?.split_once('.').unwrap();
+            if placed.contains_key(owner) {
+                continue;
+            }
+            let Some(parent) = frames.get(a.pos[0].name()?) else {
+                continue;
+            };
+            let d = instances[owner];
+            let from = d
+                .details
+                .frames
+                .get(name)
+                .ok_or_else(|| Diagnostic::new(format!("unknown frame '{owner}.{name}'")))?;
+            let v = &values[id];
+            let adjusted;
+            let parent = if let Some(e) = a.opt("offset_a") {
+                adjusted = parent.local_offset(e)?;
+                &adjusted
+            } else {
+                parent
+            };
+            let transform = from.mate(parent, a.flag("same_way")?, v.travel, v.angle)?;
+            for (name, f) in &d.details.frames {
+                frames.insert(format!("{owner}.{name}"), f.placed(&transform)?);
+            }
+            placed.insert(owner.into(), d.geometry.placed(&transform));
+        }
+        if before == placed.len() {
+            return Err(Diagnostic::new(
+                "unknown joint parent frame or cyclic assembly",
+            ));
+        }
+    }
+    Ok(placed)
+}
+type Threads = BTreeSet<(String, String)>;
+#[derive(Default)]
+struct Interferences {
+    pairs: Vec<String>,
+    engagements: Vec<serde_json::Value>,
+}
+fn collisions(placed: &BTreeMap<String, Geometry>, threads: &Threads) -> Result<Interferences> {
+    let mut result = Interferences::default();
+    let bodies = placed
+        .iter()
+        .map(|(id, g)| Ok((id.as_str(), g.contact_body()?)))
+        .collect::<Result<Vec<_>>>()?;
+    let owns = |key: &str, name: &str| {
+        key == name || name.split_once('[').is_some_and(|(base, _)| base == key)
+    };
+    for (i, (name, g)) in bodies.iter().enumerate() {
+        'pair: for (other, h) in &bodies[i + 1..] {
+            let shared = g.shared(h)?;
+            if shared == 0. {
+                continue;
+            }
+            for (bolt, pilot, fastener, recipient) in [(name, other, g, h), (other, name, h, g)] {
+                if threads.iter().any(|(a, b)| owns(a, bolt) && owns(b, pilot))
+                    && fastener.thread_contact(recipient)?
+                {
+                    result
+                        .engagements
+                        .push(json!({"fastener":bolt,"recipient":pilot,"shared_mm3":shared}));
+                    continue 'pair;
+                }
+            }
+            result.pairs.push(format!("({name}, {other})"))
+        }
+    }
+    Ok(result)
+}
+// Retain the joint graph of each subassembly. A parent pose can drive
+// independent child joints without mutating cached or sibling instances.
+pub(super) struct Mechanism {
+    plan: Plan,
+    components: BTreeMap<String, Component>,
+    frames: BTreeMap<String, Frame>,
+}
+impl Mechanism {
+    pub fn new(
+        plan: Plan,
+        components: BTreeMap<String, Component>,
+        frames: BTreeMap<String, Frame>,
+    ) -> Self {
+        Self {
+            plan,
+            components,
+            frames,
+        }
+    }
+    pub fn build(&self, pose: Option<&str>, details: &mut Details) -> Result<Geometry> {
+        let defaults = Args::default();
+        let active = match pose {
+            Some(n) => self
+                .plan
+                .poses
+                .get(n)
+                .map(|(_, _, args)| args)
+                .ok_or_else(|| {
+                    Diagnostic::new(format!("unknown pose '{n}'")).choices(self.plan.poses.keys())
+                })?,
+            None => &defaults,
+        };
+        for (line, column, values) in self.plan.poses.values() {
+            if let Err(mut err) = self.validate(values) {
+                // A broken default joint is independent of any named pose.
+                self.validate(&defaults)?;
+                err.line = *line;
+                err.column = *column;
+                return Err(err);
+            }
+        }
+        self.plan.place_pose(&self.components, active, details)
+    }
+    fn child(&self, id: &str) -> Result<&Self> {
+        self.components
+            .get(id)
+            .filter(|c| c.copies == 1)
+            .and_then(|c| c.design.mechanism.as_ref())
+            .ok_or_else(|| Diagnostic::new(format!("expected one subassembly '{id}'")))
+    }
+    fn validate(&self, args: &Args) -> Result<()> {
+        let (own, children) = split_pose(args);
+        coordinates(&self.plan.joints, &own)?;
+        for (id, args) in children {
+            self.child(&id)?.validate(&args)?;
+        }
+        Ok(())
+    }
+}
+fn split_pose(args: &Args) -> (Args, BTreeMap<String, Args>) {
+    let mut own = Args::default();
+    let mut children = BTreeMap::<String, Args>::new();
+    for (key, value) in &args.named {
+        if let Some((id, sub)) = key.split_once('.') {
+            children
+                .entry(id.into())
+                .or_default()
+                .named
+                .insert(sub.into(), value.clone());
+        } else {
+            own.named.insert(key.clone(), value.clone());
+        }
+    }
+    (own, children)
+}
+impl Plan {
+    fn place_pose(
+        &self,
+        components: &BTreeMap<String, Component>,
+        pose: &Args,
+        details: &mut Details,
+    ) -> Result<Geometry> {
+        let (active, children) = split_pose(pose);
+        let values = coordinates(&self.joints, &active)?;
+        let mut posed = BTreeMap::new();
+        for (id, c) in components {
+            if let Some(plane) = &c.mirror {
+                let mut child = super::Design {
+                    geometry: c.design.geometry.clone(),
+                    details: Details {
+                        frames: c.design.details.frames.clone(),
+                        frame_sets: c.design.details.frame_sets.clone(),
+                        ..Details::default()
+                    },
+                    ..super::Design::default()
+                };
+                child.geometry.reflect(plane, &mut child.details)?;
+                posed.insert(id.clone(), child);
+            }
+        }
+        for (id, args) in children {
+            let m = components
+                .get(&id)
+                .and_then(|c| c.design.mechanism.as_ref())
+                .ok_or_else(|| Diagnostic::new("missing subassembly"))?;
+            let mut child = super::Design::default();
+            child.details.assembly = true;
+            child.details.frames = m.frames.clone();
+            child.geometry = m
+                .plan
+                .place_pose(&m.components, &args, &mut child.details)
+                .map_err(|e| match &m.plan.source {
+                    Some(file) => e.in_file(file),
+                    None => e,
+                })?;
+            details
+                .diagnostics
+                .extend(child.details.diagnostics.iter().cloned());
+            posed.insert(id, child);
+        }
+        if details
+            .frames
+            .insert("world".into(), Frame::world())
+            .is_some()
+        {
+            return Err(Diagnostic::new("world is reserved"));
+        }
+        let mut instances = BTreeMap::new();
+        let mut parts = Vec::new();
+        for id in &self.order {
+            let c = &components[id];
+            let d = posed.get(id).unwrap_or(&c.design);
+            parts.push(json!({"id":id,"file":c.file,"copies":c.copies,"mirror":c.mirror,"nested":d.details.assembly,"frames":d.details.frames.keys().collect::<Vec<_>>() }));
+            if instances.len() + c.copies > 1024 {
+                return Err(Diagnostic::new("too many assembly instances"));
+            }
+            for ix in 0..c.copies {
+                let name = if c.copies == 1 {
+                    id.clone()
+                } else {
+                    format!("{id}[{ix}]")
+                };
+                instances.insert(name, d);
+            }
+        }
+        // A group of hole axes drives the corresponding copies in drilling order.
+        // Retain a single independent joint coordinate for the entire group.
+        let mut bindings = Vec::new();
+        for (joint, e) in &self.joints {
+            let (_, a) = e.call()?;
+            let left = a.pos[0].name()?;
+            let right = a.pos[1].name()?;
+            let (child, frame) = right
+                .split_once('.')
+                .ok_or_else(|| Diagnostic::new("expected child.frame"))?;
+            let copies = components.get(child).map(|c| c.copies).unwrap_or(1);
+            let n = left
+                .split_once('.')
+                .and_then(|(owner, key)| instances.get(owner)?.details.frame_sets.get(key))
+                .map(Vec::len)
+                .unwrap_or(1);
+            if n != copies {
+                return Err(Diagnostic::new(
+                    "frame count does not match component copies",
+                ));
+            }
+            let mut offsets = BTreeMap::new();
+            if let Some(Expr::List(entries)) = a.opt("offset_a") {
+                for x in entries {
+                    let [idx, v] = x.list()? else {
+                        return Err(Diagnostic::new("expected copy index and placement"));
+                    };
+                    let index = idx.scalar()?;
+                    if index.fract() != 0.
+                        || index < 0.
+                        || index >= n as f64
+                        || offsets.insert(index as usize, v).is_some()
+                    {
+                        return Err(Diagnostic::new("invalid or duplicate offset index"));
+                    }
+                }
+            }
+            for ix in 0..n {
+                let mut bind = e.clone();
+                let Expr::Call(_, opts) = &mut bind else {
+                    unreachable!()
+                };
+                if n > 1 {
+                    opts.pos = vec![
+                        Expr::Name(format!("{left}[{ix}]")),
+                        Expr::Name(format!("{child}[{ix}].{frame}")),
+                    ];
+                }
+                if matches!(a.opt("offset_a"), Some(Expr::List(_))) {
+                    opts.named.remove("offset_a");
+                    if let Some(v) = offsets.get(&ix) {
+                        opts.named.insert("offset_a".into(), (*v).clone());
+                    }
+                }
+                bindings.push((joint.clone(), bind));
+            }
+        }
+        let mut joints = Vec::new();
+        let mut children = BTreeSet::new();
+        for (id, e) in &bindings {
+            let (kind, a) = e.call()?;
+            let (parent, child) = (a.pos[0].name()?, a.pos[1].name()?);
+            let (owner, _) = child
+                .split_once('.')
+                .ok_or_else(|| Diagnostic::new("expected child.frame"))?;
+            if !instances.contains_key(owner) || !children.insert(owner) {
+                return Err(Diagnostic::new(format!(
+                    "unknown or multiply placed child '{owner}'"
+                )));
+            }
+            let motor = a.opt("motor").map(Expr::name).transpose()?;
+            if let Some(m) = motor
+                && (kind != "revolute" || !instances.contains_key(m) || m == owner)
+            {
+                return Err(Diagnostic::new(
+                    "expected a separate motor component for a revolute joint",
+                ));
+            }
+            let v = &values[id];
+            joints.push(json!({"name":id,"kind":kind,"parent":parent,"child":child,"angle_deg":v.angle,"motor":motor,"travel_mm":v.travel}));
+        }
+        let world = details.frames.clone();
+        let placed = place(
+            &instances,
+            &children,
+            &bindings,
+            &values,
+            &mut details.frames,
+        )?;
+        let mut relationships = BTreeMap::new();
+        let mut threads = Threads::new();
+        for (name, e) in &self.fits {
+            let (kind, a) = e.call()?;
+            a.validate(
+                2..=2,
+                match kind {
+                    "pin_slot" => &["same_way"],
+                    "pinched" => &["by"],
+                    "threaded" => &["pitch", "min_engagement"],
+                    _ => &[],
+                },
+            )?;
+            let (l, r) = (a.pos[0].name()?, a.pos[1].name()?);
+            for k in [l, r] {
+                let nested = k.split_once('.').is_some_and(|(owner, item)| {
+                    instances.get(owner).is_some_and(|v| {
+                        v.details.metadata["components"]
+                            .as_array()
+                            .is_some_and(|cs| cs.iter().any(|c| c["id"] == item))
+                    })
+                });
+                if !components.contains_key(k) && !placed.contains_key(k) && !nested {
+                    return Err(Diagnostic::new(format!("unknown fit component '{k}'")));
+                }
+            }
+            let data = match kind {
+                "pinched" => {
+                    json!({"kind":kind,"held":l,"holder":r,"interference_mm":a.get("by")?.positive()?})
+                }
+                "threaded" => {
+                    let mut spec = json!({"kind":kind,"fastener":l,"recipient":r});
+                    let pitch = a.opt("pitch").map(Expr::positive).transpose()?;
+                    if let Some(p) = pitch {
+                        spec["pitch_mm"] = json!(p);
+                    }
+                    let required = a.opt("min_engagement").map(Expr::positive).transpose()?;
+                    match (placed.get(l), placed.get(r)) {
+                        (Some(bolt), Some(nut)) if bolt.has_threads() && nut.has_threads() => {
+                            spec["engagement"] = bolt.engagement(nut, pitch, required)?;
+                        }
+                        _ if required.is_some() => {
+                            return Err(Diagnostic::new(
+                                "min_engagement requires two modeled components",
+                            ));
+                        }
+                        _ => {
+                            threads.insert((l.to_owned(), r.to_owned()));
+                        }
+                    }
+                    spec
+                }
+                "pin_slot" => json!({"kind":kind,"slot":l,"pin":r,"same_way":a.flag("same_way")?}),
+                "motor" => json!({"kind":kind,"drive":l,"driven":r}),
+                _ => return Err(Diagnostic::new("unsupported fit")),
+            };
+            relationships.insert(name, data);
+        }
+        details.metadata =
+            json!({"components":parts,"joints":joints,"relationships":relationships});
+        for (line, column, e) in &self.checks {
+            let start = details.diagnostics.len();
+            let mut check = || -> Result<()> {
+                if let Expr::Binary(op, test, limit) = e
+                    && op == ">="
+                {
+                    let (k, a) = test.call()?;
+                    a.validate(2..=2, &[])?;
+                    if k != "clearance" {
+                        return Err(Diagnostic::new("expected a clearance check"));
+                    }
+                    let (left, right) = (a.pos[0].name()?, a.pos[1].name()?);
+                    let get = |id: &str| {
+                        placed
+                            .get(id)
+                            .ok_or_else(|| Diagnostic::new(format!("unknown component '{id}'")))
+                    };
+                    let gap = get(left)?.clearance(get(right)?)?;
+                    let limit = limit.mm()?;
+                    let detail =
+                        format!("clearance({left}, {right}) is {gap:.4} mm (>= {limit} mm)");
+                    if gap + 1e-8 < limit || limit < 0. {
+                        return Err(Diagnostic::new(detail));
+                    }
+                    details.checks.push(json!({"kind":k,"name":format!("clearance({left}, {right}) >= {limit} mm"),"passed":true,"measured":gap,"limit":limit,"unit":"mm","detail":detail}));
+                } else {
+                    let (k, a) = e.call()?;
+                    if k != "no_collisions" {
+                        return Err(Diagnostic::new("unknown assembly check"));
+                    }
+                    a.validate(0..=0, &["sweep", "continuous"])?;
+                    let continuous = a.flag("continuous")?;
+                    let Interferences { pairs, engagements } = collisions(&placed, &threads)?;
+                    if !pairs.is_empty() {
+                        let mut msg = format!(
+                            "no_collisions failed: {} colliding pairs: {}",
+                            pairs.len(),
+                            pairs.join(", ")
+                        );
+                        for (name, r) in &relationships {
+                            if r["kind"] == "threaded" {
+                                msg.push_str(&format!(
+                                    ". Declared fit {name} does not waive collisions"
+                                ))
+                            }
+                        }
+                        return Err(Diagnostic::new(msg));
+                    }
+                    let mut samples = BTreeMap::new();
+                    let mut drives = BTreeMap::new();
+                    if let Some(seq) = a.opt("sweep") {
+                        let drivers = seq.list()?;
+                        if drivers.len() > 16
+                            || drivers.len() * 21 * instances.len().pow(2) > 500_000
+                        {
+                            return Err(Diagnostic::new("collision sweep budget exceeded"));
+                        }
+                        for driver in drivers {
+                            let name = driver.name()?;
+                            let joint =
+                                self.joints
+                                    .iter()
+                                    .find(|(id, _)| id == name)
+                                    .ok_or_else(|| {
+                                        Diagnostic::new(format!("unknown sweep joint '{name}'"))
+                                    })?;
+                            let (_, args) = joint.1.call()?;
+                            let u = values[name]
+                                .motion
+                                .ok_or_else(|| Diagnostic::new("cannot sweep a fixed joint"))?;
+                            if args.opt("follows").is_some() || drives.contains_key(name) {
+                                return Err(Diagnostic::new(
+                                    "expected distinct independent sweep joints",
+                                ));
+                            }
+                            let [low, high] = args.get("limit")?.range(u)?;
+                            drives.insert(name.to_owned(), (u, [low, high]));
+                            if continuous {
+                                continue;
+                            }
+                            let mut at = active.clone();
+                            for i in 0..=20 {
+                                let q = if i == 20 {
+                                    high
+                                } else {
+                                    low + (high - low) * (i as f64 / 20.)
+                                };
+                                at.named.insert(name.to_owned(), Expr::Num(q, u));
+                                let sampled = coordinates(&self.joints, &at)?;
+                                let sample = place(
+                                    &instances,
+                                    &children,
+                                    &bindings,
+                                    &sampled,
+                                    &mut world.clone(),
+                                )?;
+                                let hits = collisions(&sample, &threads)?.pairs;
+                                if !hits.is_empty() {
+                                    return Err(Diagnostic::new(format!(
+                                        "no_collisions failed at {name}={q} {}: {}",
+                                        if u == Unit::Length { "mm" } else { "deg" },
+                                        hits.join(", ")
+                                    )));
+                                }
+                            }
+                            samples.insert(name, 21);
+                        }
+                    }
+                    if !engagements.is_empty() {
+                        details.diagnostics.push(Warning::new(WarningCode::ThreadFit, "Threaded fits account for interference confined to coaxial shank and pilot envelopes. Verify the thread form and material before manufacture."));
+                    }
+                    if continuous {
+                        let path = motion::Path {
+                            plan: self,
+                            instances: &instances,
+                            children: &children,
+                            bindings: &bindings,
+                            world: &world,
+                        };
+                        let intervals = path.verify(&active, &drives)?;
+                        details.checks.push(json!({"kind":k,"name":"no_collisions()","passed":true,"continuous":true,"intervals":intervals,"drivers":drives.keys().collect::<Vec<_>>(),"detail":"positive separation over synchronized linear travel from lower to upper limits","thread_engagements":engagements}));
+                        return Ok(());
+                    }
+                    let detail = if samples.is_empty() {
+                        if engagements.is_empty() {
+                            "no component collisions detected"
+                        } else {
+                            "no collisions outside declared thread envelopes"
+                        }
+                    } else {
+                        details.diagnostics.push(Warning::new(WarningCode::SampledMotion, "Collision sweep samples each joint independently. Collisions between samples or during combined motion can be missed."));
+                        "no component collisions at the selected pose and 21 samples per driver"
+                    };
+                    details.checks.push(json!({"kind":k,"name":"no_collisions()","passed":true,"measured":null,"limit":null,"unit":null,"detail":detail,"samples":samples,"thread_engagements":engagements}));
+                }
+                Ok(())
+            };
+            check().map_err(|mut err| {
+                err.line = *line;
+                err.column = *column;
+                err.code(crate::ErrorCode::CheckFailed)
+            })?;
+            for w in &mut details.diagnostics[start..] {
+                w.locate(self.source.as_deref(), *line, *column);
+            }
+        }
+        Geometry::assembly(placed)
+    }
+}

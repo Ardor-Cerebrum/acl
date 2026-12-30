@@ -1,7 +1,11 @@
 /target/
+/tools/target/
 *.stl
 *.step
 *.stp
 .DS_Store
 .env
 .env.*
+/vendor/springrep/target/
+/vendor/springrep/Cargo.lock
+/tools/occt/target/

@@ -1,0 +1,11 @@
+acl 1
+module mechanics
+part "Crowned pad" {
+  param drop = 2 mm in 0.5..3 mm
+  sketch plan on xy { blank = rect(8 mm, 6 mm) }
+  pad = extrude(plan, 10 mm)
+  let crown = plot(u, from: -1, to: 1, count: 5, at:
+    plot(v, from: -1, to: 1, count: 7, at:
+      [5 mm * u, 5 mm * v, 6 mm - drop * u * u - 1 mm * v * v]))
+  trim = cut(surface: crown, toward: [0, 0, 1])
+}

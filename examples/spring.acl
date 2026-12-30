@@ -1,0 +1,11 @@
+acl 1
+module mechanics
+part "Return spring" {
+  material "Spring steel"
+  param mid_pitch = 4 mm in 2.5..6 mm
+  param wire = 1 mm in 0.6..1.6 mm
+  let end_pitch = 2 mm
+  check end_pitch >= wire + 0.4 mm
+  coil = tube(along: helix(d: 14 mm, turns: [0.5, 1, 0.5], pitch: [end_pitch, mid_pitch, mid_pitch, end_pitch]), d: wire)
+  frame seat = place(origin: [0,0,0], z: [0,0,1])
+}

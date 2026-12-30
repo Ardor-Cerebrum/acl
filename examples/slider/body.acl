@@ -1,0 +1,16 @@
+acl 1
+module mechanics
+part "Slider base" {
+  material "Aluminium" (density: 2700 kg/m3)
+  color "#456782"
+  made by mill then drill
+  param width = 60 mm in 40..90 mm
+  param thickness = 6 mm in 4..8 mm
+  let seat_z = thickness + 1 mm
+  sketch outline on xy {
+    plate = rect(width, 30 mm, corner: 3 mm)
+  }
+  base = extrude(outline, thickness)
+  mounts = hole(base.top, at: grid(center: [0,0], step: [width - 12 mm, 18 mm], count: [2,2]), d: 4 mm)
+  frame origin = place(origin: [0,0,0], z: [0,0,1], x: [1,0,0])
+}

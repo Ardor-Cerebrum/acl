@@ -1,0 +1,15 @@
+acl 1
+module mechanics
+assembly "Sensor under cover" {
+  param lid_height = 4 mm in 2..12 mm
+  use pcb = part("board.acl")
+  use chip = part("package.acl")
+  use lid = part("cover.acl")
+  frame roof = place(origin: [0,0,lid_height], z: [0,0,1])
+  joint fix = fixed(world, pcb.mount, same_way: true)
+  joint seat = fixed(pcb.sensor, chip.base, same_way: true)
+  joint slide = prismatic(roof, lid.underside, same_way: true, limit: 0..20 mm, at: 0 mm)
+  pose open = [slide: 15 mm]
+  check clearance(chip, lid) >= 0.5 mm
+  check no_collisions()
+}

@@ -1,0 +1,28 @@
+# ACL modules
+
+An ACL 1 file starts with a version, an optional module selector and one named design. `module mechanics` is the default. Run `acl modules --json` to see which design kinds this executable understands. Selection happens at compile time through Cargo features. Source files cannot load executable plugins.
+
+| Cargo features | Design kinds | Output |
+| --- | --- | --- |
+| None | Stock mechanical `part` | STEP and STL with ACL's analytic writers |
+| `brep` | Mechanical `part` and `assembly` | STEP and STL with SpringRep |
+| `electronics` | Stock mechanical `part` and electronic `board` | Stock exports and KiCad or JSON for boards |
+| Both (default) | `part`, `assembly`, `board` | All of the above, plus 3D board envelopes and board imports |
+
+## Implementation
+
+- [Document](../src/document.rs) selects a linked compiler after checking the header and source limits. Each `Module` has a descriptor and an associated output type. `compile_design` and `compile_design_file` return a typed `Design`. The mechanical API still returns `Model`.
+- The [expression parser](../src/language/mod.rs) and [evaluator](../src/language/eval.rs) share units, argument checks, arithmetic, parameter handling and expansion limits. Each domain chooses which quantities make sense in a given statement.
+- [Mechanics](../src/mechanics/compiler/) owns features, frames, assembly constraints, poses and checks. [Geometry](../src/mechanics/compiler/kernel/) isolates SpringRep operations. The [stock compiler](../src/parser.rs) remains available without either feature.
+- [Electronics](../src/electronics/) resolves components and nets, validates the circuit and planar layout, and serializes checked boards. The [electronics tests](../tests/electronics.rs) run independently with `cargo test --locked --no-default-features --features electronics --test electronics`.
+- The [CLI](../src/main.rs) handles input, output protection, strict mode and JSON. The [parameter sweep](../src/agent.rs) uses the same file compiler with one override at a time.
+
+## Crossing the boundary
+
+The [project loader](../src/mechanics/compiler/project.rs) resolves sibling files, detects cycles and caches default instances. Each sibling owns its header. A mechanical project can bind a validated board with `use pcb = board("carrier.acl", shift: shift)`. With `brep`, the board supplies an envelope, mounting holes, a frame and dimensions for connector openings. The [carrier and tray example](../examples/xiao/) demonstrates this interface. A wiring error blocks assembly construction. A successful fit check covers only the modelled geometry. See [board limitations](electronics.md).
+
+PartUp runs only when requested through [cargo xtask compare](../tools/src/compare.rs). The separate [Open Cascade reader](../tools/occt/) checks STEP files independently. Both run outside the compiler.
+
+## Future domains
+
+A packaged IC belongs to a board. Designing silicon would require a separate circuit or HDL representation, process libraries, layout rules and verification tools. A future biomechanics module could reuse dimensions and frames while providing its own material models, solvers and validation data.

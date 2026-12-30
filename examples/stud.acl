@@ -1,0 +1,7 @@
+acl 1
+module mechanics
+part "Short stud" {
+  sketch end_cap on xy { profile = circle(r: 4 mm) }
+  shaft = extrude(end_cap, 16 mm)
+  teeth = thread(shaft.sides, from: shaft.top, pitch: 1.25 mm, length: 5 mm)
+}

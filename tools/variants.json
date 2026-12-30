@@ -1,0 +1,17 @@
+[
+  {
+    "path": "bract.part.txt",
+    "url": "https://github.com/az9713/claude-3d-build-poinsettias-stand/blob/0b8697801060ab3a18c6990d4eea458bb8b873db/project/bract.part.txt",
+    "sha256": "268389262442802720e6f24c72317101dbbf3386e3e39035e95ee473e5bc940f"
+  },
+  {
+    "path": "leaf.part.txt",
+    "url": "https://github.com/az9713/claude-3d-build-poinsettias-stand/blob/0b8697801060ab3a18c6990d4eea458bb8b873db/project/leaf.part.txt",
+    "sha256": "41096171609d42bb3215afc78aff36b86b5b1b24b154b7a7d379503543b53d3e"
+  },
+  {
+    "path": "poinsettia-stand.step",
+    "url": "https://github.com/az9713/claude-3d-build-poinsettias-stand/blob/0b8697801060ab3a18c6990d4eea458bb8b873db/exports/poinsettia-stand.step",
+    "sha256": "7f51e7b0b01f642126eb754917dd2b586e72cd69624f35c417180f1fb0044e5f"
+  }
+]

@@ -1,34 +1,29 @@
-#![doc = include_str!("../README.md")]
+#![cfg_attr(feature="brep",doc = include_str!("../README.md"))]
 #![forbid(unsafe_code)]
+
+mod diagnostics;
+mod document;
+#[cfg(feature = "electronics")]
+pub mod electronics;
 mod geometry;
+#[cfg(any(feature = "brep", feature = "electronics"))]
+#[cfg_attr(not(feature = "brep"), allow(dead_code))]
+mod language;
 mod lexer;
+pub mod mechanics;
 mod mesh;
 mod parser;
 mod step;
 
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::fmt;
+use std::path::Path;
 
-pub use geometry::Solid;
+pub use diagnostics::{Diagnostic, ErrorCode, Severity, Warning, WarningCode};
+pub use document::{Domain, MODULES, ModuleInfo, SourceHeader};
+pub use mechanics::{Body as Solid, Details, Frame};
 
-/// Override keys must be declared parameters. Lengths use millimetres.
 pub type Overrides = BTreeMap<String, f64>;
-
-#[derive(Debug, Serialize, PartialEq)]
-pub struct Diagnostic {
-    pub line: usize,
-    pub column: usize,
-    pub message: String,
-}
-
-impl fmt::Display for Diagnostic {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}: {}", self.line, self.column, self.message)
-    }
-}
-
-impl std::error::Error for Diagnostic {}
 
 #[derive(Debug, Serialize)]
 pub struct Parameter {
@@ -41,24 +36,87 @@ pub struct Parameter {
 
 #[derive(Debug, Serialize)]
 pub struct Model {
+    pub domain: Domain,
     pub dialect: String,
     pub title: String,
     pub material: Option<String>,
     pub parameters: Vec<Parameter>,
     pub solid: Solid,
+    pub details: Details,
 }
 
 impl Model {
     pub fn step(&self) -> String {
-        step::encode(&self.title, &self.solid)
+        match &self.solid {
+            Solid::Prism(p) => step::encode(&self.title, p),
+            #[cfg(feature = "brep")]
+            Solid::Brep(b) => b.step.clone(),
+        }
     }
 
-    /// Binary STL. Reject a mesh that loses features at f32 precision.
     pub fn stl(&self) -> Result<Vec<u8>, String> {
-        mesh::encode(&self.solid)
+        match &self.solid {
+            Solid::Prism(p) => mesh::encode(p),
+            #[cfg(feature = "brep")]
+            Solid::Brep(b) => b.stl(),
+        }
     }
 }
 
+/// A compiled ACL document. Electrical checks do not require a solid.
+#[derive(Debug)]
+pub enum Design {
+    Mechanics(Box<Model>),
+    #[cfg(feature = "electronics")]
+    Board(electronics::Board),
+}
+
+impl Design {
+    pub fn parameters(&self) -> &[Parameter] {
+        match self {
+            Self::Mechanics(m) => &m.parameters,
+            #[cfg(feature = "electronics")]
+            Self::Board(b) => &b.parameters,
+        }
+    }
+
+    fn mechanics(self) -> Result<Model, Diagnostic> {
+        match self {
+            Self::Mechanics(m) => Ok(*m),
+            #[cfg(feature = "electronics")]
+            Self::Board(_) => Err(Diagnostic::new(
+                "expected a mechanical design, use compile_design for boards",
+            )),
+        }
+    }
+}
+
+/// Compile self-contained source without file access.
+pub fn compile_design(source: &str, overrides: &Overrides) -> Result<Design, Diagnostic> {
+    document::compile(source, None, overrides, None)
+}
+
+/// Resolve a file and its sibling dependencies, evaluating one assembly pose.
+pub fn compile_design_file(
+    path: &Path,
+    overrides: &Overrides,
+    pose: Option<&str>,
+) -> Result<Design, Diagnostic> {
+    document::read(path)
+        .and_then(|source| document::compile(&source, Some(path), overrides, pose))
+        .map_err(|e| e.in_file(path))
+}
+
 pub fn compile(source: &str, overrides: &Overrides) -> Result<Model, Diagnostic> {
-    parser::compile(source, overrides)
+    compile_design(source, overrides)?.mechanics()
+}
+
+pub fn compile_file(
+    path: &Path,
+    overrides: &Overrides,
+    pose: Option<&str>,
+) -> Result<Model, Diagnostic> {
+    compile_design_file(path, overrides, pose)?
+        .mechanics()
+        .map_err(|e| e.in_file(path))
 }

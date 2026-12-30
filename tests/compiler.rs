@@ -22,7 +22,7 @@ fn near(actual: f64, expected: f64) {
 fn three_headers_produce_the_same_solid() {
     let acl = model(JIG);
     assert_eq!(acl.solid.size_mm(), [44., 18., 6.]);
-    assert_eq!(acl.solid.hole_count(), 2);
+    assert_eq!(acl.solid.drilled_holes(), Some(2));
     near(
         acl.solid.volume_mm3(),
         6. * (44. * 18. - 4. * (4. - PI) - 2. * PI * 2.5 * 2.5),
@@ -101,10 +101,10 @@ fn rejects_partial_and_unsupported_programs_with_source_locations() {
     reject(&PAD.replace("part ", "assembly "), "expected 'part'");
     reject(&format!("{PAD} trailing"), "unexpected input");
     reject(&PAD.replace("Pad\"", "Pad"), "unterminated string");
-    let text = PAD.replace("extrude", "revolve");
+    let text = PAD.replace("extrude", "invalid_feature");
     let err = compile(&text, &Overrides::new()).unwrap_err();
     assert_eq!((err.line, err.column), (5, 10));
-    assert!(err.message.contains("revolve"));
+    assert!(err.message.contains("invalid_feature"));
     for (i, _) in PAD.char_indices() {
         if i <= PAD.rfind('}').unwrap() {
             assert!(compile(&PAD[..i], &Overrides::new()).is_err());
@@ -179,6 +179,6 @@ fn multiple_rows_of_bores_produce_a_closed_mesh() {
         "at: [[-10,-4], [0,-4], [10,-4], [-10,4], [0,4], [10,4]]",
     );
     let model = model(&part);
-    assert_eq!(model.solid.hole_count(), 6);
+    assert_eq!(model.solid.drilled_holes(), Some(6));
     assert!(stl_volume(&model.stl().unwrap()) > 0.);
 }

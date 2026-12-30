@@ -1,0 +1,107 @@
+{
+  "p0/test_ring.part.txt": {
+    "url": "https://github.com/gopro2027/ArduinoAirSuspensionController/blob/972173189e9e8031753e022e46e52a4cd18cc7eb/3d%20Prints/Waveshare%201.75%20Gauge%20Housing%2052mm/Waveshare%201.75%20Gauge%20Housing%2052mm%20Test%20Ring.step",
+    "path": "p0-test_ring.part.step",
+    "sha256": "8022a9ed27531b56667d2020ec3ca43fea86cf6863cd017f24d23880342cdfd6"
+  },
+  "p0/housing.part.txt": {
+    "url": "https://github.com/gopro2027/ArduinoAirSuspensionController/blob/972173189e9e8031753e022e46e52a4cd18cc7eb/3d%20Prints/Waveshare%201.75%20Gauge%20Housing%2052mm/Waveshare%201.75%20Gauge%20Housing%2052mm.step",
+    "path": "p0-housing.part.step",
+    "sha256": "bcdb43b5e14d143b5112aabb4e867db86e3c682a74915dbf0052f1d3a650fd1b"
+  },
+  "p3/case.part.txt": {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/emisor_clip/funda_emisor.step",
+    "path": "p3-case.part.step",
+    "sha256": "8b91e9479f65a91957533a829fca256fe3e6fdb2083fafaf1a8de6e6eca65e7c"
+  },
+  "p3/cover.part.txt": {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/emisor_clip/tapa_inferior.step",
+    "path": "p3-cover.part.step",
+    "sha256": "78c55f8a09f8b46969f1716d83b6662cd617a2772bd9c5cfe63486bfa095e1b4"
+  },
+  "p2/front.part.txt": {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/freenove/frontal.step",
+    "path": "p2-front.part.step",
+    "sha256": "1d0548e207ae00f8f5d1a6413cf7327d816c126ad6cebe37f7d06a3a7d635b80"
+  },
+  "p2/stand.part.txt": {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/freenove/soporte.step",
+    "path": "p2-stand.part.step",
+    "sha256": "4da3e5a56fc651c0dff93dd63fce11bf89b4beaa45326a48640270c645353f15"
+  },
+  "p2/back.part.txt": {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/freenove/tapa_trasera.step",
+    "path": "p2-back.part.step",
+    "sha256": "834710ef6dc2ea82c88a3fa648049f43abf874c97139a1c26c3d8bbf6d174878"
+  },
+  "p5/audio_module.part.txt": {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/modules/audio_module.step",
+    "path": "p5-audio_module.part.step",
+    "sha256": "ea51c4c6306671ed48169062f531a3d4450ce743ab89a5743f0bf63aacbeb875"
+  },
+  "p5/camera_module.part.txt": {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/modules/camera_module.step",
+    "path": "p5-camera_module.part.step",
+    "sha256": "2b0f5a5736f7320fcd4bd92052cf9cc009a501b4139d09dce263b0d6d989a2e6"
+  },
+  "p5/display_module.part.txt": {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/modules/display_module.step",
+    "path": "p5-display_module.part.step",
+    "sha256": "92039b7277d5c759b8cd5f59db567b5b2d67dc2b7c4dc6fb8d2bd50a9b34a98b"
+  },
+  "p5/mod_module.part.txt": {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/modules/mod_module.step",
+    "path": "p5-mod_module.part.step",
+    "sha256": "5b54a90f4907795064b66aae7e59582dbd5b6e6f48cc58c5210d9a7d75783dc8"
+  },
+  "p5/main.asm.txt": {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/pulsephone_case.step",
+    "path": "p5-main.asm.step",
+    "sha256": "c12641f27dd2dff4ecc3f70d2d7e5919bb3cb46214fb5267fcdcd2ac0d1b551f"
+  },
+  "p7/peg.part.txt": {
+    "url": "https://github.com/bmelton/chambermaid/blob/e39c88f622dffb1d40f6a6f43618b862eeda13cba2005e7ceeaaa865d3abb78a/step/riser/common/peg.step",
+    "path": "p7-peg.part.step",
+    "sha256": "4a14dca746a96ec1050e31dff3a1eb0ea37f0beb7f0baf48e93353821d381ed4"
+  },
+  "p4/plinth.part.txt": {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/step/02-rodape.step",
+    "path": "p4-plinth.part.step",
+    "sha256": "794efaf6dd47cca1f9490d10e8fae17da12fa0863e128a84f2c6960047d9bdf4"
+  },
+  "p4/cup.part.txt": {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/step/09-copo.step",
+    "path": "p4-cup.part.step",
+    "sha256": "6ecc42ecacc5db673cb54fc5195bb45fdaa03c2ac86a1d3793811084d8793d4e"
+  },
+  "p4/knob.part.txt": {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/step/14-manipulo.step",
+    "path": "p4-knob.part.step",
+    "sha256": "6b512609d35f57d9cb6843e4ec950e282d45afe4edccad13f67cf393f08d1379"
+  },
+  "p4/pinion.part.txt": {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/step/15-pinhao.step",
+    "path": "p4-pinion.part.step",
+    "sha256": "aa008a9f4ff6dee247b474e34dcd6f554387c1edb150619f424751620c15f5e3"
+  },
+  "p4/scale_plate.part.txt": {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/step/16-mesa-da-balanca.step",
+    "path": "p4-scale_plate.part.step",
+    "sha256": "fd22b96b78fd4e7c9433d8850a633d8c2bb3f771b1eb2e52d9ea641f1c36c3bc"
+  },
+  "p4/spacer.part.txt": {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/step/17-espacador.step",
+    "path": "p4-spacer.part.step",
+    "sha256": "5a7b21956da3916407747eca2aaa346c1c9b7fe2a33642162c26894610b0a123"
+  },
+  "p4/mark_mount.part.txt": {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/step/18-suporte-do-sensor.step",
+    "path": "p4-mark_mount.part.step",
+    "sha256": "89aa7ae0eb13ebc2b3fa136e130f674c75a23ce0f28f3bc3a2eb07c7bce60353"
+  },
+  "p4/lock_cam.part.txt": {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/step/13-came-da-trava.step",
+    "path": "p4-lock_cam.part.step",
+    "sha256": "92e0f1131efd6ce05820e97e3c80d9d7b606fbdf254fdd9d2280b5f64ebd0bb2"
+  }
+}

@@ -1,0 +1,669 @@
+[
+  {
+    "url": "https://github.com/gopro2027/ArduinoAirSuspensionController/blob/972173189e9e8031753e022e46e52a4cd18cc7eb/3d%20Prints/Waveshare%201.75%20Gauge%20Housing%2052mm/source/board.part.txt",
+    "path": "p0/board.part.txt",
+    "group": "baseline",
+    "sha256": "5cd1ab29933c674a461f9e29b4312fca16616cd103e24a68b194f4bc20630786"
+  },
+  {
+    "url": "https://github.com/gopro2027/ArduinoAirSuspensionController/blob/972173189e9e8031753e022e46e52a4cd18cc7eb/3d%20Prints/Waveshare%201.75%20Gauge%20Housing%2052mm/source/cable.part.txt",
+    "path": "p0/cable.part.txt",
+    "group": "baseline",
+    "sha256": "c02b3848a9387598177d7dafdcd46769f7173044c5af652b23df9a4bc5663637"
+  },
+  {
+    "url": "https://github.com/gopro2027/ArduinoAirSuspensionController/blob/972173189e9e8031753e022e46e52a4cd18cc7eb/3d%20Prints/Waveshare%201.75%20Gauge%20Housing%2052mm/source/housing.part.txt",
+    "path": "p0/housing.part.txt",
+    "group": "baseline",
+    "sha256": "33d285aca16412098e620e13dacc2a26e3ccaf5ecd4f03a73fe745bdac705c0e"
+  },
+  {
+    "url": "https://github.com/gopro2027/ArduinoAirSuspensionController/blob/972173189e9e8031753e022e46e52a4cd18cc7eb/3d%20Prints/Waveshare%201.75%20Gauge%20Housing%2052mm/source/main.asm.txt",
+    "path": "p0/main.asm.txt",
+    "group": "baseline",
+    "sha256": "809876e8257d3d25186d47a12025c77ab066c2c5fe761e5ed3c7c0daf07b59a6",
+    "pose": "apart"
+  },
+  {
+    "url": "https://github.com/gopro2027/ArduinoAirSuspensionController/blob/972173189e9e8031753e022e46e52a4cd18cc7eb/3d%20Prints/Waveshare%201.75%20Gauge%20Housing%2052mm/source/screw.part.txt",
+    "path": "p0/screw.part.txt",
+    "group": "baseline",
+    "sha256": "45234474140cb0f9e655e21764988b244d00368f648a6e9cda47d58d2a3775ad"
+  },
+  {
+    "url": "https://github.com/gopro2027/ArduinoAirSuspensionController/blob/972173189e9e8031753e022e46e52a4cd18cc7eb/3d%20Prints/Waveshare%201.75%20Gauge%20Housing%2052mm/source/test_ring.part.txt",
+    "path": "p0/test_ring.part.txt",
+    "group": "dependency",
+    "sha256": "45a2f5f7ba2f149930cb9457a66c1e274bbe2b7a282881724f830b9cd0bfd0f2"
+  },
+  {
+    "url": "https://github.com/jon-lange/clank-bot/blob/60eaf6adcb0598a52459bd7e29ae3d06df6dcc39/hardware/design/body_leads.part.txt",
+    "path": "p1/body_leads.part.txt",
+    "group": "baseline",
+    "sha256": "da276d3e04acfc0175332d46a317498993423824604e1be8eab58454b5d8515e"
+  },
+  {
+    "url": "https://github.com/jon-lange/clank-bot/blob/60eaf6adcb0598a52459bd7e29ae3d06df6dcc39/hardware/design/cap_r.part.txt",
+    "path": "p1/cap_r.part.txt",
+    "group": "baseline",
+    "sha256": "02c651ff449fcb2c1e9433e6decd0076364d21270d02088f62f5a9332a8b22d1"
+  },
+  {
+    "url": "https://github.com/jon-lange/clank-bot/blob/60eaf6adcb0598a52459bd7e29ae3d06df6dcc39/hardware/design/deck.part.txt",
+    "path": "p1/deck.part.txt",
+    "group": "baseline",
+    "sha256": "6be354e3b930b865485d88275bee764c96f0f5e628d42182e2ceaae23a00dcfe"
+  },
+  {
+    "url": "https://github.com/jon-lange/clank-bot/blob/60eaf6adcb0598a52459bd7e29ae3d06df6dcc39/hardware/design/horn.part.txt",
+    "path": "p1/horn.part.txt",
+    "group": "baseline",
+    "sha256": "64db9335c75b5cf98724bfecc736ea24f6f5b88dbd94e1fc4361e9f9fa15e954"
+  },
+  {
+    "url": "https://github.com/jon-lange/clank-bot/blob/60eaf6adcb0598a52459bd7e29ae3d06df6dcc39/hardware/design/pi_plug.part.txt",
+    "path": "p1/pi_plug.part.txt",
+    "group": "baseline",
+    "sha256": "1cdca6be2e256b90c8ef978e4c700a3691cb2c0fdca9db723d953930ac903904"
+  },
+  {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/editables/freenove/back.part.txt",
+    "path": "p2/back.part.txt",
+    "group": "dependency",
+    "sha256": "47ca06806b05a63d9e773aa942ee7b810a882672403e46063d7b952e20fec4c2"
+  },
+  {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/editables/freenove/board.part.txt",
+    "path": "p2/board.part.txt",
+    "group": "baseline",
+    "sha256": "b12f012034df563955aa2e6b2d0e9bad4ed1a49ad24d06256fcbf7dc5a67450b"
+  },
+  {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/editables/freenove/front.part.txt",
+    "path": "p2/front.part.txt",
+    "group": "dependency",
+    "sha256": "437af63d643d8d9b68fff19e4c6d76bcb4c011bfaa8cacf1272e158ac3b0aa22"
+  },
+  {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/editables/freenove/main.asm.txt",
+    "path": "p2/main.asm.txt",
+    "group": "baseline",
+    "sha256": "db656a6bd8eaf8a002d1cee4505ea96340bcecd57ec9b56f8303d2c9e486f45b"
+  },
+  {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/editables/freenove/speaker.part.txt",
+    "path": "p2/speaker.part.txt",
+    "group": "baseline",
+    "sha256": "7259667d41f2755fe340e9acaa94b12cd3b212c07305362c8790335dff1dc4f4"
+  },
+  {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/editables/freenove/stand.part.txt",
+    "path": "p2/stand.part.txt",
+    "group": "baseline",
+    "sha256": "7bfc39557f1e1a0790d15c75c11c17e177b771a74a2cede7f57089da4f9b5a52"
+  },
+  {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/editables/emisor_clip/board.part.txt",
+    "path": "p3/board.part.txt",
+    "group": "dependency",
+    "sha256": "5f26372df7c8848acfae9f5f4751a68bee323379dc06cb5c3b2137c7c9d1336c"
+  },
+  {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/editables/emisor_clip/case.part.txt",
+    "path": "p3/case.part.txt",
+    "group": "dependency",
+    "sha256": "aeb07c8882c97a579e4954d5675c15676ea835057c417f441f3edfcf5b8f7f7b"
+  },
+  {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/editables/emisor_clip/cover.part.txt",
+    "path": "p3/cover.part.txt",
+    "group": "dependency",
+    "sha256": "76e97c94ff82618c9b10fe9fbabe9fcab5b9901b31677fee6d941a4cfeb526d8"
+  },
+  {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/editables/emisor_clip/main.asm.txt",
+    "path": "p3/main.asm.txt",
+    "group": "baseline",
+    "sha256": "7a471507a16adae8d63850d8b1c174700b9908a051cbf3ff81d8b6ebf826c352"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/cam.part.txt",
+    "path": "p4/cam.part.txt",
+    "group": "baseline",
+    "sha256": "d736e4f3b029c6e9b80e3cc6c427313496aca2a60fec261ec16ad6c01b99bc5c"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/knob.part.txt",
+    "path": "p4/knob.part.txt",
+    "group": "baseline",
+    "sha256": "239205d4b546b75000374d5c1437ca80297e0ea1711c77f3b45eb1927c0944fd"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/reed.part.txt",
+    "path": "p4/reed.part.txt",
+    "group": "baseline",
+    "sha256": "7e931de49c6315edd5cd94af97a9b7031aed5fdc5c2cadda7865fede82b78d4e"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/rtc.part.txt",
+    "path": "p4/rtc.part.txt",
+    "group": "baseline",
+    "sha256": "d95faf23b58225be2afc5d8d99755648e5dff6bd4eb418144d88cd418356cda8"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/uno.part.txt",
+    "path": "p4/uno.part.txt",
+    "group": "baseline",
+    "sha256": "b3ec18d90d27625b2594cd05719795235f4ce4345f0c9a4587dd676720b7a8ee"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/audio_module.part.txt",
+    "path": "p5/audio_module.part.txt",
+    "group": "dependency",
+    "sha256": "af20a327cf86717dee1e4cda838d1695810eec3e8116ba91e26ad6b4a809f199"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/battery.part.txt",
+    "path": "p5/battery.part.txt",
+    "group": "dependency",
+    "sha256": "26555bdc8fc4a81d8419e97c8ae0c5b0f047c19a27168feb12c7690d4a7d817e"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/bezel.part.txt",
+    "path": "p5/bezel.part.txt",
+    "group": "baseline",
+    "sha256": "e21b14964312ae829c53025a760ca1579d2d1c626174af835b80b01aee5ba603"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/board.part.txt",
+    "path": "p5/board.part.txt",
+    "group": "dependency",
+    "sha256": "f25251d64fb1f062dc4f77bcd737e89a9415282fe0ded2ae4c33b47c023a91ac"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/button.part.txt",
+    "path": "p5/button.part.txt",
+    "group": "dependency",
+    "sha256": "fe2360651e7057139b2113af8a7438d33da9e4ee54edfccbc89b35b69b3ee0dd"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/cable.part.txt",
+    "path": "p5/cable.part.txt",
+    "group": "baseline",
+    "sha256": "5aba26abca5708578c7c91cb772b68d898b943dc90ae546d24c67e862ac31d96"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/camera.part.txt",
+    "path": "p5/camera.part.txt",
+    "group": "dependency",
+    "sha256": "99591b625b1705f559bea8e697d28d5ee43c372cc0f5284eaa5746ef2948c3ca"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/camera_module.part.txt",
+    "path": "p5/camera_module.part.txt",
+    "group": "dependency",
+    "sha256": "7b9f7cfb403ef396ee205564614fb58c564e8d31ba99b897923f10e1ce5a481c"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/camera_plate.part.txt",
+    "path": "p5/camera_plate.part.txt",
+    "group": "dependency",
+    "sha256": "2fa141a7b52ee94a55e645dbb663a2375cf80c6e7d243c9da02144706e5d05af"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/cover.part.txt",
+    "path": "p5/cover.part.txt",
+    "group": "dependency",
+    "sha256": "be37c3badd84bf5f900280b148b116938e7c00e8185aa146309de0208f5454fe"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/display_module.part.txt",
+    "path": "p5/display_module.part.txt",
+    "group": "dependency",
+    "sha256": "aafffd3a49e138a523cbbbdcf9a5504fa1a5118cecdaf9ae3d681c6f4ec3df90"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/driver.part.txt",
+    "path": "p5/driver.part.txt",
+    "group": "baseline",
+    "sha256": "84e6cf8836dabae39bd5e2f169a1c209729ca48fe46330181cbde59bc8e02c5d"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/hardware.part.txt",
+    "path": "p5/hardware.part.txt",
+    "group": "dependency",
+    "sha256": "9b7bb6c9ed252cf75e45e56b9ac5382eba6aa043549fedce101ea4d2489f36ae"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/ir_parts.part.txt",
+    "path": "p5/ir_parts.part.txt",
+    "group": "dependency",
+    "sha256": "e86008f1c267430a4db7df82e8942cc937d9a6776210c664e62944566a654500"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/ir_plate.part.txt",
+    "path": "p5/ir_plate.part.txt",
+    "group": "dependency",
+    "sha256": "83301a0fdfc3672b7d4217968571aca497d837c7d91ce05240ddb86c5a40bf8f"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/main.asm.txt",
+    "path": "p5/main.asm.txt",
+    "group": "baseline",
+    "sha256": "dc0ced6f307b1de429479459168d78247cd6a3db67665fede8e5ec6de400a224"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/mod_module.part.txt",
+    "path": "p5/mod_module.part.txt",
+    "group": "dependency",
+    "sha256": "01347037eb5e96669a5f2d6f539513b7a57a41733de6c7b74ae7ce23d08ed712"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/plate.part.txt",
+    "path": "p5/plate.part.txt",
+    "group": "baseline",
+    "sha256": "6e7486ae7d0006170120ed7b1af8980786d7b6a9a88331fa3290ff5aaf4d4de5"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/screen.part.txt",
+    "path": "p5/screen.part.txt",
+    "group": "baseline",
+    "sha256": "ed629aad65d9648e0ece14372582d12b1dfb513bcf876d0390462822c1d502de"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/shield.part.txt",
+    "path": "p5/shield.part.txt",
+    "group": "dependency",
+    "sha256": "a0b776e6fbea2c585f6776708954bb6b17f8c7500547dafa6ab4004eaacde29c"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/speaker.part.txt",
+    "path": "p5/speaker.part.txt",
+    "group": "dependency",
+    "sha256": "f01d98e2e5c2621bad9db913e101e6bc08935f30cb43ab791511c9b72b12ba21"
+  },
+  {
+    "url": "https://github.com/pulseopen/PulsePhone/blob/c88dd12d846da42dc12cd1197eee0749bd4c8446/case/source/tray.part.txt",
+    "path": "p5/tray.part.txt",
+    "group": "dependency",
+    "sha256": "a607356a07ba01a15e87ee61f75075eb11b89839430c4bfb216d96226abc3ba3"
+  },
+  {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/editables/emisor_con_adaptador/base.part.txt",
+    "path": "p6/base.part.txt",
+    "group": "dependency",
+    "sha256": "3b10d9aa43a9dfd691dc430aec7dbed05c9fe868943c3752d973a5d9d2a70d5e"
+  },
+  {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/editables/emisor_con_adaptador/board.part.txt",
+    "path": "p6/board.part.txt",
+    "group": "baseline",
+    "sha256": "ecd99262f45cfcd7b3392642cbe4e36881b7e62d31aa5fb64a5bab492b8dd3c3"
+  },
+  {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/editables/emisor_con_adaptador/cover.part.txt",
+    "path": "p6/cover.part.txt",
+    "group": "baseline",
+    "sha256": "a7c3995691f43737e18ac486bc3c7391e539b9d6be15e8d36d20e7fe3a8ed73b"
+  },
+  {
+    "url": "https://github.com/adriancubasalvarez/fresnel-guard/blob/e7dbadce11b747d950831fd93fd731936c398759/carcasa/editables/emisor_con_adaptador/main.asm.txt",
+    "path": "p6/main.asm.txt",
+    "group": "baseline",
+    "sha256": "df5a84af5069f156bb2a5a57841de3d9d8b3bd4846cfb2ff3d2aa5d59c5ac8ac"
+  },
+  {
+    "url": "https://github.com/bmelton/chambermaid/blob/e39c88f622dffb1d40f6a6f43618b862eeda13cba2005e7ceeaaa865d3abb78a/cad/fan.part.txt",
+    "path": "p7/fan.part.txt",
+    "group": "baseline",
+    "sha256": "92e9929c506dbf41b1eef1b5c5a664b3752f92780e92c2fb7b7e42d1af8e991e"
+  },
+  {
+    "url": "https://github.com/bmelton/chambermaid/blob/e39c88f622dffb1d40f6a6f43618b862eeda13cba2005e7ceeaaa865d3abb78a/cad/nut.part.txt",
+    "path": "p7/nut.part.txt",
+    "group": "baseline",
+    "sha256": "9916d71312fc9150ea047bbc4e47b7d590334e344607a806fccb4bf1925beacc"
+  },
+  {
+    "url": "https://github.com/bmelton/chambermaid/blob/e39c88f622dffb1d40f6a6f43618b862eeda13cba2005e7ceeaaa865d3abb78a/cad/peg.part.txt",
+    "path": "p7/peg.part.txt",
+    "group": "baseline",
+    "sha256": "97b9f69f1e87b7066f6d1c55945d68554af2c3ec96a0382850969e112803ab0f"
+  },
+  {
+    "url": "https://github.com/Mo-Medhat-1/EcoPulse/blob/39287d37a620ed8ede493ed1e483cf715de30fac/cad/buck.part.txt",
+    "path": "p8/buck.part.txt",
+    "group": "baseline",
+    "sha256": "5184cc8361b40b946064676653a2ba8a93a657583250f3b25e721fc2cd5c773d"
+  },
+  {
+    "url": "https://github.com/Mo-Medhat-1/EcoPulse/blob/39287d37a620ed8ede493ed1e483cf715de30fac/cad/cam.part.txt",
+    "path": "p8/cam.part.txt",
+    "group": "baseline",
+    "sha256": "7a78e1bfae73fd8f0725a30823ccc41ac6cf91270cc5c0dd1296df55e3100e83"
+  },
+  {
+    "url": "https://github.com/Mo-Medhat-1/EcoPulse/blob/39287d37a620ed8ede493ed1e483cf715de30fac/cad/hub.part.txt",
+    "path": "p8/hub.part.txt",
+    "group": "baseline",
+    "sha256": "d26ebc48917c2013735960eff79f0ca30ddf769b877802deb147d23b1abb8fce"
+  },
+  {
+    "url": "https://github.com/Mo-Medhat-1/EcoPulse/blob/39287d37a620ed8ede493ed1e483cf715de30fac/cad/lcd.part.txt",
+    "path": "p8/lcd.part.txt",
+    "group": "baseline",
+    "sha256": "f9b3b5716fe665e8526691f2054bbc55cd2092cbf0b23d93ac92c3fae5e7051b"
+  },
+  {
+    "url": "https://github.com/Mo-Medhat-1/EcoPulse/blob/39287d37a620ed8ede493ed1e483cf715de30fac/cad/rib.part.txt",
+    "path": "p8/rib.part.txt",
+    "group": "baseline",
+    "sha256": "b56e7492354ed52634826ba6b72165a58cddf802fd4f677ba1b7c9ab146f04c1"
+  },
+  {
+    "url": "https://github.com/thanhtranarch/T3LabLite/blob/4dc4737bdacac51099e11eb561dedb4ed120468f/lite_guard/fixtures/3d_builds/more/spring.part.txt",
+    "path": "p9/spring.part.txt",
+    "group": "extended",
+    "sha256": "1005f9434138e1849278505ddb23dd051ed282200515182752def3b943a8d359"
+  },
+  {
+    "url": "https://github.com/thanhtranarch/T3LabLite/blob/4dc4737bdacac51099e11eb561dedb4ed120468f/lite_guard/fixtures/3d_builds/more/stud.part.txt",
+    "path": "p9/stud.part.txt",
+    "group": "extended",
+    "sha256": "e1f7bbd5cc15d626277875ab89bf4abf42dd7faee54c1422746355e5116b980e"
+  },
+  {
+    "url": "https://github.com/jon-lange/clank-bot/blob/60eaf6adcb0598a52459bd7e29ae3d06df6dcc39/hardware/design/board_holder.part.txt",
+    "path": "p1/board_holder.part.txt",
+    "group": "additional",
+    "sha256": "be24edfb3bfed2c9de1db1653e768c3c842c65c22497be3f12ceefb3a0b8a29c"
+  },
+  {
+    "url": "https://github.com/jon-lange/clank-bot/blob/60eaf6adcb0598a52459bd7e29ae3d06df6dcc39/hardware/design/button_plate.part.txt",
+    "path": "p1/button_plate.part.txt",
+    "group": "additional",
+    "sha256": "ef2c49f115543b19f4ccc26deb66e9da23adf89c727600e884cea3b84e2a64ca"
+  },
+  {
+    "url": "https://github.com/jon-lange/clank-bot/blob/60eaf6adcb0598a52459bd7e29ae3d06df6dcc39/hardware/design/cap_l.part.txt",
+    "path": "p1/cap_l.part.txt",
+    "group": "additional",
+    "sha256": "55dca869fc05ebcac128dd18e9fdab7ee82e6f89ae057d5c2f016d7ff456cb4e"
+  },
+  {
+    "url": "https://github.com/jon-lange/clank-bot/blob/60eaf6adcb0598a52459bd7e29ae3d06df6dcc39/hardware/design/cap_r_ring.part.txt",
+    "path": "p1/cap_r_ring.part.txt",
+    "group": "additional",
+    "sha256": "acbd1d6377bdda13c4f4d5938ba439be4d1aae3353fa3b8bb8135e2fe4ed1048"
+  },
+  {
+    "url": "https://github.com/jon-lange/clank-bot/blob/60eaf6adcb0598a52459bd7e29ae3d06df6dcc39/hardware/design/mute_button.part.txt",
+    "path": "p1/mute_button.part.txt",
+    "group": "additional",
+    "sha256": "d3b65a96526e8761f6373d3c4f40e3e27f925a4bf2ee1ef3c57ef07f291c9d26"
+  },
+  {
+    "url": "https://github.com/jon-lange/clank-bot/blob/60eaf6adcb0598a52459bd7e29ae3d06df6dcc39/hardware/design/post.part.txt",
+    "path": "p1/post.part.txt",
+    "group": "additional",
+    "sha256": "a0533248995550c140e81d40e59b3c6bca84de9d982ba2a49426921a54a7ea7d"
+  },
+  {
+    "url": "https://github.com/jon-lange/clank-bot/blob/60eaf6adcb0598a52459bd7e29ae3d06df6dcc39/hardware/design/sound_board.part.txt",
+    "path": "p1/sound_board.part.txt",
+    "group": "additional",
+    "sha256": "fcc41d9ebc4c30ba364be5a74ef1dc529a0b3600f40253cd7713713f36df24d0"
+  },
+  {
+    "url": "https://github.com/jon-lange/clank-bot/blob/60eaf6adcb0598a52459bd7e29ae3d06df6dcc39/hardware/design/sound_plug.part.txt",
+    "path": "p1/sound_plug.part.txt",
+    "group": "additional",
+    "sha256": "496f0f33f04b900afa22826c2de7f75bd2a972f706cf1a217cb80bfa1736859d"
+  },
+  {
+    "url": "https://github.com/jon-lange/clank-bot/blob/60eaf6adcb0598a52459bd7e29ae3d06df6dcc39/hardware/design/spk_bracket.part.txt",
+    "path": "p1/spk_bracket.part.txt",
+    "group": "additional",
+    "sha256": "88cbcd2023a4072a1b9f8d111970d0e5e7210f1aa185bba440e1b61c97f85b52"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/bearing.part.txt",
+    "path": "p4/bearing.part.txt",
+    "group": "additional",
+    "sha256": "8a2a8953760bc78baad03a9eed7a795f7dfc95e0a138aa5b24e8501d5dc65a65"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/bolt_m8.part.txt",
+    "path": "p4/bolt_m8.part.txt",
+    "group": "additional",
+    "sha256": "6206c644c43b76aed6f56ff69f157d248853f8e4e814d8bc802adb89949cde81"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/button.part.txt",
+    "path": "p4/button.part.txt",
+    "group": "additional",
+    "sha256": "f918496938222c4d7ac2a42148fe0f1a29a127825d6f6619d23c0ba9d485b386"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/buzzer.part.txt",
+    "path": "p4/buzzer.part.txt",
+    "group": "additional",
+    "sha256": "7321ac309f30ff28767332a1b1c972a7a56f36b39f050b32b8b492e47e243718"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/cam_lock.part.txt",
+    "path": "p4/cam_lock.part.txt",
+    "group": "additional",
+    "sha256": "7cb042871c5fccd0a8e7e8c6965631c3010501abb487411a4cd4a5ba6337aebb"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/cup.part.txt",
+    "path": "p4/cup.part.txt",
+    "group": "additional",
+    "sha256": "2b4af5af076937792027635d2de79e6f10b731425d3a5d816a91a7f0f4b85eda"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/drawer_bolt.part.txt",
+    "path": "p4/drawer_bolt.part.txt",
+    "group": "additional",
+    "sha256": "e59d0b9b4d46ac4e782e2aa5d7c52d21da85de07906278e2b593a289fdb56103"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/driver.part.txt",
+    "path": "p4/driver.part.txt",
+    "group": "additional",
+    "sha256": "75779d072f8f42b57a67e5004aceb45f8df4917a59da6a010bc4a8634ad455a6"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/hx711.part.txt",
+    "path": "p4/hx711.part.txt",
+    "group": "additional",
+    "sha256": "5535a7b00b474f9d91d1d17f38043e8b6f0b5a035ae80c9a6f2972a6e2ab07e0"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/ir_emitter.part.txt",
+    "path": "p4/ir_emitter.part.txt",
+    "group": "additional",
+    "sha256": "4aa8bc859d54233624905878fd3f67c8f1ca95913ce70bcfbb5f4bbd058433af"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/ir_receiver.part.txt",
+    "path": "p4/ir_receiver.part.txt",
+    "group": "additional",
+    "sha256": "c69c395285c54560cb06ab6d55e8b8861f276e5aaa56a85c7e96bcbd2fa8cb09"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/load_cell.part.txt",
+    "path": "p4/load_cell.part.txt",
+    "group": "additional",
+    "sha256": "63881b8918ded81106263f1e8ef554932b1b9df39c2234464c29371d9a3ba8a5"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/magnet.part.txt",
+    "path": "p4/magnet.part.txt",
+    "group": "additional",
+    "sha256": "e069b34c729cd404dcbda2cc69b20ce3d563752d4346df82606031bed233fed2"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/mark_mount.part.txt",
+    "path": "p4/mark_mount.part.txt",
+    "group": "additional",
+    "sha256": "8c3864a31480f1b1381e513cac0a14d0fe937ce738903e87fd193306b2b3d119"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/motor.part.txt",
+    "path": "p4/motor.part.txt",
+    "group": "additional",
+    "sha256": "907ab89a346a2c4d1cc767ccdbdc8b6a8458ccd1003a3ac19153c2d93909dfa7"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/motor_shaft.part.txt",
+    "path": "p4/motor_shaft.part.txt",
+    "group": "additional",
+    "sha256": "1fd60b430b78c2b6b68d10d3119979b2d563009cd2b39c787bc14f55af6b3f39"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/nut_m25.part.txt",
+    "path": "p4/nut_m25.part.txt",
+    "group": "additional",
+    "sha256": "55c3cce64b05cc6800e6f3c4d5c1ad9e80fcf856e05277d34388ecbbb797abd8"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/nut_m3.part.txt",
+    "path": "p4/nut_m3.part.txt",
+    "group": "additional",
+    "sha256": "003bde2a1da02491670a0575753b6e2fe9630f2776fbe7aa39a139b4d73cb52f"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/nut_m8.part.txt",
+    "path": "p4/nut_m8.part.txt",
+    "group": "additional",
+    "sha256": "6d96360046c1f01b804e4fc3bb7346401104550657fb2f36cd2432e01dc42852"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/pinion.part.txt",
+    "path": "p4/pinion.part.txt",
+    "group": "additional",
+    "sha256": "4b07c65115675bca92f27b9bd3d1560e7c0f455104aa199025a71565b84bc919"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/plinth.part.txt",
+    "path": "p4/plinth.part.txt",
+    "group": "additional",
+    "sha256": "301c0bfc64a379b9d073d9fee9b61a979851a43424b3b457be8182bb994100ae"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/scale_plate.part.txt",
+    "path": "p4/scale_plate.part.txt",
+    "group": "additional",
+    "sha256": "019d73ed00240b098c2b8269917b02871e3142f383811d08077367ca0e18c8e3"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/screw_csk.part.txt",
+    "path": "p4/screw_csk.part.txt",
+    "group": "additional",
+    "sha256": "2bd30f75be410ad748ca8edbde882f38f00cefdaea52dd0b6eca7d74c0d1102d"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/screw_csk25.part.txt",
+    "path": "p4/screw_csk25.part.txt",
+    "group": "additional",
+    "sha256": "83c3396c2815c7f4defc147e1d6fc84bfd20eda0b52fb6965f3a63a6c6e6cd3b"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/screw_m3.part.txt",
+    "path": "p4/screw_m3.part.txt",
+    "group": "additional",
+    "sha256": "a361db273a580f13b074b0148faf117fa81c8880188ceba9e9e3b410dc37bd8f"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/sensor_board.part.txt",
+    "path": "p4/sensor_board.part.txt",
+    "group": "additional",
+    "sha256": "6231dc3dfd474eda22e52e12ef861fb17c596056cacbbc551e1cae9f2bd6a260"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/servo.part.txt",
+    "path": "p4/servo.part.txt",
+    "group": "additional",
+    "sha256": "075d069c7298e9f344f35e55203b483ba515883c29814ed333f89540e9ce024d"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/servo_horn.part.txt",
+    "path": "p4/servo_horn.part.txt",
+    "group": "additional",
+    "sha256": "7ffc8746364d722fbaada3340446658e929a1d501da2de95da072338229f068b"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/spacer.part.txt",
+    "path": "p4/spacer.part.txt",
+    "group": "additional",
+    "sha256": "d95ca7496dd4a7dce25f961788cb70645684d062994015fcaea138032c782817"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/splice.part.txt",
+    "path": "p4/splice.part.txt",
+    "group": "additional",
+    "sha256": "db5852218bc078ab0168d18831791295ab489b8f82fc142d5474ee83d1cc4be6"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/spring.part.txt",
+    "path": "p4/spring.part.txt",
+    "group": "additional",
+    "sha256": "416ed840eac07e5acf9276d0c6b75c5474a8a85fc945d0078b8f97f1e22159be"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/usb_inlet.part.txt",
+    "path": "p4/usb_inlet.part.txt",
+    "group": "additional",
+    "sha256": "e146855a9d9c7e93c8f9bdfa3c1e399c1546e0bb41aa3c74cd40a263e9a63aa3"
+  },
+  {
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/wheel_key.part.txt",
+    "path": "p4/wheel_key.part.txt",
+    "group": "additional",
+    "sha256": "c31d81ece64e23533090e94e421d2e6c969e721d2958c0ec571239a49366b70a"
+  },
+  {
+    "url": "https://github.com/Mo-Medhat-1/EcoPulse/blob/39287d37a620ed8ede493ed1e483cf715de30fac/cad/beam.part.txt",
+    "path": "p8/beam.part.txt",
+    "group": "additional",
+    "sha256": "581ab03aa1bfb1e6e792486398f1040c8da01df0b4c6f05d96420feed1c6e239"
+  },
+  {
+    "url": "https://github.com/Mo-Medhat-1/EcoPulse/blob/39287d37a620ed8ede493ed1e483cf715de30fac/cad/belt.part.txt",
+    "path": "p8/belt.part.txt",
+    "group": "additional",
+    "sha256": "0cfa66b18bce157e094090b62310f7c6aa5e86641990a20798ff112d198310d7"
+  },
+  {
+    "url": "https://github.com/Mo-Medhat-1/EcoPulse/blob/39287d37a620ed8ede493ed1e483cf715de30fac/cad/flap.part.txt",
+    "path": "p8/flap.part.txt",
+    "group": "additional",
+    "sha256": "b15543954543f675346d6c5fe77d4c7e927b4b4f88696744e7b8ee7cadf8646e"
+  },
+  {
+    "url": "https://github.com/Mo-Medhat-1/EcoPulse/blob/39287d37a620ed8ede493ed1e483cf715de30fac/cad/post.part.txt",
+    "path": "p8/post.part.txt",
+    "group": "additional",
+    "sha256": "30bef4376cbda708f10c1942a05ac1e5e3dc9c85d247036c629e44982032fa9f"
+  },
+  {
+    "url": "https://github.com/Mo-Medhat-1/EcoPulse/blob/39287d37a620ed8ede493ed1e483cf715de30fac/cad/rail.part.txt",
+    "path": "p8/rail.part.txt",
+    "group": "additional",
+    "sha256": "2cc84ca62056f242ba0ce9048953073728b5b0559ae6ce9ec9b37a436b9d391e"
+  },
+  {
+    "url": "https://github.com/Mo-Medhat-1/EcoPulse/blob/39287d37a620ed8ede493ed1e483cf715de30fac/cad/roof.part.txt",
+    "path": "p8/roof.part.txt",
+    "group": "additional",
+    "sha256": "458126ff50c5f1eb0e23f7089e5b5a0c734801d5864247ea23fe608c1475aca5"
+  },
+  {
+    "path": "p4/lock_cam.part.txt",
+    "url": "https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/lock_cam.part.txt",
+    "sha256": "5f71923bd2bfd840c691e564162a1247ae0ef7c403c9f310b121277cc8339171",
+    "group": "additional"
+  }
+]
