@@ -31,6 +31,20 @@ The [carrier](../examples/xiao/carrier.acl) connects four pins on a [Seeed XIAO 
 
 In a mechanical design, `use pcb = board("carrier.acl", shift: shift)` imports the board at the requested setting. The board exposes `pcb.width`, `pcb.height`, `pcb.thickness` and a `pcb.mount` frame. A component can declare `port usb = opening(at: [0, 10.5, 3.5], size: [10, 4.5])`. Its centre is relative to the package centre in XY and the top of the board in Z. On U1 this exposes `pcb.U1_usb_x`, `pcb.U1_usb_y`, `pcb.U1_usb_z`, `pcb.U1_usb_width` and `pcb.U1_usb_height` in board coordinates. Align the frame before using these values for a cut.
 
-With `brep`, STEP and STL contain a fit model of the substrate, mounting holes and package boxes. Copper, pad bores, pins and plug geometry are excluded. Check the [assembly](../examples/xiao/main.asm) and the opening separately. Assembly clearance alone cannot prove the plug fits.
+### Move the USB-C port and its opening
+
+With the full CLI on your PATH, run these commands from the bundle or repository root. Set the same 4 mm shift for the board, the [assembly](../examples/xiao/main.asm) and the [access check](../examples/xiao/access.asm). Each override lasts for one command.
+
+```sh
+acl sweep examples/xiao/main.asm --json
+acl sweep examples/xiao/access.asm --json
+acl check examples/xiao/access.asm --set shift=4 --strict
+acl build examples/xiao/carrier.acl --set shift=4 --strict -o carrier.kicad_pcb
+acl build examples/xiao/main.asm --set shift=4 --strict -o assembly.step
+```
+
+A board can fit inside the tray even if the wall blocks the port. The access check passes a rectangular gauge through the opening. At this setting the minimum gap is 0.376 mm, above the required 0.3 mm. The gauge lives in a separate assembly so it stays out of the product export.
+
+The STEP and STL fit models include the substrate, mounting holes and package boxes. They omit copper, pad bores, pins and plug geometry.
 
 The sample is a placement and connectivity study. Verify the actual footprint, stack height, mating cable, antenna clearance, pull-ups and power budget before fabrication. The compiler does not simulate signals, plan return paths, route vias, generate a schematic or establish manufacturing readiness.

@@ -15,4 +15,4 @@ acl 1 module mechanics part "Plate" {
 2. Run `acl sweep FILE --json` to test each non-default endpoint separately. On failure, `error.trials` contains the failing setting and a verified value. This is a sampled point, not a proven limit. No settings are written to the input.
 3. Recheck the chosen design with `acl info FILE --strict --json`. Review its dimensions, named checks and warnings. Build a new file with `acl build FILE -o OUT.step` or `-o OUT.stl`. Validate the exported model before fabrication.
 
-Use `acl modules --json` to discover the linked design kinds. The minimal stock build only supports centred rectangular extrusions and through holes.
+Use `acl modules --json` to discover the design kinds supported by your compiler.
