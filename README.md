@@ -141,4 +141,6 @@ For the stock subset, run `cargo build --locked --release --no-default-features 
 
 The [file checker](tools/verify.py) reopens STEP in Open Cascade and compares individual assembly solids when a reference is available. The [project checker](tools/projects.py) adds 389 pinned inputs to the original 111, including 94 independent pilot cases. The [comparison tool](tools/compare.py) runs a separate PartUp executable when requested. These are optional development tools. See the [file results and reproduction commands](docs/compatibility.md) and [warning audit](docs/mechanics-audit.md).
 
-Registry publication is disabled. MIT is the proposed license for a future public release. See [source provenance and release notes](docs/release.md).
+## License
+
+ACL is licensed under the [MIT License](LICENSE). Third-party code, fonts and test fixtures retain their own terms. See [source provenance and dependency notices](docs/release.md).

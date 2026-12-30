@@ -1,6 +1,6 @@
 # Private development and provenance
 
-The repository is private. Cargo publication is disabled with `publish = false`. The proposed license for Ardor's code is [MIT](https://opensource.org/license/mit). This proposal does not grant redistribution rights.
+Ardor's ACL code and documentation are covered by the [MIT License](../LICENSE). Third-party components, font data and fixtures retain their own terms. The repository is private and Cargo publication is disabled with `publish = false`.
 
 ACL implements its own grammar, expression evaluator, project loader, feature construction and assembly solver. Its original stock geometry and exporters also remain available. The V2 drilling jig example comes from Ardor's `artifact-service/cad/examples/plate.part.txt` at `3ee8c37ebafe00620704bbc51d786567aca9117f`. The ACL and V3 jigs adapt it for comparison. The repository excludes service code, cloud integrations, production data and compiled binaries.
 
@@ -21,7 +21,7 @@ Keep binary archives and checksums in the private release. The repository contai
 | serde | Serialization | MIT or Apache-2.0 |
 | serde_json | Reports and quoted strings | MIT or Apache-2.0 |
 
-Before a public release, confirm the copyright holder and fixture rights, add the agreed license and Cargo metadata, and collect required dependency notices for the exact distribution. Check transitive dependencies from the pinned lockfile, including the Unicode data license in unicode-ident. Keep repository visibility and registry publication as separate release decisions.
+Release archives include ACL's `LICENSE` at the root, SpringRep's licenses in `vendor/springrep/`, font terms in `docs/notices/` and Cargo dependency licenses in `notices/`. Before a public release, verify the fixture rights and notices for the exact distribution, including the Unicode data license in unicode-ident.
 
 The full compiler builds the pinned [SpringRep sources and local patches](../vendor/springrep/UPSTREAM.md) from the checkout. The kernel keeps its upstream licenses. Open Cascade runs only in separate verification tools. [PartUp](https://github.com/pzfreo/partup) can be run externally for comparison. Its code, IR and assets are absent from the current ACL source tree and distribution. Historical previews used it as a dependency.
 

@@ -46,6 +46,8 @@ def smoke_test(bundle):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         subprocess.run(["unzip", "-q", bundle, "-d", root], check=True)
+        if (root / "LICENSE").read_bytes() != Path("LICENSE").read_bytes():
+            raise ValueError("archive license differs from the ACL license")
         home = root / "home"
         codex = home / ".codex"
         env = dict(os.environ, HOME=str(home), CODEX_HOME=str(codex))
@@ -82,6 +84,7 @@ def main():
         with zipfile.ZipFile(bundle, "x", zipfile.ZIP_DEFLATED) as archive:
             archive.write(args.acl, "bin/acl")
             archive.write("tools/install.sh", "install.sh")
+            archive.write("LICENSE")
             archive.write("README.md")
             for folder, extensions in [("examples", {".acl", ".asm", ".part"}),
                                        ("docs", {".md", ".txt"}),

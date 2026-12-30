@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.93"
 description = "Ardor CAD Language — a native parametric solid compiler"
 repository = "https://github.com/Ardor-Cerebrum/acl"
+license = "MIT"
 publish = false
 
 [lib]
