@@ -4,7 +4,7 @@ Small reproductions, fixes and clearer examples are welcome. For a language chan
 
 ## Reproduce a problem
 
-Include the command, `acl --version`, OS and architecture. For a source build, include `git rev-parse --short HEAD`. Keep the entry file and any imports needed to reproduce the problem. Only share models you have permission to publish.
+Include the command, `acl --version`, OS and architecture. [CI builds](release.md#identify-a-build) include the commit in the version. For a local build, include `git rev-parse --short HEAD`. Keep the entry file and any imports needed to reproduce the problem. Only share models you have permission to publish.
 
 For a geometry bug, give a measurement and units. For example, with `pitch=24` the [jig](../examples/jig.acl) should be 38 mm long. A successful export alone cannot establish the size.
 
@@ -32,5 +32,7 @@ For export changes, run `cargo build --release --locked` and `cargo xtask verify
 ## Submit a pull request
 
 Work on a branch in your fork and target `main`. Explain what changes for a user and how you verified it. Extend a nearby test when it covers the same case. For new fixtures, record the source and redistribution terms. Keep generated exports out of the diff.
+
+Use `feat:` for new capabilities and `fix:` for corrections. Mark an incompatible change with `!` before the colon, as in `feat(cli)!:`. The [release preview](release.md#prepare-a-release) uses these hints.
 
 Keep comments specific to the work and respectful. Maintainers merge through pull requests after the checks pass and review threads are resolved. Contributions to ACL use the [MIT license](../LICENSE). Third-party files keep their own terms.

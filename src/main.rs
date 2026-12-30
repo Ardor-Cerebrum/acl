@@ -33,7 +33,7 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
             return Ok(());
         }
         "-V" | "--version" => {
-            let version = env!("CARGO_PKG_VERSION");
+            let version = option_env!("ACL_BUILD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
             if as_json {
                 println!("{}", json!({"ok":true,"version":version}));
             } else {

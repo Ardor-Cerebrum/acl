@@ -4,9 +4,9 @@ Describe parts, assemblies and two-layer circuit boards in text. ACL checks dime
 
 In the [XIAO example](docs/electronics.md#move-the-usb-c-port-and-its-opening), moving the module updates both the traces on the board and the USB-C opening in the enclosure.
 
-## Try ACL 0.1.0
+## Try ACL
 
-Download the [release](https://github.com/Ardor-Cerebrum/acl/releases/tag/v0.1.0) for macOS arm64 or Linux x86_64. Extract the ZIP into an empty directory and run these commands there.
+Download the [latest release](https://github.com/Ardor-Cerebrum/acl/releases/latest) for macOS arm64 or Linux x86_64. Extract the ZIP into an empty directory and run these commands there.
 
 ```sh
 ./bin/acl --version

@@ -3,6 +3,16 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Reviewed version on main (vX.Y.Z)
+        required: true
+        type: string
+      publish:
+        description: Publish the tested archives to GitHub Releases
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,11 +44,20 @@ jobs:
           cargo test --locked --release --no-default-features --features "$FEATURES"
 
   test:
-    runs-on: ubuntu-latest
+    name: Test and package ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, platform: linux-x86_64 }
+          - { runner: macos-15, platform: macos-arm64 }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - name: Keep the reference compiler out of ACL
         run: |
@@ -53,15 +72,82 @@ jobs:
       - name: Remap build paths in the release binary
         run: |
           echo "RUSTFLAGS=--remap-path-prefix=$HOME=/home/build --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$PWD=/acl" >> "$GITHUB_ENV"
+      - run: cargo test --locked --manifest-path tools/Cargo.toml
+      - name: Identify the build
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$GITHUB_REF" = refs/heads/main
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+            test -s "docs/releases/$TAG.md"
+          else
+            label="dev.$GITHUB_RUN_NUMBER"
+            if [[ -n "$PR" ]]; then label="pr.$PR"; fi
+            version=$(cargo xtask release --build "$label")
+            echo "ACL_BUILD_VERSION=$version" >> "$GITHUB_ENV"
+          fi
       - run: cargo test --locked --release
       - run: cargo build --release --locked
       - name: Check STEP export and STL volume for each local example
         run: cargo xtask verify examples
-      - name: Install the archive and run the agent walkthrough
-        run: cargo xtask package
+      - name: Verify and checksum the installed CLI and agent walkthrough
+        env:
+          TAG: ${{ inputs.tag }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          version=${ACL_BUILD_VERSION:-${TAG#v}}
+          test "$(target/release/acl --version)" = "acl $version"
+          cargo xtask package
+          cd target/dist
+          archive="ACL-$version-$PLATFORM.zip"
+          shasum -a 256 "$archive" > "$archive.sha256"
       - uses: actions/upload-artifact@v7
         with:
-          name: acl-linux-x86_64
-          path: target/dist/ACL-*-linux-x86_64.zip
+          name: acl-${{ matrix.platform }}
+          path: target/dist/ACL-*
           if-no-files-found: error
           retention-days: 7
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [modules, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: release-${{ inputs.tag }}
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: acl-*
+          merge-multiple: true
+          path: dist
+      - name: Verify both native builds and the release target
+        run: |
+          cd dist
+          base="ACL-${TAG#v}"
+          cat "$base-linux-x86_64.zip.sha256" "$base-macos-arm64.zip.sha256" > "$base-SHA256SUMS.txt"
+          sha256sum --check "$base-SHA256SUMS.txt"
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$GITHUB_SHA"
+          fi
+      - name: Publish once without moving a tag
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! git show-ref --verify --quiet "refs/tags/$TAG"; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          elif gh release view "$TAG" --json isDraft --jq '.isDraft' | grep -qx false; then
+            echo "Already released $TAG at $GITHUB_SHA"
+            exit 0
+          fi
+          gh release create "$TAG" --verify-tag --title "ACL ${TAG#v}" \
+            --notes-file "docs/releases/$TAG.md" dist/*.zip dist/*-SHA256SUMS.txt
