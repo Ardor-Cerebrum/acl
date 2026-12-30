@@ -1,6 +1,7 @@
 //! Paths are computed from evaluated dimensions. They can be parameterized
 //! just like the rest of the feature tree.
 use super::{Args, Brep, Diagnostic, Expr, Plane, Result, Sketch, Vec2, Vec3, vector};
+use crate::{Warning, WarningCode};
 use springrep::{
     geom::{BSpline, Curve},
     profile::Profile,
@@ -103,7 +104,7 @@ fn spline(id: &str, p: &Profile, curve: BSpline) -> Result<Brep> {
     let frame = Plane::from_axis(start, tangent)?;
     Ok(sweep::along_curve(p, &frame, &path, domain, 0., id)?)
 }
-fn coil(id: &str, p: &Profile, a: &Args, warnings: &mut Vec<String>) -> Result<Brep> {
+fn coil(id: &str, p: &Profile, a: &Args, warnings: &mut Vec<Warning>) -> Result<Brep> {
     a.validate(0..=0, &["d", "r", "pitch", "turns", "hand"])?;
     let r = a.diameter()? / 2.;
     let sign = hand(a)?;
@@ -154,12 +155,12 @@ fn coil(id: &str, p: &Profile, a: &Args, warnings: &mut Vec<String>) -> Result<B
             t += n;
             z += n * (k[0] + k[1]) / 2.;
         }
-        warnings.push("Variable pitch uses linear interpolation and a sampled spline. Verify the coil before fabrication.".into());
+        warnings.push(Warning::new(WarningCode::SpringPitch, "Variable pitch uses linear interpolation and a sampled spline. Verify the coil before fabrication."));
         return spline(id, p, BSpline::interpolate_bessel(&pts)?);
     }
     constant(pitch.positive()?, t.scalar()?)
 }
-pub(super) fn tube(id: &str, a: &Args, warnings: &mut Vec<String>) -> Result<Brep> {
+pub(super) fn tube(id: &str, a: &Args, warnings: &mut Vec<Warning>) -> Result<Brep> {
     a.validate(0..=1, &["along", "bend", "d", "r", "wall"])?;
     let path = match (a.pos.first(), a.opt("along")) {
         (Some(p), None) | (None, Some(p)) => p,

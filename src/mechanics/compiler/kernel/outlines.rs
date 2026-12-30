@@ -1,9 +1,10 @@
 //! Numerical constructions specific to ACL, in sketch millimetres.
 use super::{Args, Diagnostic, Expr, Result, Vec2, point};
+use crate::{Warning, WarningCode};
 use springrep::profile::{NamedSegment, Profile, region::Region};
 use std::f64::consts::{PI, TAU};
 
-pub(super) fn gear(a: &Args, warnings: &mut Vec<String>) -> Result<Region> {
+pub(super) fn gear(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
     a.validate(
         1..=1,
         &[
@@ -131,14 +132,14 @@ pub(super) fn gear(a: &Args, warnings: &mut Vec<String>) -> Result<Region> {
     }
     let method = if arcs { "fitted arcs" } else { "chords" };
     let kind = if inside { "Internal" } else { "Spur" };
-    warnings.push(format!("{kind} gear uses {steps} {method} per involute flank. Check tooth thickness, undercut and backlash."));
+    warnings.push(Warning::new(WarningCode::GearProfile, format!("{kind} gear uses {steps} {method} per involute flank. Check tooth thickness, undercut and backlash.")));
     if arcs {
         Ok(Region::of(&Profile::outline(curves))?)
     } else {
         Ok(Region::polygon(&pts))
     }
 }
-pub(super) fn stroke(a: &Args, warnings: &mut Vec<String>) -> Result<Vec<Vec2>> {
+pub(super) fn stroke(a: &Args, warnings: &mut Vec<Warning>) -> Result<Vec<Vec2>> {
     a.validate(1..=1, &["width"])?;
     let p = a.pos[0]
         .list()?
@@ -164,9 +165,10 @@ pub(super) fn stroke(a: &Args, warnings: &mut Vec<String>) -> Result<Vec<Vec2>> 
         / 2.;
     let target = length * radius * 2.;
     if vertices.len() != 2 * p.len() || (area - target).abs() > 1e-9 * target.max(1.) {
-        warnings.push(
-            "A tight turn trimmed the inside of a mitered stroke. Check the local width.".into(),
-        );
+        warnings.push(Warning::new(
+            WarningCode::TrimmedStroke,
+            "A tight turn trimmed the inside of a mitered stroke. Check the local width.",
+        ));
     }
     Ok(vertices)
 }

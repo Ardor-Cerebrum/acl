@@ -103,7 +103,7 @@ pub(super) fn validate(b: &Board) -> Result<()> {
             "board exceeds 2048 pads, holes and track segments",
         ));
     }
-    let assigned = electrical(b)?;
+    let assigned = electrical(b).map_err(|e| e.code(crate::ErrorCode::Electrical))?;
     let outline = &b.outline;
     let mut strokes = Vec::new();
     for (id, part) in &b.components {

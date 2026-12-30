@@ -392,11 +392,16 @@ pub(crate) fn parameter(
     let range = range.map(|r| r.range(u)).transpose()?;
     let check = |v: &Expr| -> Result<f64> {
         let n = v.value(u)?;
-        if range.is_some_and(|[lo, hi]| n < lo || n > hi) {
-            return Err(Diagnostic::new(format!("{name} outside range")));
+        if let Some([lo, hi]) = range
+            && (n < lo || n > hi)
+        {
+            return Err(
+                Diagnostic::new(format!("{name} outside range {lo}..{hi}, got {n}"))
+                    .code(crate::ErrorCode::InvalidParameter),
+            );
         }
         if kind == "count" && (n.fract() != 0. || n < 0. && !range.is_some_and(|[lo, _]| lo < 0.)) {
-            return Err(Diagnostic::new("invalid count"));
+            return Err(Diagnostic::new("invalid count").code(crate::ErrorCode::InvalidParameter));
         }
         Ok(n)
     };

@@ -26,7 +26,7 @@ impl Module for Electronics {
             return Err(Diagnostic::new("pose requires an assembly"));
         }
         let board = parse::parse(input)?;
-        check::validate(&board)?;
+        check::validate(&board).map_err(|e| e.code(crate::ErrorCode::Layout))?;
         Ok(board)
     }
 }

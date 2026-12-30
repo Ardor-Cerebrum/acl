@@ -21,7 +21,7 @@ Repeat --set for more parameters. Length overrides are in mm.
 Use - to read source from stdin. Existing files are never replaced.";
 
 fn error(message: impl ToString) -> Value {
-    json!({"message":message.to_string()})
+    json!({"code":"command_failed","message":message.to_string()})
 }
 
 fn run(args: &[String], as_json: bool) -> Result<(), Value> {
@@ -33,7 +33,12 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
             return Ok(());
         }
         "-V" | "--version" => {
-            println!("acl {}", env!("CARGO_PKG_VERSION"));
+            let version = env!("CARGO_PKG_VERSION");
+            if as_json {
+                println!("{}", json!({"ok":true,"version":version}));
+            } else {
+                println!("acl {version}");
+            }
             return Ok(());
         }
         "guide" => {
@@ -159,9 +164,11 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
             return board_output(board, output, &ext, as_json);
         }
     };
-    if strict && !model.details.warnings.is_empty() {
+    if strict && let Some(first) = model.details.diagnostics.iter().max_by_key(|w| w.severity) {
         return Err(
-            json!({"file":input, "message":model.details.warnings.join(" "), "warnings":model.details.warnings}),
+            json!({"code":"strict_warnings","file":first.file.as_deref().unwrap_or_else(||Path::new(input)),
+            "line":first.line,"column":first.column, "message":first.message,
+            "warnings":model.details.warnings, "diagnostics":model.details.diagnostics}),
         );
     }
     if let Some(path) = output {
@@ -191,8 +198,8 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
             model.dialect,
             model.solid.solids()
         );
-        for warning in &model.details.warnings {
-            eprintln!("warning: {warning}");
+        for warning in &model.details.diagnostics {
+            print_warning(&json!(warning));
         }
         if command == "info" {
             if !model.details.poses.is_empty() {
@@ -267,12 +274,29 @@ fn board_output(
     Ok(())
 }
 
+fn print_warning(w: &Value) {
+    eprintln!(
+        "{}:{}:{}: {} [{}] {}",
+        w["file"].as_str().unwrap_or("-"),
+        w["line"],
+        w["column"],
+        w["severity"].as_str().unwrap_or_default(),
+        w["code"].as_str().unwrap_or_default(),
+        w["message"].as_str().unwrap_or_default()
+    );
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     let as_json = args.iter().any(|a| a == "--json");
     if let Err(e) = run(&args, as_json) {
         if as_json {
             eprintln!("{}", json!({"ok":false,"error":e}));
+        } else if let Some(warnings) = e["diagnostics"].as_array() {
+            for w in warnings {
+                print_warning(w);
+            }
+            eprintln!("Strict mode blocked the design.");
         } else {
             if let (Some(path), Some(line), Some(column)) =
                 (e["file"].as_str(), e["line"].as_u64(), e["column"].as_u64())
@@ -280,6 +304,11 @@ fn main() -> ExitCode {
                 eprint!("{path}:{line}:{column}: ");
             }
             eprintln!("{}", e["message"].as_str().unwrap_or("compilation failed"));
+            if let Some(chain) = e["import_chain"].as_array() {
+                for parent in chain.iter().rev().filter_map(Value::as_str) {
+                    eprintln!("  imported by {parent}");
+                }
+            }
             if let Some(names) = e["choices"].as_array() {
                 eprintln!(
                     "Available options are {}",

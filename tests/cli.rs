@@ -103,6 +103,12 @@ fn strict_mode_stops_before_writing_an_approximation() {
         .unwrap();
     assert!(!r.status.success());
     let err: Value = serde_json::from_slice(&r.stderr).unwrap();
+    assert_eq!(err["error"]["code"], "strict_warnings");
+    let warning = &err["error"]["diagnostics"][0];
+    assert_eq!(warning["code"], "gear_profile");
+    assert_eq!(warning["severity"], "review");
+    assert_eq!(warning["file"], "examples/pinion.acl");
+    assert_eq!(warning["message"], err["error"]["warnings"][0]);
     assert!(
         err["error"]["warnings"]
             .as_array()
@@ -159,4 +165,68 @@ fn failed_face_selection_reports_live_choices_and_blocks_export() {
     assert!(choices.iter().any(|x| x == "body.top"));
     assert!(!choices.iter().any(|x| x == "body.roof"));
     assert_eq!(response["error"]["line"], 5);
+}
+
+#[cfg(feature = "brep")]
+#[test]
+fn diagnostic_uses_the_actual_import_filename_including_line_one() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["main.asm", "body.acl"] {
+        fs::copy(format!("examples/slider/{name}"), dir.path().join(name)).unwrap();
+    }
+    let check = || {
+        let out = acl()
+            .current_dir(dir.path())
+            .args(["check", "main.asm", "--json"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty());
+        serde_json::from_slice::<Value>(&out.stderr).unwrap()["error"].take()
+    };
+    let missing = check();
+    assert_eq!(missing["code"], "import_failed");
+    assert_eq!(missing["file"], "main.asm");
+    assert_eq!(missing["line"], 5);
+    let file = dir.path().join("shuttle.part.txt");
+    let part = include_str!("../examples/slider/shuttle.part");
+    fs::write(&file, part.replace("on body.top", "on body.roof")).unwrap();
+    let face = check();
+    assert_eq!(face["code"], "invalid_selection");
+    assert_eq!(face["file"], "shuttle.part.txt");
+    assert_eq!(face["line"], 10);
+    assert_eq!(face["import_chain"], serde_json::json!(["main.asm"]));
+    fs::write(&file, format!("@{part}")).unwrap();
+    let first = check();
+    assert_eq!(first["file"], "shuttle.part.txt");
+    assert_eq!(first["line"], 1);
+    assert_eq!(first["column"], 1);
+}
+
+#[cfg(all(feature = "brep", feature = "electronics"))]
+#[test]
+fn nested_board_failure_identifies_the_net_and_its_importers() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["access.asm", "plug.acl", "tray.acl"] {
+        fs::copy(format!("examples/xiao/{name}"), dir.path().join(name)).unwrap();
+    }
+    let board = include_str!("../examples/xiao/carrier.acl").replace(
+        "role: power_in, voltage: 3.3 V",
+        "role: power_in, voltage: 5 V",
+    );
+    fs::write(dir.path().join("carrier.acl"), board).unwrap();
+    let out = acl()
+        .current_dir(dir.path())
+        .args(["build", "access.asm", "--json", "-o", "blocked.step"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success() && !dir.path().join("blocked.step").exists());
+    let response: Value = serde_json::from_slice(&out.stderr).unwrap();
+    let error = &response["error"];
+    assert_eq!(error["code"], "electrical");
+    assert_eq!(error["file"], "carrier.acl");
+    assert_eq!(error["line"], 38);
+    assert_eq!(
+        error["import_chain"],
+        serde_json::json!(["access.asm", "plug.acl"])
+    );
 }

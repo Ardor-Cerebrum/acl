@@ -2,6 +2,7 @@
 //! kernel module depends on the solid modelling library.
 mod assembly;
 use crate::language::{Args, Expr, Unit, eval};
+use crate::{Warning, WarningCode};
 mod kernel;
 mod project;
 mod syntax;
@@ -74,13 +75,23 @@ pub(crate) fn build(
         &header,
         &vars,
         pose,
+        path,
     )?;
     d.details.dependencies = project.names();
     // Once the pose is solved, release unplaced components before export.
     drop(project);
     d.mechanism = None;
-    d.details.warnings.sort();
-    d.details.warnings.dedup();
+    d.details.diagnostics.sort();
+    d.details.diagnostics.dedup();
+    // Keep the original sorted list of distinct messages for 0.1 preview clients.
+    d.details.warnings = d
+        .details
+        .diagnostics
+        .iter()
+        .map(|w| w.message.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let (size, volume, solids) = d.geometry.measure()?;
     let step = d.geometry.step(&d.title)?;
     let solid = Body::Brep(Box::new(Brep {
@@ -140,6 +151,7 @@ fn evaluate(
     header: &SourceHeader,
     vars: &Scope,
     pose: Option<&str>,
+    path: Option<&Path>,
 ) -> Result<Design> {
     let mut d = Design {
         title: program.title,
@@ -153,8 +165,12 @@ fn evaluate(
     let mut used = BTreeSet::new();
     let mut part = kernel::Part::default();
     let mut budget = 500_000;
-    let mut plan = assembly::Plan::default();
+    let mut plan = assembly::Plan {
+        source: path.map(Path::to_owned),
+        ..Default::default()
+    };
     for stmt in program.body {
+        let start = d.details.diagnostics.len();
         let id = stmt.name;
         let process = || -> Result<()> {
             if !id.is_empty() && !used.insert(id.clone()) {
@@ -239,8 +255,8 @@ fn evaluate(
                         }
                     }
                     d.details
-                        .warnings
-                        .extend(child.details.warnings.iter().cloned());
+                        .diagnostics
+                        .extend(child.details.diagnostics.iter().cloned());
                     plan.order.push(id.clone());
                     components.insert(
                         id.clone(),
@@ -279,7 +295,7 @@ fn evaluate(
                         .iter()
                         .map(|(k, e)| Ok((k.clone(), val(e)?)))
                         .collect::<Result<Vec<_>>>()?;
-                    part.sketch(&id, &val(&p)?, items, &mut d.details.warnings)?;
+                    part.sketch(&id, &val(&p)?, items, &mut d.details.diagnostics)?;
                 }
                 Kind::Feature(e) if !asm => {
                     let v = val(&e)?;
@@ -290,13 +306,15 @@ fn evaluate(
                             Expr::Text(f) if f.ends_with(".part") || f.ends_with(".acl") => {
                                 let stock = project.load(f, "part", &Scope::new())?;
                                 d.details
-                                    .warnings
-                                    .extend(stock.details.warnings.iter().cloned());
+                                    .diagnostics
+                                    .extend(stock.details.diagnostics.iter().cloned());
                                 stock.geometry.clone()
                             }
-                            Expr::Text(f) if f.ends_with(".stl") => {
-                                Geometry::stl_stock(&project.asset(f)?, f, &mut d.details.warnings)?
-                            }
+                            Expr::Text(f) if f.ends_with(".stl") => Geometry::stl_stock(
+                                &project.asset(f)?,
+                                f,
+                                &mut d.details.diagnostics,
+                            )?,
                             Expr::Text(f) => Geometry::read(&project.asset(f)?, &id)?,
                             other => components
                                 .get(other.name()?)
@@ -318,7 +336,9 @@ fn evaluate(
                 }
                 Kind::Fit(e) if asm => plan.fits.push((id.clone(), val(&e)?)),
                 Kind::Check(e) if asm => plan.checks.push((stmt.line, stmt.column, val(&e)?)),
-                Kind::Check(e) => part.check(&val(&e)?, &mut d.details)?,
+                Kind::Check(e) => part
+                    .check(&val(&e)?, &mut d.details)
+                    .map_err(|e| e.code(crate::ErrorCode::CheckFailed))?,
                 Kind::Material(s, a) if !asm => {
                     meta["material"] = material(&s, &a)?;
                     d.material = Some(s)
@@ -355,9 +375,10 @@ fn evaluate(
                                     meta["color_points"].as_array_mut().unwrap().push(json!({
                                         "feature": feature, "near_mm": [x.mm()?,y.mm()?,z.mm()?], "color": s,
                                     }));
-                                    d.details
-                                        .warnings
-                                        .push("Point colours are metadata only.".into());
+                                    d.details.diagnostics.push(Warning::new(
+                                        WarningCode::PointColor,
+                                        "Point colours are metadata only.",
+                                    ));
                                 }
                                 _ => return Err(Diagnostic::new("unsupported colour target")),
                             }
@@ -398,18 +419,22 @@ fn evaluate(
             Ok(())
         };
         process().map_err(|mut e| {
-            if (e.line, e.column) == (1, 1) {
+            if e.file.is_none() && (e.line, e.column) == (1, 1) {
                 e.line = stmt.line;
                 e.column = stmt.column;
             }
             e
         })?;
+        for w in &mut d.details.diagnostics[start..] {
+            w.locate(path, stmt.line, stmt.column);
+        }
     }
     if let Some(k) = vars
         .keys()
         .find(|k| !d.params.iter().any(|p| p.name == **k))
     {
         return Err(Diagnostic::new(format!("unknown parameter '{k}'"))
+            .code(crate::ErrorCode::InvalidParameter)
             .choices(d.params.iter().map(|p| &p.name)));
     }
     d.geometry = if asm {

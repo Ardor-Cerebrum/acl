@@ -13,11 +13,17 @@ use std::{
 #[derive(Default)]
 pub(super) struct Project {
     root: Option<PathBuf>,
-    files: BTreeMap<String, Rc<[u8]>>,
+    files: BTreeMap<String, Source>,
     pending: BTreeSet<String>,
     defaults: BTreeMap<String, Rc<Design>>,
     total: usize,
     builds: usize,
+}
+
+#[derive(Clone)]
+struct Source {
+    path: PathBuf,
+    bytes: Rc<[u8]>,
 }
 
 impl Project {
@@ -28,7 +34,13 @@ impl Project {
             ));
         }
         let root = path
-            .map(Path::canonicalize)
+            .map(|p| {
+                if p.is_symlink() {
+                    p.canonicalize()
+                } else {
+                    Ok(p.to_owned())
+                }
+            })
             .transpose()
             .map_err(Diagnostic::new)?
             .and_then(|p| p.parent().map(Path::to_owned));
@@ -41,7 +53,7 @@ impl Project {
     pub fn names(&self) -> Vec<String> {
         self.files.keys().cloned().collect()
     }
-    fn file(&mut self, name: &str) -> Result<Rc<[u8]>> {
+    fn file(&mut self, name: &str) -> Result<Source> {
         if let Some(v) = self.files.get(name) {
             return Ok(v.clone());
         }
@@ -76,7 +88,7 @@ impl Project {
             Some("part" | "asm" | "acl") => document::read(&path)?.into_bytes(),
             Some("step" | "stp" | "stl") => {
                 let mut b = Vec::new();
-                fs::File::open(path)
+                fs::File::open(&path)
                     .map_err(Diagnostic::new)?
                     .take(16 * 1024 * 1024 + 1)
                     .read_to_end(&mut b)
@@ -89,7 +101,10 @@ impl Project {
         if bytes.len() > 16 * 1024 * 1024 || self.total > 32 * 1024 * 1024 {
             return Err(Diagnostic::new("project size limit exceeded"));
         }
-        let data: Rc<[u8]> = bytes.into();
+        let data = Source {
+            path,
+            bytes: bytes.into(),
+        };
         self.files.insert(name.into(), data.clone());
         Ok(data)
     }
@@ -98,23 +113,37 @@ impl Project {
             return Err(Diagnostic::new("expected a STEP or STL file"));
         }
         self.file(name)
+            .map(|s| s.bytes)
+            .map_err(|e| e.code(crate::ErrorCode::ImportFailed))
     }
     pub fn load(&mut self, name: &str, kind: &str, vars: &Scope) -> Result<Rc<Design>> {
         if self.pending.len() >= 16 || !self.pending.insert(name.into()) {
-            return Err(Diagnostic::new(format!(
-                "cyclic or too deep import: {name}"
-            )));
+            return Err(
+                Diagnostic::new(format!("cyclic or too deep import: {name}"))
+                    .code(crate::ErrorCode::ImportFailed),
+            );
         }
-        let data = self.file(name)?;
-        let source = std::str::from_utf8(&data).map_err(Diagnostic::new)?;
-        let tokens = crate::lexer::lex(source)?;
-        let header = SourceHeader::read(&tokens)?;
+        let result = self.load_source(name, kind, vars);
+        self.pending.remove(name);
+        result
+    }
+
+    fn load_source(&mut self, name: &str, kind: &str, vars: &Scope) -> Result<Rc<Design>> {
+        let Source { path, bytes } = self
+            .file(name)
+            .map_err(|e| e.code(crate::ErrorCode::ImportFailed))?;
+        let here = |e: Diagnostic| e.in_file(&path);
+        let source = std::str::from_utf8(&bytes)
+            .map_err(Diagnostic::new)
+            .map_err(here)?;
+        let tokens = crate::lexer::lex(source).map_err(here)?;
+        let header = SourceHeader::read(&tokens).map_err(here)?;
         if header.kind() != kind {
-            return Err(Diagnostic::new(format!("wrong design type for '{name}'")));
+            return Err(Diagnostic::new(format!("wrong design type for '{name}'"))
+                .code(crate::ErrorCode::ImportFailed));
         }
         let default_instance = vars.is_empty();
         if default_instance && let Some(d) = self.defaults.get(name) {
-            self.pending.remove(name);
             return Ok(d.clone());
         }
         self.builds += 1;
@@ -134,10 +163,7 @@ impl Project {
                 .map(|(k, v)| Ok((k.clone(), v.mm()?)))
                 .collect::<Result<crate::Overrides>>()?;
             let crate::Design::Board(board) =
-                crate::compile_design(source, &settings).map_err(|mut e| {
-                    e.message = format!("{name}: {}", e.message);
-                    e
-                })?
+                crate::compile_design(source, &settings).map_err(here)?
             else {
                 return Err(Diagnostic::new("expected an electronics board"));
             };
@@ -149,12 +175,8 @@ impl Project {
             (tokens, header, vars)
         };
         let child = syntax::parse(&tokens, &header)
-            .and_then(|program| super::evaluate(self, program, &header, vars, None))
-            .map_err(|mut e| {
-                e.message = format!("{name}: {}", e.message);
-                e
-            })?;
-        self.pending.remove(name);
+            .and_then(|program| super::evaluate(self, program, &header, vars, None, Some(&path)))
+            .map_err(here)?;
         let child = Rc::new(child);
         if default_instance {
             self.defaults.insert(name.into(), child.clone());

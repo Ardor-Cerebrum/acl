@@ -13,6 +13,7 @@ mod sheet;
 mod surface;
 mod threads;
 use super::{Args, Details, Diagnostic, Expr, Frame, Result};
+use crate::Warning;
 use springrep::{
     math::{Aabb, Frame as Plane, Transform, Vec2, Vec3},
     measure, mesh, overlap, step,
@@ -441,7 +442,7 @@ impl Part {
         id: &str,
         plane: &Expr,
         items: Vec<(String, Expr)>,
-        warnings: &mut Vec<String>,
+        warnings: &mut Vec<Warning>,
     ) -> Result<()> {
         let plane = self.plane(plane)?;
         let profiles = profile::sketch(items, warnings)?;

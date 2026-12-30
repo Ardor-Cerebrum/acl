@@ -4,6 +4,7 @@ use super::{
     Args, Brep, Details, Diagnostic, Feature, Part, Plane, Result, Vec2, Vec3, axes, extremum,
     measure,
 };
+use crate::{Warning, WarningCode};
 use springrep::{
     boolean,
     profile::{NamedSegment as S, Profile, Segment},
@@ -233,7 +234,7 @@ impl Part {
         d.metadata["bends"][id] = serde_json::json!({"angle_deg":angle.to_degrees(),"radius_mm":inner,"k":k,
             "allowance_mm":allowance,"setback_mm":setback,"deduction_mm":2.*setback-allowance});
         if a.opt("k").is_none() || a.opt("radius").is_none() || inset > 0. {
-            d.warnings.push("Flush bend uses default radius, K factor or end relief. Check bend data against tooling.".into());
+            d.diagnostics.push(Warning::new(WarningCode::BendDefaults, "Flush bend uses default radius, K factor or end relief. Check bend data against tooling."));
         }
         Ok(())
     }

@@ -2,6 +2,7 @@ use super::{
     Args, Brep, Details, Diagnostic, Expr, Feature, Geometry, Part, Plane, Result, Sketch, Vec3,
     axes, extremum, measure, paths, profile, threads, vector,
 };
+use crate::{Warning, WarningCode};
 use springrep::{
     boolean, distance, loft, primitive, sweep,
     topo::{EdgeId, FaceId},
@@ -155,23 +156,23 @@ impl Part {
             }
             "skin" => self.apply(
                 id,
-                super::surface::skin(id, a, false, &mut d.warnings)?,
+                super::surface::skin(id, a, false, &mut d.diagnostics)?,
                 false,
                 None,
             ),
             "cut" if a.opt("skin").is_some() => self.apply(
                 id,
-                super::surface::skin(id, a, true, &mut d.warnings)?,
+                super::surface::skin(id, a, true, &mut d.diagnostics)?,
                 true,
                 None,
             ),
             "cut" if a.opt("surface").is_some() => {
                 let (tool, quadratic) = self.surface_tool(id, a)?;
                 if !quadratic {
-                    d.warnings.push(
-                        "Surface cut uses a tensor-product interpolant through the sampled grid."
-                            .into(),
-                    );
+                    d.diagnostics.push(Warning::new(
+                        WarningCode::GridInterpolation,
+                        "Surface cut uses a tensor-product interpolant through the sampled grid.",
+                    ));
                 }
                 self.apply(id, tool, true, None)
             }
@@ -182,7 +183,7 @@ impl Part {
                 self.apply(id, tool, true, None)
             }
             "cut" if a.pos.is_empty() && a.opt("along").is_some() => {
-                self.apply(id, paths::tube(id, a, &mut d.warnings)?, true, None)
+                self.apply(id, paths::tube(id, a, &mut d.diagnostics)?, true, None)
             }
             "cut" if a.flag("outside")? => {
                 a.validate(1..=1, &["outside"])?;
@@ -361,7 +362,7 @@ impl Part {
                 Ok(())
             }
             "tube" => {
-                let shape = paths::tube(id, a, &mut d.warnings)?;
+                let shape = paths::tube(id, a, &mut d.diagnostics)?;
                 self.additions.insert(id.into(), shape.clone());
                 self.apply(id, shape, false, None)
             }
@@ -458,14 +459,15 @@ impl Part {
                         "hand":if sign > 0. { "right" } else { "left" }
                     });
                     if class.is_none() || (a.opt("depth").is_some() && runout == 0.) {
-                        d.warnings.push("Internal thread uses a basic 60 degree profile with unspecified class or abrupt runout.".into());
+                        d.diagnostics.push(Warning::new(WarningCode::ThreadProfile, "Internal thread uses a basic 60 degree profile with unspecified class or abrupt runout."));
                     }
                     thread.minor()
                 } else {
                     d.metadata["pilot_diameters_mm"][id] = serde_json::json!(thread.drill);
-                    d.warnings.push(
-                        "Tapped holes use pilot diameters. Thread flanks are not modelled.".into(),
-                    );
+                    d.diagnostics.push(Warning::new(
+                        WarningCode::ThreadPilot,
+                        "Tapped holes use pilot diameters. Thread flanks are not modelled.",
+                    ));
                     thread.drill
                 }
             }
@@ -540,9 +542,9 @@ impl Part {
         if spacing < mouth {
             let overlap = mouth - spacing;
             d.metadata["recess_overlap_mm"][id] = serde_json::json!(overlap);
-            d.warnings.push(format!(
+            d.diagnostics.push(Warning::new(WarningCode::HeadOverlap, format!(
                 "{id}: head recesses overlap by up to {overlap:.4} mm. Check fastener head clearance."
-            ));
+            )));
         }
         self.pilot_sizes.insert(id.into(), (diameter, h));
         self.drills.insert(

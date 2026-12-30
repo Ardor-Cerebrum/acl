@@ -2,10 +2,12 @@
 //! declaration never exempts a pair from a requested interference check.
 mod motion;
 use super::{Args, Component, Details, Diagnostic, Expr, Frame, Geometry, Result, Unit, json};
+use crate::{Warning, WarningCode};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(super) struct Plan {
+    pub source: Option<std::path::PathBuf>,
     pub order: Vec<String>,
     pub joints: Vec<(String, Expr)>,
     pub poses: BTreeMap<String, Args>,
@@ -260,11 +262,9 @@ impl Mechanism {
     pub fn build(&self, pose: Option<&str>, details: &mut Details) -> Result<Geometry> {
         let defaults = Args::default();
         let active = match pose {
-            Some(n) => self
-                .plan
-                .poses
-                .get(n)
-                .ok_or_else(|| Diagnostic::new(format!("unknown pose '{n}'")))?,
+            Some(n) => self.plan.poses.get(n).ok_or_else(|| {
+                Diagnostic::new(format!("unknown pose '{n}'")).choices(self.plan.poses.keys())
+            })?,
             None => &defaults,
         };
         for values in self.plan.poses.values() {
@@ -340,13 +340,13 @@ impl Plan {
             child.geometry = m
                 .plan
                 .place_pose(&m.components, &args, &mut child.details)
-                .map_err(|mut e| {
-                    e.message = format!("{id}: {}", e.message);
-                    e
+                .map_err(|e| match &m.plan.source {
+                    Some(file) => e.in_file(file),
+                    None => e,
                 })?;
             details
-                .warnings
-                .extend(child.details.warnings.iter().cloned());
+                .diagnostics
+                .extend(child.details.diagnostics.iter().cloned());
             posed.insert(id, child);
         }
         if details
@@ -524,6 +524,7 @@ impl Plan {
         details.metadata =
             json!({"components":parts,"joints":joints,"relationships":relationships});
         for (line, column, e) in &self.checks {
+            let start = details.diagnostics.len();
             let mut check = || -> Result<()> {
                 if let Expr::Binary(op, test, limit) = e
                     && op == ">="
@@ -631,7 +632,7 @@ impl Plan {
                         }
                     }
                     if !engagements.is_empty() {
-                        details.warnings.push("Threaded fits account for interference confined to coaxial shank and pilot envelopes. Verify the thread form and material before manufacture.".into());
+                        details.diagnostics.push(Warning::new(WarningCode::ThreadFit, "Threaded fits account for interference confined to coaxial shank and pilot envelopes. Verify the thread form and material before manufacture."));
                     }
                     if continuous {
                         let path = motion::Path {
@@ -652,7 +653,7 @@ impl Plan {
                             "no collisions outside declared thread envelopes"
                         }
                     } else {
-                        details.warnings.push("Collision sweep samples each joint independently. Collisions between samples or during combined motion can be missed.".into());
+                        details.diagnostics.push(Warning::new(WarningCode::SampledMotion, "Collision sweep samples each joint independently. Collisions between samples or during combined motion can be missed."));
                         "no component collisions at the selected pose and 21 samples per driver"
                     };
                     details.checks.push(json!({"kind":k,"name":"no_collisions()","passed":true,"measured":null,"limit":null,"unit":null,"detail":detail,"samples":samples,"thread_engagements":engagements}));
@@ -662,8 +663,11 @@ impl Plan {
             check().map_err(|mut err| {
                 err.line = *line;
                 err.column = *column;
-                err
+                err.code(crate::ErrorCode::CheckFailed)
             })?;
+            for w in &mut details.diagnostics[start..] {
+                w.locate(self.source.as_deref(), *line, *column);
+            }
         }
         Geometry::assembly(placed)
     }

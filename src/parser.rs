@@ -302,7 +302,9 @@ impl<'a> Parser<'a> {
             if let Some([min, max]) = range
                 && !(min..=max).contains(&v)
             {
-                return Err(at.error(format!("'{name}' outside range {min}..{max}")));
+                return Err(at
+                    .error(format!("'{name}' outside range {min}..{max}, got {v}"))
+                    .code(crate::ErrorCode::InvalidParameter));
             }
         }
         self.numbers.insert(name, number);
@@ -519,7 +521,10 @@ impl<'a> Parser<'a> {
         let declared: BTreeSet<_> = parameters.iter().map(|p| &p.name).collect();
         for key in overrides.keys() {
             if !declared.contains(key) {
-                return Err(header.error(format!("unknown parameter '{key}'")));
+                return Err(header
+                    .error(format!("unknown parameter '{key}'"))
+                    .code(crate::ErrorCode::InvalidParameter)
+                    .choices(declared));
             }
         }
         Ok(Model {

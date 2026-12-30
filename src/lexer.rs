@@ -12,8 +12,7 @@ impl Token<'_> {
         Diagnostic {
             line: self.line,
             column: self.column,
-            message: message.into(),
-            choices: Vec::new(),
+            ..Diagnostic::new(message.into())
         }
     }
 }

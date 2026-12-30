@@ -2,6 +2,7 @@
 use super::{
     Args, Brep, Diagnostic, Expr, Part, Plane, Result, Vec2, Vec3, extremum, measure, vector,
 };
+use crate::{Warning, WarningCode};
 use springrep::{
     geom::{BSpline, NurbsSurface},
     sew::{self, Piece},
@@ -198,7 +199,7 @@ pub(super) fn inward(a: &Args) -> Result<bool> {
 
 // The two grid directions orient the exposed face. Preserve this order
 // even when the part lies on an inclined plane or the grid is reversed.
-pub(super) fn skin(id: &str, a: &Args, cut: bool, warnings: &mut Vec<String>) -> Result<Brep> {
+pub(super) fn skin(id: &str, a: &Args, cut: bool, warnings: &mut Vec<Warning>) -> Result<Brep> {
     let grid = if cut {
         a.validate(0..=0, &["skin", "side", "thick"])?;
         a.get("skin")?
@@ -222,10 +223,10 @@ pub(super) fn skin(id: &str, a: &Args, cut: bool, warnings: &mut Vec<String>) ->
     });
     if !flat {
         let body = curved_skin(id, &points, nu, nv, plane.z, depth)?;
-        warnings.push(
-            "Curved skin uses a sampled normal offset. Check local thickness before manufacture."
-                .into(),
-        );
+        warnings.push(Warning::new(
+            WarningCode::OffsetThickness,
+            "Curved skin uses a sampled normal offset. Check local thickness before manufacture.",
+        ));
         return Ok(body);
     }
     for (stride, n, direction) in [(nv, nu, du), (1, nv, dv)] {

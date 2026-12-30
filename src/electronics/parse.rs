@@ -289,6 +289,7 @@ pub(super) fn parse(input: Input<'_>) -> Result<Board> {
     for key in input.overrides.keys() {
         if !parameters.iter().any(|p| p.name == *key) {
             return Err(Diagnostic::new(format!("unknown parameter '{key}'"))
+                .code(crate::ErrorCode::InvalidParameter)
                 .choices(parameters.iter().map(|p| &p.name)));
         }
     }

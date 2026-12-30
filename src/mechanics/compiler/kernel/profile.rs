@@ -1,6 +1,7 @@
 //! Two-dimensional expressions. Only unconsumed sketch bindings contribute
 //! to the result, so construction geometry is never extruded by accident.
 use super::{Args, Diagnostic, Expr, Result, Vec2, font, outlines, point};
+use crate::{Warning, WarningCode};
 use springrep::profile::{
     NamedSegment, Profile,
     region::{Geom, Op, Region},
@@ -257,7 +258,7 @@ fn spline_run(
     start: Vec2,
     previous: Option<Vec2>,
     b: &Args,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) -> Result<BSpline> {
     b.validate(1..=1, &["smooth"])?;
     let pts = b.pos[0].list()?;
@@ -303,9 +304,10 @@ fn spline_run(
         params.extend([w[1]; 3]);
     }
     params.push(*knots.last().unwrap());
-    warnings.push(
-        "Spline start matches the preceding line with an estimated tangent magnitude.".into(),
-    );
+    warnings.push(Warning::new(
+        WarningCode::SplineTangent,
+        "Spline start matches the preceding line with an estimated tangent magnitude.",
+    ));
     Ok(BSpline::new(3, params, control)?)
 }
 
@@ -336,7 +338,7 @@ fn flatten_span(curve: &BSpline, from: f64, to: f64, out: &mut Vec<NamedSegment>
 fn flatten_spline(
     curve: &BSpline,
     segments: &mut Vec<NamedSegment>,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) -> Result<()> {
     let (start, end) = curve.domain();
     for span in curve.knots().windows(2) {
@@ -344,13 +346,14 @@ fn flatten_spline(
             flatten_span(curve, span[0], span[1], segments)?;
         }
     }
-    warnings.push(
-        "Boolean sketch uses spline chords with a 0.002 mm deviation limit before clipping.".into(),
-    );
+    warnings.push(Warning::new(
+        WarningCode::SplineChords,
+        "Boolean sketch uses spline chords with a 0.002 mm deviation limit before clipping.",
+    ));
     Ok(())
 }
 
-fn closed_spline(a: &Args, warnings: &mut Vec<String>) -> Result<Region> {
+fn closed_spline(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
     a.validate(1..=1, &[])?;
     let mut stations = locations(&a.pos[0])?;
     if stations.len() > 3 && stations.first() == stations.last() {
@@ -366,7 +369,7 @@ fn closed_spline(a: &Args, warnings: &mut Vec<String>) -> Result<Region> {
     Region::of(&Profile::outline(segments)).map_err(Into::into)
 }
 
-fn path_segments(a: &Args, warnings: &mut Vec<String>, native: bool) -> Result<Vec<NamedSegment>> {
+fn path_segments(a: &Args, warnings: &mut Vec<Warning>, native: bool) -> Result<Vec<NamedSegment>> {
     a.validate(2..=4096, &[])?;
     let first = point(&a.pos[0])?;
     let mut p = first;
@@ -418,9 +421,10 @@ fn path_segments(a: &Args, warnings: &mut Vec<String>, native: bool) -> Result<V
                     p = c + (p - c) * (r / p.dist(c));
                     segments.pop();
                     segments.push(NamedSegment::line(prev, p, "side"));
-                    warnings.push(
-                        "Projected a rounded line endpoint onto its arc within 0.00005 mm.".into(),
-                    );
+                    warnings.push(Warning::new(
+                        WarningCode::ArcProjection,
+                        "Projected a rounded line endpoint onto its arc within 0.00005 mm.",
+                    ));
                 }
                 let start = direction(p - c);
                 let delta = (sign * (direction(q - c) - start)).rem_euclid(TAU) * sign;
@@ -436,7 +440,7 @@ fn path_segments(a: &Args, warnings: &mut Vec<String>, native: bool) -> Result<V
     }
     Ok(segments)
 }
-fn path(a: &Args, warnings: &mut Vec<String>) -> Result<Region> {
+fn path(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
     Ok(Region::of(&Profile::outline(path_segments(a, warnings, false)?))?.outline_ccw())
 }
 
@@ -583,7 +587,7 @@ fn operation(op: &str) -> Result<Op> {
     }
 }
 impl SketchBuilder {
-    fn region(&mut self, e: &Expr, w: &mut Vec<String>) -> Result<Region> {
+    fn region(&mut self, e: &Expr, w: &mut Vec<Warning>) -> Result<Region> {
         if let Expr::Name(s) = e {
             self.used.insert(s.clone());
             return self
@@ -615,7 +619,10 @@ impl SketchBuilder {
                 a.validate(2..=2, &["center"])?;
                 let (rx, ry) = (a.pos[0].positive()? / 2., a.pos[1].positive()? / 2.);
                 let c = center(a)?;
-                w.push("Boolean sketch approximates the ellipse with 256 chords.".into());
+                w.push(Warning::new(
+                    WarningCode::EllipseChords,
+                    "Boolean sketch approximates the ellipse with 256 chords.",
+                ));
                 polygon(
                     (0..256)
                         .map(|i| {
@@ -823,7 +830,7 @@ fn ellipse(id: &str, a: &Args, clip: Option<(&str, &Args)>) -> Result<Vec<Profil
 
 pub(super) fn sketch(
     items: Vec<(String, Expr)>,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) -> Result<Vec<Profile>> {
     if let [(id, Expr::Call(k, a))] = items.as_slice()
         && k == "path"

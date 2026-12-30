@@ -133,6 +133,7 @@ def verify(opts, entry, pose=None, *, overrides=None, inspect_step=None):
         data = json.loads(p.stdout)
         result = {"export": True, "bytes": out.stat().st_size,
                   "warnings": data["details"]["warnings"],
+                  "diagnostics": data["details"].get("diagnostics", []),
                   **{k: data[k] for k in ("title", "solids", "volume_mm3", "size_mm")}}
         if opts.format == "stl":
             volume = stl_volume(out)

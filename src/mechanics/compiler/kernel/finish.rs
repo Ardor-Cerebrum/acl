@@ -1,6 +1,7 @@
 //! Resolve edits against the current solid. A witness picks a surviving face,
 //! so geometry removed by an earlier operation cannot be selected again.
 use super::{Args, Brep, Diagnostic, Expr, Part, Result, Vec3, vector};
+use crate::{Warning, WarningCode};
 use springrep::{
     blend, boolean, distance, edit, sweep,
     topo::{EdgeId, FaceId},
@@ -203,7 +204,7 @@ impl Part {
             }
             let stock = super::rim::sectors(body, body.clone(), &edges, distance, false, id)
                 .map_err(|_| error)?;
-            details.warnings.push(format!("{id}: circular chamfers have square ends at the cylinder setback limits. Check the joints with adjacent blends."));
+            details.diagnostics.push(Warning::new(WarningCode::ChamferEnds, format!("{id}: circular chamfers have square ends at the cylinder setback limits. Check the joints with adjacent blends.")));
             return Ok(stock);
         }
 
@@ -214,15 +215,15 @@ impl Part {
                     && let Ok((stock, stopped)) = self.trimmed_round(body, &edges, distance, id)
                 {
                     if stopped {
-                        details.warnings.push(format!("{id}: vertical rounds stop 0.001 mm before the top transition. Check the square ends."));
+                        details.diagnostics.push(Warning::new(WarningCode::RoundEnds, format!("{id}: vertical rounds stop 0.001 mm before the top transition. Check the square ends.")));
                     }
-                    details.warnings.push(format!("{id}: intersected the rounded side profile, stock cap and ends. Inspect the transitions between rounds."));
+                    details.diagnostics.push(Warning::new(WarningCode::RoundIntersection, format!("{id}: intersected the rounded side profile, stock cap and ends. Inspect the transitions between rounds.")));
                     return Ok(stock);
                 }
                 let stock =
                     super::rim::stopped_round(body, &edges, distance, id).map_err(|_| error)?;
                 self.stopped_at = Some(self.history.len() + 1);
-                details.warnings.push(format!("{id}: inside fillet stops at the support boundaries. Check the ends against adjacent rounds."));
+                details.diagnostics.push(Warning::new(WarningCode::RoundEnds, format!("{id}: inside fillet stops at the support boundaries. Check the ends against adjacent rounds.")));
                 return Ok(stock);
             }
             Err(error) => return Err(error.into()),
@@ -286,7 +287,7 @@ impl Part {
             && let Some(inner) = self.grid_cavity(id, *open, wall)?
         {
             let out = boolean::difference(body, &inner)?;
-            details.warnings.push("Rounded height-field shell uses a sampled inward normal offset. Check local wall thickness before manufacture.".into());
+            details.diagnostics.push(Warning::new(WarningCode::OffsetThickness, "Rounded height-field shell uses a sampled inward normal offset. Check local wall thickness before manufacture."));
             return Ok(out);
         }
         match edit::shell(body, &faces, wall, edit::Wall::Inward, id) {

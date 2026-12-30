@@ -2,6 +2,7 @@
 mod repair;
 
 use super::{Args, Diagnostic, Expr, Geometry, Part, Result, Vec3, mesh, vector};
+use crate::{Warning, WarningCode};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use springrep::edit::{Affine, affine};
 
@@ -79,7 +80,7 @@ impl Geometry {
     pub(in crate::mechanics::compiler) fn stl_stock(
         data: &[u8],
         file: &str,
-        warnings: &mut Vec<String>,
+        warnings: &mut Vec<Warning>,
     ) -> Result<Self> {
         let points = vertices(data)?;
         if points.is_empty()
@@ -97,10 +98,10 @@ impl Geometry {
             Ok(body) => body,
             Err(err @ springrep::Error::InvalidResult(_)) => {
                 let repaired = repair::local(&points).ok_or(err)?;
-                warnings.push(format!(
+                warnings.push(Warning::new(WarningCode::MeshRepair, format!(
                     "Repaired STL self-intersections in '{file}' by moving {} vertices. Maximum displacement {:.6} mm, signed volume change {:+.3e}%. Verify the fit.",
                     repaired.count, repaired.shift, repaired.volume_percent
-                ));
+                )));
                 repaired.body
             }
             Err(err) => return Err(err.into()),

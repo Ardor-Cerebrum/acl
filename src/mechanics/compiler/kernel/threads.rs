@@ -3,6 +3,7 @@ use super::{
     Args, Brep, Details, Diagnostic, Part, Plane, Result, Vec2, axes,
     paths::{hand, helix, turns},
 };
+use crate::{Warning, WarningCode};
 use springrep::{
     boolean, primitive,
     profile::{Profile, Segment},
@@ -149,7 +150,7 @@ impl Part {
         }
         details.metadata["thread_geometry"][id] = serde_json::json!({"major_mm":major-allowance,"minor_mm":2.*inner,"pitch_mm":pitch,"class":class,"runout_mm":runout,"hand":if hand>0.{"right"}else{"left"}});
         if class.is_none() || runout == 0. {
-            details.warnings.push("External thread uses a flat-root 60 degree profile with unspecified class or abrupt runout.".into());
+            details.diagnostics.push(Warning::new(WarningCode::ThreadProfile, "External thread uses a flat-root 60 degree profile with unspecified class or abrupt runout."));
         }
         self.apply(id, tool, true, None)?;
         self.threads.push(Thread {

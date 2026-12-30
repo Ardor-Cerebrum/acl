@@ -30,6 +30,7 @@ pub struct Details {
     pub frame_sets: BTreeMap<String, Vec<Frame>>,
     pub checks: Vec<Value>,
     pub warnings: Vec<String>,
+    pub diagnostics: Vec<crate::Warning>,
     pub metadata: Value,
     pub pose: Option<String>,
 }

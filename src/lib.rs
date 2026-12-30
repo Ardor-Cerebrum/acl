@@ -1,6 +1,7 @@
 #![cfg_attr(feature="brep",doc = include_str!("../README.md"))]
 #![forbid(unsafe_code)]
 
+mod diagnostics;
 mod document;
 #[cfg(feature = "electronics")]
 pub mod electronics;
@@ -16,45 +17,13 @@ mod step;
 
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::fmt;
 use std::path::Path;
 
+pub use diagnostics::{Diagnostic, ErrorCode, Severity, Warning, WarningCode};
 pub use document::{Domain, MODULES, ModuleInfo, SourceHeader};
 pub use mechanics::{Body as Solid, Details, Frame};
 
 pub type Overrides = BTreeMap<String, f64>;
-
-#[derive(Debug, Serialize, PartialEq)]
-pub struct Diagnostic {
-    pub line: usize,
-    pub column: usize,
-    pub message: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub choices: Vec<String>,
-}
-
-impl Diagnostic {
-    pub(crate) fn new(message: impl ToString) -> Self {
-        Self {
-            line: 1,
-            column: 1,
-            message: message.to_string(),
-            choices: Vec::new(),
-        }
-    }
-
-    pub(crate) fn choices(mut self, names: impl IntoIterator<Item = impl ToString>) -> Self {
-        self.choices = names.into_iter().take(32).map(|n| n.to_string()).collect();
-        self
-    }
-}
-
-impl fmt::Display for Diagnostic {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}: {}", self.line, self.column, self.message)
-    }
-}
-impl std::error::Error for Diagnostic {}
 
 #[derive(Debug, Serialize)]
 pub struct Parameter {
@@ -133,7 +102,9 @@ pub fn compile_design_file(
     overrides: &Overrides,
     pose: Option<&str>,
 ) -> Result<Design, Diagnostic> {
-    document::compile(&document::read(path)?, Some(path), overrides, pose)
+    document::read(path)
+        .and_then(|source| document::compile(&source, Some(path), overrides, pose))
+        .map_err(|e| e.in_file(path))
 }
 
 pub fn compile(source: &str, overrides: &Overrides) -> Result<Model, Diagnostic> {
@@ -145,5 +116,7 @@ pub fn compile_file(
     overrides: &Overrides,
     pose: Option<&str>,
 ) -> Result<Model, Diagnostic> {
-    compile_design_file(path, overrides, pose)?.mechanics()
+    compile_design_file(path, overrides, pose)?
+        .mechanics()
+        .map_err(|e| e.in_file(path))
 }
