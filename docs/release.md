@@ -4,6 +4,12 @@ The repository is private. Cargo publication is disabled with `publish = false`.
 
 ACL implements its own grammar, expression evaluator, project loader, feature construction and assembly solver. Its original stock geometry and exporters also remain available. The V2 drilling jig example comes from Ardor's `artifact-service/cad/examples/plate.part.txt` at `3ee8c37ebafe00620704bbc51d786567aca9117f`. The ACL and V3 jigs adapt it for comparison. The repository excludes service code, cloud integrations, production data and compiled binaries.
 
+## Build a private alpha archive
+
+Use a native macOS arm64 or Linux x86_64 host with Rust, Python 3 and unzip. From a clean checkout run `cargo build --release --locked`, then `python3 tools/package.py`. The archive in `target/dist` contains the compiler, examples, documentation, agent skill, installer and notices. The packager installs in a temporary home and runs the skill commands against the extracted examples. CI repeats this on Linux and tests the four feature combinations. See the [0.1 contract](acl-0.1.md).
+
+Keep binary archives and checksums in the private release. The repository contains references to external test inputs. The archive excludes those inputs. Verify the [documented limitations](compatibility.md) before using an export.
+
 ## Dependencies
 
 | Direct crate | Role | License |

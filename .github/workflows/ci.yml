@@ -8,6 +8,31 @@ permissions:
   contents: read
 
 jobs:
+  modules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: stock, features: "" }
+          - { name: electronics, features: electronics }
+          - { name: brep, features: brep }
+    name: Test ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test isolated features
+        env:
+          FEATURES: ${{ matrix.features }}
+        run: |
+          if [ "$FEATURES" != brep ]; then
+            cargo tree --locked --no-default-features --features "$FEATURES" --edges normal > "$RUNNER_TEMP/acl-tree"
+            if grep -q springrep "$RUNNER_TEMP/acl-tree"; then exit 1; fi
+          fi
+          cargo test --locked --release --no-default-features --features "$FEATURES"
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -21,13 +46,8 @@ jobs:
             exit 1
           fi
       - run: cargo fmt --check
-      - name: Check the stock compiler without a B-rep dependency
-        run: |
-          cargo tree --locked --no-default-features --edges normal > "$RUNNER_TEMP/acl-stock-tree"
-          if grep -q springrep "$RUNNER_TEMP/acl-stock-tree"; then exit 1; fi
-          cargo test --locked --no-default-features
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo test --locked --release
       - run: cargo build --release --locked
       - name: Check STEP export and STL volume for each local example
         run: |
@@ -35,3 +55,11 @@ jobs:
           python3 tools/verify.py examples --examples --format stl
           target/release/acl check examples/slider/main.asm --strict --pose raised
           target/release/acl check examples/slider/main.asm --strict
+      - name: Install the archive and run the agent walkthrough
+        run: python3 tools/package.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: acl-linux-x86_64
+          path: target/dist/ACL-*-linux-x86_64.zip
+          if-no-files-found: error
+          retention-days: 7

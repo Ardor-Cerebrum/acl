@@ -4,7 +4,20 @@ ACL describes physical designs as text. **Mechanics** builds parametric parts an
 
 ACL parses and evaluates designs directly. It owns the units, parameters, features, assembly constraints and checks. The full compiler uses a pinned [SpringRep fork](vendor/springrep/UPSTREAM.md) for solid geometry. A smaller build supports [stock parts](docs/language.md#original-stock-grammar) with ACL's own geometry and exporters.
 
-## Build a part
+## Install ACL 0.1 Alpha
+
+The [0.1 contract](docs/acl-0.1.md) covers the language header, linked modules, CLI and diagnostics. Choose the private archive for macOS arm64 or Linux x86_64. Extract it into an empty directory. Run `./bin/acl --version` there, or install for the current user.
+
+```sh
+sh install.sh --skill
+export PATH="$HOME/.local/bin:$PATH"
+acl modules --json
+acl check examples/xiao/access.asm --set shift=4 --strict
+```
+
+The installer writes `$HOME/.local/bin/acl` and, with `--skill`, the [Ardor ACL skill](skills/ardor-acl/SKILL.md) under `$CODEX_HOME/skills` (default `$HOME/.codex/skills`). It refuses to replace existing installations. Other agents can read the same skill folder. The [walkthrough](skills/ardor-acl/SKILL.md#example-using-the-bundled-xiao-project) uses the local CLI.
+
+## Build a part from source
 
 Use current stable Rust and Cargo. The first build fetches the registry packages listed in Cargo.lock. Run these commands from the repository root.
 
@@ -63,7 +76,7 @@ part "Drilling jig" {
 - `sweep FILE --json` tests each non-default endpoint with the other parameters at their defaults. A failure reports `error.trials` on stderr. Replay a `verified_value` with `check FILE --set NAME=VALUE`. It is one value that compiled. The range may still contain invalid designs.
 - `check` compiles a design and enforces declared checks. `info` includes parameters, poses and check results. Use `--json` for frames, joints, materials, manufacturing routes, dependencies and warnings.
 - `build` writes STEP (`.step` or `.stp`), binary STL (`.stl`), or for boards a KiCad layout (`.kicad_pcb`) or `.json`. Existing files are protected. A failed design check blocks export.
-- `--strict` also blocks exports with compiler warnings. Read them when trying the [pinion](examples/pinion.acl), [spring](examples/spring.acl) and [stud](examples/stud.acl).
+- `--strict` blocks every warning. Read `details.diagnostics` on success or `error.diagnostics` on strict rejection for [codes, locations and severity](docs/acl-0.1.md#mechanical-notices). For a nested error follow `error.file` to the failing source and `error.import_chain` back to the entry.
 - Use `-` for self-contained parts. Load projects from disk. Repeat `--set name=value` to override parameters in mm, degrees, grams or unitless numbers.
 - With `--json`, successes go to stdout. Errors go to stderr with a nonzero exit status. Imported component errors include the sibling file name. For unknown faces or pins, use `error.choices` to inspect names available in this design.
 
@@ -117,7 +130,9 @@ For either domain, use `compile_design` or `compile_design_file` and match on `D
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-cargo test --locked --no-default-features --features electronics --test electronics
+cargo test --locked --no-default-features
+cargo test --locked --no-default-features --features electronics
+cargo test --locked --no-default-features --features brep
 ```
 
 The [domain boundaries](docs/modules.md) separate the document header and diagnostics from mechanical construction. The file compiler reads only referenced siblings and evaluates them in memory. The compiler has no script evaluator. Limit CPU and memory externally when processing untrusted geometry.
