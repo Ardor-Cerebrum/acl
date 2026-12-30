@@ -9,6 +9,8 @@ mod outlines;
 mod paths;
 mod profile;
 mod rim;
+mod scene;
+pub(super) use scene::FaceColors;
 mod sheet;
 mod surface;
 mod threads;
@@ -31,6 +33,8 @@ pub(super) struct Geometry {
     body: Arc<Brep>,
     groups: Vec<(String, Arc<Brep>)>,
     threads: Vec<threads::Thread>,
+    // Keep leaf placements even when a parent needs the bodies joined for checks.
+    leaves: Vec<(String, Transform)>,
 }
 pub(super) struct Placement(Transform);
 impl Geometry {
@@ -126,6 +130,9 @@ impl Geometry {
         let mut matrix = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
         matrix[index][index] = -1.;
         Arc::make_mut(&mut self.body).transform_similar(matrix, Vec3::ZERO)?;
+        for (_, local) in &mut self.leaves {
+            local.r = matrix;
+        }
         for thread in &mut self.threads {
             let mirror = |v: Vec3| {
                 let mut p = v.to_array();
@@ -160,6 +167,7 @@ impl Geometry {
         Self {
             body: joined.into(),
             threads: self.threads.clone(),
+            leaves: self.leaves.clone(),
             ..Self::default()
         }
     }
@@ -167,6 +175,9 @@ impl Geometry {
         let mut instance = self.instance();
         if t.0 != Transform::IDENTITY {
             Arc::make_mut(&mut instance.body).transform(&t.0);
+            for (_, local) in &mut instance.leaves {
+                *local = local.then(&t.0);
+            }
             for thread in &mut instance.threads {
                 thread.axis = thread.axis.transformed(&t.0);
             }
@@ -179,6 +190,14 @@ impl Geometry {
         }
         let mut result = Self::default();
         for (name, g) in placed {
+            for (path, transform) in g.leaves {
+                let path = if path.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{name}.{path}")
+                };
+                result.leaves.push((path, transform));
+            }
             result.threads.extend(g.threads);
             result.groups.push((name, g.body));
         }
@@ -462,6 +481,7 @@ impl Part {
                 .into(),
             groups: vec![],
             threads: self.threads,
+            leaves: vec![(String::new(), Transform::IDENTITY)],
         })
     }
 }

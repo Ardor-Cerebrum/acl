@@ -18,7 +18,7 @@ path = "src/main.rs"
 [features]
 default = ["brep", "electronics"]
 electronics = []
-brep = ["dep:springrep", "dep:base64"]
+brep = ["dep:springrep", "dep:base64", "serde/rc"]
 
 [dependencies]
 base64 = { version = "0.22", optional = true }

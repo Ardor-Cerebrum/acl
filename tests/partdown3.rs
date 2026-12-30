@@ -1,6 +1,6 @@
 #![cfg(feature = "brep")]
 
-use ardor_cad::{Model, Overrides, compile, compile_file};
+use ardor_cad::{Model, Overrides, compile, compile_file, mechanics::AssemblySession};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{f64::consts::PI, fs};
 
@@ -401,6 +401,14 @@ fn fixed_joint_maps_each_copy_to_its_hole() {
     let m = compile_file(&path, &Overrides::new(), None).unwrap();
     assert_eq!(m.details.frames["pins[0].base"].origin_mm, [4., 3., 3.]);
     assert_eq!(m.details.frames["pins[1].base"].origin_mm, [-8., 0., 3.]);
+    let scene = AssemblySession::open(&path, &Overrides::new(), None)
+        .unwrap()
+        .scene()
+        .unwrap();
+    let seats = &scene.assets.joints["set"].connections;
+    assert_eq!(seats.len(), 2);
+    assert_eq!(seats[1].parent, "plate.seats[1]");
+    assert_eq!(seats[1].child, "pins[1].base");
     fs::write(&path, asm.replace("copies:2", "copies:3")).unwrap();
     assert!(compile_file(&path, &Overrides::new(), None).is_err());
 }
@@ -543,9 +551,7 @@ fn named_pose_drives_a_nested_joint_and_leaves_other_instances_alone() {
     assert_eq!(m.details.checks[0]["measured"], 1.);
     assert_eq!(m.details.checks[1]["measured"], 7.);
     assert_eq!(m.details.metadata["joints"][0]["name"], "mount");
-    let mut session =
-        ardor_cad::mechanics::AssemblySession::open(&path, &Overrides::new(), Some("high"))
-            .unwrap();
+    let mut session = AssemblySession::open(&path, &Overrides::new(), Some("high")).unwrap();
     let rejected = Overrides::from([("right.rise".into(), 3.), ("left.rise".into(), 9.)]);
     let err = session.set_joints(&rejected).unwrap_err();
     assert_eq!(err.file, Some(dir.path().join("lift.asm")));
@@ -675,6 +681,7 @@ fn mirror_component_keeps_both_copies_and_revolute_drive_independent() {
         source(
             "sketch p on xy { a=rect(4,6,center:[6,0]) }
      b=extrude(p,4) h=hole(b.top,at:[[5,1],[7,-1]],d:1)
+     color b.top \"#12ab34\"
      frame seats=axis(h,at:b.top)
      frame origin=place(origin:[0,0,0],z:[0,0,1],x:[0,1,0])
      frame pin=place(origin:[6,0,1],z:[1,0,0],x:[0,1,0])",
@@ -699,6 +706,24 @@ fn mirror_component_keeps_both_copies_and_revolute_drive_independent() {
     assert_eq!(m.details.frames["limb.pin"].z, [-1., 0., 0.]);
     assert_eq!(m.details.frames["limb.seats[1]"].origin_mm, [-7., -1., 4.]);
     assert_eq!(m.details.metadata["joints"][0]["motor"], "drive");
+    let mut session = AssemblySession::open(&entry, &Overrides::new(), None).unwrap();
+    let rest = session.scene().unwrap();
+    assert_eq!(rest.assets.geometries.len(), 1);
+    assert_eq!(rest.assets.instances["limb"].mirror.as_deref(), Some("yz"));
+    let faces = &rest.mesh("limb").unwrap().faces;
+    assert!(
+        faces
+            .iter()
+            .any(|face| face.color.as_deref() == Some("#12ab34"))
+    );
+    assert!(faces.iter().any(|face| face.color.is_none()));
+    assert_eq!(rest.transforms["drive"][0][0], 1.);
+    assert_eq!(rest.transforms["limb"][0][0], -1.);
+    session.set_pose(Some("raised")).unwrap();
+    let moved = session.scene().unwrap();
+    let delta = moved.changes_since(&rest).unwrap();
+    assert_eq!(delta.transforms.len(), 1);
+    close(delta.transforms["limb"][1][0], -1.);
     close(m.solid.size_mm()[0], 16.);
     let raised = build(base, Some("raised")).unwrap();
     close(raised.solid.volume_mm3(), m.solid.volume_mm3());

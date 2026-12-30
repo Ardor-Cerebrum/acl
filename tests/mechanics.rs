@@ -130,6 +130,83 @@ fn assembly_uses_dimensions_and_rechecks_named_poses() {
 }
 
 #[test]
+fn scene_reuses_local_meshes_and_sends_only_pose_changes() {
+    let path = Path::new(SLIDER);
+    let mut session = AssemblySession::open(path, &Overrides::new(), None).unwrap();
+    let rest = session.scene().unwrap();
+    let base = rest.mesh("base").unwrap();
+    assert_eq!(base.file, "body.acl");
+    assert_eq!(base.color.as_deref(), Some("#456782"));
+    assert_eq!(base.features["mounts"].line, 14);
+    assert!(
+        base.faces
+            .iter()
+            .any(|f| f.features.iter().any(|n| n == "mounts"))
+    );
+    assert!(base.faces.iter().all(|f| {
+        f.positions_mm.len() == f.normals.len()
+            && f.triangles
+                .iter()
+                .flatten()
+                .all(|&i| (i as usize) < f.positions_mm.len())
+    }));
+    assert!(
+        base.edges
+            .iter()
+            .any(|e| e.points_mm.len() >= 2 && e.faces.len() == 2)
+    );
+    let lift = &rest.assets.joints["lift"];
+    assert_eq!(lift.limit, Some([0., 30.]));
+    assert_eq!(lift.source.line, 9);
+    session.set_pose(Some("raised")).unwrap();
+    let raised = session.scene().unwrap();
+    let delta = raised.changes_since(&rest).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&rest.assets, &raised.assets));
+    assert_eq!(delta.transforms.len(), 1);
+    let clean = compile_file(path, &Overrides::new(), Some("raised")).unwrap();
+    assert_eq!(
+        delta.transforms["slider"][2][3],
+        clean.details.frames["slider.origin"].origin_mm[2]
+    );
+    assert_eq!(delta.checks.unwrap(), clean.details.checks);
+    let top = raised
+        .mesh("slider")
+        .unwrap()
+        .faces
+        .iter()
+        .flat_map(|f| &f.positions_mm)
+        .map(|p| f64::from(p[2]))
+        .fold(f64::NEG_INFINITY, f64::max);
+    close(
+        top + delta.transforms["slider"][2][3],
+        clean.solid.size_mm()[2],
+    );
+    let payload = serde_json::to_value(&delta).unwrap();
+    assert_eq!(payload.as_object().unwrap().len(), 2);
+    assert!(payload.get("assets").is_none());
+    assert!(
+        session
+            .set_joints(&Overrides::from([("lift".into(), -1.)]))
+            .is_err()
+    );
+    let unchanged = session.scene().unwrap();
+    assert_eq!(
+        serde_json::to_string(&unchanged.changes_since(&raised).unwrap()).unwrap(),
+        "{}"
+    );
+    let fresh = AssemblySession::open(path, &Overrides::new(), Some("raised"))
+        .unwrap()
+        .scene()
+        .unwrap();
+    assert_eq!(fresh.transforms, raised.transforms);
+    assert_eq!(
+        fresh.assets.instances["slider"].geometry,
+        rest.assets.instances["slider"].geometry
+    );
+    assert!(fresh.changes_since(&rest).is_err());
+}
+
+#[test]
 fn copies_accept_their_reported_joint_paths_independently() {
     let dir = tempfile::tempdir().unwrap();
     for file in ["body.acl", "shuttle.part", "main.asm"] {
@@ -151,6 +228,15 @@ fn copies_accept_their_reported_joint_paths_independently() {
     )
     .unwrap();
     let mut session = AssemblySession::open(&path, &Overrides::new(), Some("raised")).unwrap();
+    let initial = session.scene().unwrap();
+    assert_eq!(initial.assets.instances.len(), 4);
+    assert_eq!(initial.assets.geometries.len(), 2);
+    assert_eq!(initial.transforms["pair[1].slider"][0][3], 100.);
+    assert_eq!(initial.transforms["pair[1].slider"][2][3], 11.5);
+    assert_eq!(
+        initial.assets.joints["pair[1].lift"].connections[0].child,
+        "pair[1].slider.origin"
+    );
     let drives: Vec<_> = session.state().details.metadata["joints"]
         .as_array()
         .unwrap()
@@ -174,6 +260,10 @@ fn copies_accept_their_reported_joint_paths_independently() {
     assert_eq!(state.details.checks[2]["instance"], "pair[1]");
     assert_eq!(state.details.checks[0]["measured"], 3.);
     assert_eq!(state.details.checks[2]["measured"], 5.5);
+    let moved = session.scene().unwrap();
+    let delta = moved.changes_since(&initial).unwrap();
+    assert_eq!(delta.transforms.len(), 1);
+    assert_eq!(delta.transforms["pair[0].slider"][2][3], 9.);
 
     for invalid in ["pair.lift", "pair[2].lift", "pair[01].lift"] {
         let edit = Overrides::from([("pair[0].lift".into(), 6.), (invalid.into(), 1.)]);

@@ -7,6 +7,7 @@ mod kernel;
 mod project;
 mod session;
 mod syntax;
+pub use assembly::scene;
 pub use session::{AssemblySession, AssemblyState};
 
 use super::{Body, Details, Frame};
@@ -44,6 +45,9 @@ impl Brep {
 #[derive(Default)]
 struct Design {
     title: String,
+    file: String,
+    features: BTreeMap<String, (usize, usize)>,
+    face_colors: kernel::FaceColors,
     scope: Scope,
     geometry: Geometry,
     params: Vec<Parameter>,
@@ -53,6 +57,8 @@ struct Design {
 }
 struct Component {
     file: String,
+    line: usize,
+    column: usize,
     design: Rc<Design>,
     copies: usize,
     mirror: Option<String>,
@@ -171,6 +177,11 @@ fn evaluate(
 ) -> Result<Design> {
     let mut d = Design {
         title: program.title,
+        file: path
+            .and_then(Path::file_name)
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
         ..Design::default()
     };
     let asm = header.assembly;
@@ -281,6 +292,8 @@ fn evaluate(
                         Component {
                             design: child,
                             file: file.into(),
+                            line: stmt.line,
+                            column: stmt.column,
                             copies,
                             mirror,
                         },
@@ -316,6 +329,7 @@ fn evaluate(
                     part.sketch(&id, &val(&p)?, items, &mut d.details.diagnostics)?;
                 }
                 Kind::Feature(e) if !asm => {
+                    d.features.insert(id.clone(), (stmt.line, stmt.column));
                     let v = val(&e)?;
                     let (op, a) = v.call()?;
                     if op == "import" {
@@ -469,6 +483,7 @@ fn evaluate(
         d.mechanism = Some(mechanism);
         geometry
     } else {
+        d.face_colors = part.face_colors(&d.details);
         part.finish()?
     };
     Ok(d)

@@ -1,6 +1,7 @@
 //! Resolve coordinates and place each component exactly once. A fit
 //! declaration never exempts a pair from a requested interference check.
 mod motion;
+pub mod scene;
 use super::{Args, Component, Details, Diagnostic, Expr, Frame, Geometry, Result, Unit, json};
 use crate::{Warning, WarningCode};
 use serde_json::Value;
@@ -59,6 +60,33 @@ pub(super) struct Joint {
 }
 
 impl Joint {
+    // A single drive can bind a group of hole axes to the corresponding copies.
+    // Expose the exact same frame paths to renderers as the placement solver uses.
+    fn connections(
+        &self,
+        components: &BTreeMap<String, Component>,
+    ) -> Result<Vec<scene::Connection>> {
+        let (_, args) = self.expr.call()?;
+        let parent = args.pos[0].name()?;
+        let target = args.pos[1].name()?;
+        let (child, frame) = target
+            .split_once('.')
+            .ok_or_else(|| Diagnostic::new("expected child.frame"))?;
+        let copies = components.get(child).map(|c| c.copies).unwrap_or(1);
+        if copies == 1 {
+            return Ok(vec![scene::Connection {
+                parent: parent.into(),
+                child: target.into(),
+            }]);
+        }
+        Ok((0..copies)
+            .map(|i| scene::Connection {
+                parent: format!("{parent}[{i}]"),
+                child: format!("{child}[{i}].{frame}"),
+            })
+            .collect())
+    }
+
     // A follower must wait for its leader, which may be declared later.
     fn coordinate(
         &self,
@@ -457,23 +485,17 @@ impl Mechanism {
                 .unwrap_or(&components[id].design);
             instances.insert(path.clone(), design);
         }
-        // A group of hole axes drives the corresponding copies in drilling order.
-        // Retain a single independent joint coordinate for the entire group.
         let mut bindings = Vec::new();
         for joint in &plan.joints {
             let (_, a) = joint.expr.call()?;
             let left = a.pos[0].name()?;
-            let right = a.pos[1].name()?;
-            let (child, frame) = right
-                .split_once('.')
-                .ok_or_else(|| Diagnostic::new("expected child.frame"))?;
-            let copies = components.get(child).map(|c| c.copies).unwrap_or(1);
+            let connections = joint.connections(components)?;
             let n = left
                 .split_once('.')
                 .and_then(|(owner, key)| instances.get(owner)?.details.frame_sets.get(key))
                 .map(Vec::len)
                 .unwrap_or(1);
-            if n != copies {
+            if n != connections.len() {
                 return Err(Diagnostic::new(
                     "frame count does not match component copies",
                 ));
@@ -494,17 +516,12 @@ impl Mechanism {
                     }
                 }
             }
-            for ix in 0..n {
+            for (ix, connection) in connections.into_iter().enumerate() {
                 let mut bind = joint.expr.clone();
                 let Expr::Call(_, opts) = &mut bind else {
                     unreachable!()
                 };
-                if n > 1 {
-                    opts.pos = vec![
-                        Expr::Name(format!("{left}[{ix}]")),
-                        Expr::Name(format!("{child}[{ix}].{frame}")),
-                    ];
-                }
+                opts.pos = vec![Expr::Name(connection.parent), Expr::Name(connection.child)];
                 if matches!(a.opt("offset_a"), Some(Expr::List(_))) {
                     opts.named.remove("offset_a");
                     if let Some(v) = offsets.get(&ix) {

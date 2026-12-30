@@ -1,10 +1,16 @@
 //! Reuse a resolved assembly while an editor or local client changes its pose.
 use super::{
-    Args, Details, Expr, Geometry, Overrides, Parameter, Result, Unit, assembly::Mechanism,
+    Args, Details, Expr, Geometry, Overrides, Parameter, Result, Unit,
+    assembly::Mechanism,
+    scene::{Assets, Scene},
 };
 use crate::{Diagnostic, document};
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::{
+    cell::OnceCell,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// The last successfully placed and checked pose. Dimensions are in millimetres.
 #[derive(Debug, Serialize)]
@@ -39,6 +45,7 @@ pub struct AssemblySession {
     mechanism: Mechanism,
     active: Args,
     state: AssemblyState,
+    assets: OnceCell<Arc<Assets>>,
 }
 
 impl AssemblySession {
@@ -60,6 +67,7 @@ impl AssemblySession {
                     mechanism,
                     active,
                     state: AssemblyState::new(design.geometry, design.details)?,
+                    assets: OnceCell::new(),
                 })
             })
             .map_err(|e| e.in_file(path))
@@ -75,6 +83,26 @@ impl AssemblySession {
 
     pub fn state(&self) -> &AssemblyState {
         &self.state
+    }
+
+    /// Tessellate local parts on first use. Hold the returned snapshot across edits
+    /// and use `Scene::changes_since` to send only the changed placements and checks.
+    pub fn scene(&self) -> Result<Scene> {
+        let assets = match self.assets.get() {
+            Some(assets) => Arc::clone(assets),
+            None => {
+                let assets =
+                    Arc::new(Assets::build(&self.mechanism).map_err(|e| e.in_file(&self.path))?);
+                self.assets.set(Arc::clone(&assets)).unwrap();
+                assets
+            }
+        };
+        Ok(Scene {
+            assets,
+            transforms: self.state.geometry.transforms(),
+            checks: self.state.details.checks.clone(),
+            diagnostics: self.state.details.diagnostics.clone(),
+        })
     }
 
     /// Replace all manual drives with a named pose, or restore rest with `None`.
