@@ -5,6 +5,7 @@ mod diagnostics;
 mod document;
 #[cfg(feature = "electronics")]
 pub mod electronics;
+mod export;
 mod geometry;
 #[cfg(any(feature = "brep", feature = "electronics"))]
 #[cfg_attr(not(feature = "brep"), allow(dead_code))]
@@ -20,7 +21,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 pub use diagnostics::{Diagnostic, ErrorCode, Severity, Warning, WarningCode};
-pub use document::{Domain, MODULES, ModuleInfo, SourceHeader};
+pub use document::{DEFAULT_MODULE, Domain, MODULES, ModuleInfo, SourceHeader};
+pub use export::{Format, Inspection, PreparedExport};
 pub use mechanics::{Body as Solid, Details, Frame};
 
 pub type Overrides = BTreeMap<String, f64>;
@@ -46,11 +48,12 @@ pub struct Model {
 }
 
 impl Model {
-    pub fn step(&self) -> String {
+    /// Serialize the evaluated geometry only when STEP is requested.
+    pub fn step(&self) -> Result<String, Diagnostic> {
         match &self.solid {
-            Solid::Prism(p) => step::encode(&self.title, p),
+            Solid::Prism(p) => Ok(step::encode(&self.title, p)),
             #[cfg(feature = "brep")]
-            Solid::Brep(b) => b.step.clone(),
+            Solid::Brep(b) => b.step(&self.title),
         }
     }
 

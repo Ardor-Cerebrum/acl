@@ -37,7 +37,7 @@ fn hollow_tube_and_revolved_sleeve_have_equal_volume() {
     let m = compile(s, &Overrides::new()).unwrap();
     assert_eq!(m.solid.solids(), 1);
     close(m.solid.volume_mm3(), PI * (36. - 16.) * 12.);
-    assert!(m.step().contains("CYLINDRICAL_SURFACE"));
+    assert!(m.step().unwrap().contains("CYLINDRICAL_SURFACE"));
     assert!(m.stl().unwrap().len() > 84);
     let tube = r#"partdown 3 part "Tube" {
         t=tube(spline([[0,0,0],[0,0,4],[0,0,12]]), d:12,wall:2)
@@ -90,7 +90,7 @@ fn assembly_uses_dimensions_and_rechecks_named_poses() {
     close(raised.details.frames["slider.origin"].origin_mm[2], 27.);
     close(raised.solid.size_mm()[2], 32.);
     close(raised.solid.volume_mm3(), rest.solid.volume_mm3());
-    assert_ne!(rest.step(), raised.step());
+    assert_ne!(rest.step().unwrap(), raised.step().unwrap());
     assert_eq!(at(Some("nowhere")).unwrap_err().choices, ["raised"]);
     let mut session = AssemblySession::open(Path::new(SLIDER), &Overrides::new(), None).unwrap();
     let state = session.set_pose(Some("raised")).unwrap();
@@ -99,7 +99,7 @@ fn assembly_uses_dimensions_and_rechecks_named_poses() {
     assert_eq!(state.details.pose.as_deref(), Some("raised"));
     assert_eq!(state.details.checks, raised.details.checks);
     assert_eq!(state.details.dependencies, raised.details.dependencies);
-    assert_eq!(session.step().unwrap(), raised.step());
+    assert_eq!(session.step().unwrap(), raised.step().unwrap());
     assert_eq!(session.stl().unwrap(), raised.stl().unwrap());
 
     let lift = |v| Overrides::from([("lift".into(), v)]);
@@ -124,7 +124,7 @@ fn assembly_uses_dimensions_and_rechecks_named_poses() {
         serde_json::json!({})
     );
     session.set_pose(None).unwrap();
-    assert_eq!(session.step().unwrap(), rest.step());
+    assert_eq!(session.step().unwrap(), rest.step().unwrap());
     assert!(
         compile_file(
             Path::new("examples/slider/body.acl"),
@@ -262,7 +262,7 @@ fn copies_accept_their_reported_joint_paths_independently() {
     }
     session.set_pose(Some("raised")).unwrap();
     let clean = compile_file(&path, &Overrides::new(), Some("raised")).unwrap();
-    assert_eq!(session.step().unwrap(), clean.step());
+    assert_eq!(session.step().unwrap(), clean.step().unwrap());
     assert_eq!(session.state().details.checks, clean.details.checks);
     let rest = session.set_pose(None).unwrap();
     assert_eq!(rest.details.checks[2]["measured"], 1.);
@@ -502,7 +502,14 @@ fn variable_pitch_and_profile_shift_produce_solids_and_disclose_approximations()
         "inside:true,pressure_angle:22 deg,arcs:true,segments:3",
     );
     let curved = compile(&arc, &Overrides::new()).unwrap();
-    assert!(curved.step().matches("CYLINDRICAL_SURFACE").count() > 80);
+    assert!(
+        curved
+            .step()
+            .unwrap()
+            .matches("CYLINDRICAL_SURFACE")
+            .count()
+            > 80
+    );
     // Independent component volume from the published gripper STEP.
     let reference = ring
         .replace("d:50", "d:57.8")

@@ -94,7 +94,7 @@ fn native_step_import_is_local_and_checked() {
     let pad = compile(include_str!("../examples/pad.acl"), &Overrides::new()).unwrap();
     let path = d.path().join("main.acl");
     let step = d.path().join("blank.step");
-    fs::write(&step, pad.step()).unwrap();
+    fs::write(&step, pad.step().unwrap()).unwrap();
     fs::write(
         &path,
         r#"acl 1 part "Rework" { base=import("blank.step")

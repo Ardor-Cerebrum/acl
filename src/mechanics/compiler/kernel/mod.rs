@@ -84,7 +84,7 @@ impl Geometry {
     }
     pub fn step(&self, name: &str) -> Result<String> {
         if self.groups.is_empty() {
-            return Ok(step::write(&self.body, name)?);
+            return step::write(&self.body, name).map_err(Diagnostic::export);
         }
         let parts = self
             .groups
@@ -97,7 +97,7 @@ impl Geometry {
             .enumerate()
             .map(|(i, id)| step::Instance::new(id, i, Transform::IDENTITY))
             .collect::<Vec<_>>();
-        Ok(step::write_assembly(name, &parts, &instances)?)
+        step::write_assembly(name, &parts, &instances).map_err(Diagnostic::export)
     }
     pub fn stl(&self, size: [f64; 3]) -> std::result::Result<Vec<u8>, String> {
         let chord = (size.into_iter().fold(0., f64::max) / 5000.).clamp(0.0001, 0.05);

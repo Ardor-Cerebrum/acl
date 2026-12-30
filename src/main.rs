@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 mod agent;
-use ardor_cad::{Design, Diagnostic, Overrides, compile_design, compile_design_file};
+use ardor_cad::{Diagnostic, ModuleInfo, Overrides, compile_design, compile_design_file};
 use serde_json::{Value, json};
 use std::env;
 use std::fs::OpenOptions;
@@ -10,12 +10,13 @@ use std::process::ExitCode;
 
 const HELP: &str = "ACL • Ardor CAD Language
   acl modules [--json]
-  acl guide [mechanics|electronics] [--json]
+  acl guide [MODULE] [--json]
   acl sweep FILE [--json]
   acl check FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
   acl info  FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
-  acl build FILE -o OUTPUT.step|OUTPUT.stl|BOARD.kicad_pcb|BOARD.json [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
+  acl build FILE -o OUTPUT [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
 
+Use acl modules --json for available modules and output formats.
 Use --strict to treat warnings as errors.
 Repeat --set for more parameters. Length overrides are in mm.
 Use - to read source from stdin. Existing files are never replaced.";
@@ -42,20 +43,8 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
             return Ok(());
         }
         "guide" => {
-            let name = args.next().unwrap_or("mechanics");
-            let content = match name {
-                #[cfg(feature = "brep")]
-                "mechanics" => include_str!("../docs/guide.md"),
-                #[cfg(not(feature = "brep"))]
-                "mechanics" => concat!(
-                    "# Stock parts\n\nUse a centred rectangle, an extrusion and through holes.\n\n```text\n",
-                    include_str!("../examples/jig.acl"),
-                    "```\n\nRun `acl check FILE --json` and `acl sweep FILE --json`.\n"
-                ),
-                #[cfg(feature = "electronics")]
-                "electronics" => include_str!("../docs/electronics.md"),
-                _ => return Err(error("unknown guide. Run acl modules")),
-            };
+            let name = args.next().unwrap_or(ardor_cad::DEFAULT_MODULE.name);
+            let content = ModuleInfo::find(name).map_err(|e| json!(e))?.guide;
             if args.next().is_some() {
                 return Err(error("guide takes at most one module name"));
             }
@@ -142,67 +131,51 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         compile_design_file(Path::new(input), &overrides, pose)
     }
     .map_err(located)?;
-    let ext = output
-        .as_ref()
-        .and_then(|p| Path::new(p).extension())
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let model = match design {
-        Design::Mechanics(m) => m,
-        #[cfg(all(feature = "electronics", feature = "brep"))]
-        Design::Board(board) if matches!(ext.as_str(), "step" | "stp" | "stl") => {
-            let mut model = board.mechanical_model().map_err(located)?;
-            model.domain = ardor_cad::Domain::Electronics;
-            model.title = board.title;
-            model.parameters = board.parameters;
-            Box::new(model)
-        }
-        #[cfg(feature = "electronics")]
-        Design::Board(board) => return board_output(board, output, &ext, as_json),
+    let export = output
+        .map(|path| {
+            let extension = Path::new(path)
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            let format = design.module().format(extension)?;
+            design.prepare_export(format)
+        })
+        .transpose()
+        .map_err(located)?;
+    let view = match &export {
+        Some(export) => export.inspect(),
+        None => design.inspect(),
     };
-    if strict && let Some(first) = model.details.diagnostics.iter().max_by_key(|w| w.severity) {
+    if strict
+        && let Some(details) = view.details()
+        && let Some(first) = details.diagnostics.iter().max_by_key(|w| w.severity)
+    {
         return Err(
             json!({"code":"strict_warnings","file":first.file.as_deref().unwrap_or_else(||Path::new(input)),
             "line":first.line,"column":first.column, "message":first.message,
-            "warnings":model.details.warnings, "diagnostics":model.details.diagnostics}),
+            "warnings":details.warnings, "diagnostics":details.diagnostics}),
         );
     }
-    if let Some(path) = output {
-        let data = match ext.as_str() {
-            "step" | "stp" => model.step().into_bytes(),
-            "stl" => model.stl().map_err(error)?,
-            _ => return Err(error("output must end in .stl, .stp or .step")),
-        };
-        write_output(path, &data)?;
+    if let (Some(path), Some(export)) = (output, &export) {
+        write_output(path, &export.encode().map_err(located)?)?;
     }
-    let [x, y, z] = model.solid.size_mm();
-    let volume = model.solid.volume_mm3();
     if as_json {
-        println!(
-            "{}",
-            json!({
-                "ok":true, "title":model.title, "dialect":model.dialect, "material":model.material,
-                "size_mm":[x,y,z], "volume_mm3":volume, "holes":model.solid.drilled_holes(),
-                "module":model.domain,"solids":model.solid.solids(),"details":model.details,
-                "parameters":model.parameters, "output":output
-            })
-        );
-    } else {
-        println!(
-            "{} ({}) · {x} × {y} × {z} mm · {volume:.4} mm³ · solids: {}",
-            model.title,
-            model.dialect,
-            model.solid.solids()
-        );
-        for warning in &model.details.diagnostics {
+        let mut report = view.report();
+        report["ok"] = json!(true);
+        report["output"] = json!(output);
+        println!("{report}");
+        return Ok(());
+    }
+    println!("{view}");
+    if let Some(details) = view.details() {
+        for warning in &details.diagnostics {
             print_warning(&json!(warning));
         }
         if command == "info" {
-            if !model.details.poses.is_empty() {
-                println!("  poses: {}", model.details.poses.join(", "));
+            if !details.poses.is_empty() {
+                println!("  poses: {}", details.poses.join(", "));
             }
-            for c in &model.details.checks {
+            for c in &details.checks {
                 if let Some(text) = c["detail"].as_str() {
                     match c["instance"].as_str() {
                         Some(path) => println!("  [{path}] {text}"),
@@ -210,7 +183,7 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
                     }
                 }
             }
-            for p in &model.parameters {
+            for p in design.parameters() {
                 let unit = match p.kind.as_str() {
                     "length" => " mm",
                     "mass" => " g",
@@ -224,9 +197,9 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
                 println!();
             }
         }
-        if let Some(path) = output {
-            println!("Wrote {path}");
-        }
+    }
+    if let Some(path) = output {
+        println!("Wrote {path}");
     }
     Ok(())
 }
@@ -246,40 +219,6 @@ fn write_output(path: &str, data: &[u8]) -> Result<(), Value> {
             )));
         }
         return Err(error(format!("{path}: {cause}")));
-    }
-    Ok(())
-}
-
-#[cfg(feature = "electronics")]
-fn board_output(
-    board: ardor_cad::electronics::Board,
-    output: Option<&str>,
-    ext: &str,
-    as_json: bool,
-) -> Result<(), Value> {
-    if let Some(path) = output {
-        let data = match ext {
-            "kicad_pcb" => board.kicad().into_bytes(),
-            "json" => serde_json::to_vec_pretty(&board).map_err(error)?,
-            _ => {
-                return Err(error(
-                    "expected .kicad_pcb or .json, or a 3D format with brep enabled",
-                ));
-            }
-        };
-        write_output(path, &data)?;
-    }
-    if as_json {
-        println!(
-            "{}",
-            json!({"ok":true,"module":"electronics","dialect":"acl 1","title":board.title,
-            "parameters":board.parameters,"board":board,"output":output})
-        );
-    } else {
-        println!("{} (electronics) · board checks passed", board.title);
-        if let Some(path) = output {
-            println!("Wrote {path}");
-        }
     }
     Ok(())
 }

@@ -14,10 +14,24 @@ fn board_is_independent_and_has_a_typed_netlist() {
     let h = SourceHeader::parse(PCB).unwrap();
     assert_eq!(h.domain, Domain::Electronics);
     assert!(!h.assembly);
-    let Design::Board(b) = compile_design(PCB, &Overrides::new()).unwrap() else {
+    let design = compile_design(PCB, &Overrides::new()).unwrap();
+    let Design::Board(b) = &design else {
         panic!("expected a board")
     };
-    let j = serde_json::to_value(&b).unwrap();
+    let report = design.inspect().report();
+    assert!(design.inspect().details().is_none());
+    assert_eq!(report["board"], serde_json::to_value(b).unwrap());
+    let j = &report["board"];
+    assert_eq!(
+        design.module().outputs.contains(&ardor_cad::Format::Step),
+        cfg!(feature = "brep")
+    );
+    #[cfg(not(feature = "brep"))]
+    {
+        let err = design.export(ardor_cad::Format::Step).unwrap_err();
+        assert_eq!(err.code, ardor_cad::ErrorCode::UnavailableCapability);
+        assert_eq!(err.choices, ["kicad_pcb", "json"]);
+    }
     assert_eq!(
         j["nets"]["SCL"]["pins"],
         serde_json::json!(["U1.SCL", "J1.SCL"])
@@ -137,6 +151,13 @@ fn enclosure_uses_the_board_port_and_exported_dimensions() {
     let aperture = 11. * 5.5 - (4. - std::f64::consts::PI) * 0.8_f64.powi(2);
     for shift in [-4., 0., 4.] {
         let vars = Overrides::from([("shift".into(), shift)]);
+        let board = compile_design(PCB, &vars).unwrap();
+        let output = board.prepare_export(ardor_cad::Format::Step).unwrap();
+        let view = output.inspect().report();
+        assert_eq!(view["module"], "electronics");
+        assert_eq!(view["parameters"][0]["value"], shift);
+        assert_eq!(view["size_mm"][0], 50.);
+        assert!(output.encode().unwrap().starts_with(b"ISO-10303-21;"));
         let wall = compile_file(tray, &vars, None).unwrap();
         assert!((wall.solid.volume_mm3() - (base - 2. * aperture)).abs() < 1e-5);
         let m = compile_file(Path::new("examples/xiao/main.asm"), &vars, None).unwrap();

@@ -30,7 +30,7 @@ fn three_headers_produce_the_same_solid() {
     for (source, dialect) in [(V2, "partdown 2"), (V3, "partdown 3")] {
         let part = model(source);
         assert_eq!(part.dialect, dialect);
-        assert_eq!(acl.step(), part.step());
+        assert_eq!(acl.step().unwrap(), part.step().unwrap());
         assert_eq!(acl.stl().unwrap(), part.stl().unwrap());
     }
 }
@@ -94,6 +94,11 @@ fn invalid_values_do_not_silently_change_the_design() {
 #[test]
 fn rejects_partial_and_unsupported_programs_with_source_locations() {
     reject(&PAD.replace("acl 1", "partdown 4"), "expected acl");
+    let unlinked = PAD.replace("acl 1", "acl 1 module custom");
+    let err = compile(&unlinked, &Overrides::new()).unwrap_err();
+    assert_eq!(err.code, ardor_cad::ErrorCode::InvalidSelection);
+    assert_eq!((err.line, err.column), (1, 14));
+    assert!(err.choices.contains(&"mechanics".to_owned()));
     reject(
         &PAD.replace("acl 1", "partdown 2"),
         "explicit parameter type",
@@ -138,7 +143,9 @@ fn cuts_respect_edges_and_rounded_corners() {
 
 #[test]
 fn step_preserves_analytic_surfaces_and_encodes_user_text() {
-    let step = model(&WASHER.replace("Washer", "Шайба ');")).step();
+    let step = model(&WASHER.replace("Washer", "Шайба ');"))
+        .step()
+        .unwrap();
     assert!(step.starts_with("ISO-10303-21;"));
     assert_eq!(step.matches("=MANIFOLD_SOLID_BREP(").count(), 1);
     assert_eq!(step.matches("=CYLINDRICAL_SURFACE(").count(), 4);

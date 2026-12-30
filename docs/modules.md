@@ -9,6 +9,29 @@ An ACL 1 file starts with a version, an optional module selector and one named d
 | `electronics` | Simple mechanical `part` and electronic `board` | Simple part exports and KiCad or JSON for boards |
 | Both (default) | `part`, `assembly`, `board` | All of the above, plus 3D board envelopes and board imports |
 
+## Inspect and export
+
+`acl modules --json` and `ardor_cad::MODULES` describe the same build. Each module keeps its 0.1 `name` and `kinds`. Use `inputs` for accepted source headers, `operations` for modelling capabilities, `checks` for available validations and `outputs` for file extensions. An operation can have restrictions on shapes and parameters. The [compatibility results](compatibility.md) cover tested Partdown inputs.
+
+```rust
+use ardor_cad::{compile_design_file, Overrides};
+use std::path::Path;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let design = compile_design_file(Path::new("examples/jig.acl"), &Overrides::new(), None)?;
+    let report = design.inspect().report();
+    assert_eq!(report["holes"], 2);
+    let format = design.module().format("step")?;
+    let bytes = design.export(format)?;
+    assert!(bytes.starts_with(b"ISO-10303-21;"));
+    Ok(())
+}
+```
+
+Inspection, checks and parameter sweeps skip STEP encoding. Inspecting a board also skips its 3D envelope. To review warnings before export, call `design.prepare_export(format)?`, inspect the selected geometry with `prepared.inspect().details()` and call `prepared.encode()?` when ready. The CLI follows this sequence for `--strict`. A board's 3D report retains its original title and parameters.
+
+An unavailable feature or output returns `unavailable_capability`. Look at `choices` for supported alternatives. An encoding failure returns `export_failed` and the CLI leaves the output path untouched. Direct Rust callers upgrading from 0.1.0 should use `model.step()?` to propagate the diagnostic.
+
 ## Simple mechanical parts
 
 ACL can build a centred rectangle or circle extruded to a constant thickness, with optional through holes. For these [simple profiles](language.md#original-stock-grammar), the default compiler checks hole placement, counts the holes and calculates volume directly from the profile. It writes STEP and STL without constructing a SpringRep solid. General features and assemblies use the [SpringRep fork](../vendor/springrep/UPSTREAM.md).
@@ -26,7 +49,7 @@ cargo build --release --locked --no-default-features --target-dir target/simple
 - The [expression parser](../src/language/mod.rs) and [evaluator](../src/language/eval.rs) share units, argument checks, arithmetic, parameter handling and expansion limits. Each domain chooses which quantities make sense in a given statement.
 - [Mechanics](../src/mechanics/compiler/) owns features, frames, assembly constraints, poses and checks. [Geometry](../src/mechanics/compiler/kernel/) isolates SpringRep operations. The [stock compiler](../src/parser.rs) remains available without either feature.
 - [Electronics](../src/electronics/) resolves components and nets, validates the circuit and planar layout, and serializes checked boards. The [electronics tests](../tests/electronics.rs) run independently with `cargo test --locked --no-default-features --features electronics --test electronics`.
-- The [CLI](../src/main.rs) handles input, output protection, strict mode and JSON. The [parameter sweep](../src/agent.rs) uses the same file compiler with one override at a time.
+- The [export API](../src/export.rs) selects a representation and encodes it on request. The [CLI](../src/main.rs) handles arguments, strict mode, presentation and file creation. The [parameter sweep](../src/agent.rs) uses the same file compiler with one override at a time.
 
 ## Move an assembly from Rust
 
@@ -99,5 +122,7 @@ The [project loader](../src/mechanics/compiler/project.rs) resolves sibling file
 PartUp runs only when requested through [cargo xtask compare](../tools/src/compare.rs). The separate [Open Cascade reader](../tools/occt/) checks STEP files independently. Both run outside the compiler.
 
 ## Future domains
+
+Implement `Module` in the library with a static descriptor, a guide and a compiler. Register the domain in `MODULES` and wire its typed `Design` variant into evaluation, inspection and export. The CLI discovers linked modules and their guides through the registry. Exercise each advertised output on the guide example with the feature enabled and check the diagnostic with it disabled.
 
 A packaged IC belongs to a board. Designing silicon would require a separate circuit or HDL representation, process libraries, layout rules and verification tools. A future biomechanics module could reuse dimensions and frames while providing its own material models, solvers and validation data.

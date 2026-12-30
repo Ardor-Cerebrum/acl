@@ -53,7 +53,15 @@ fn info_is_machine_readable() {
         acl().arg("--version").output().unwrap().stdout,
         format!("acl {version}\n").as_bytes()
     );
+    let report = json(acl().args(["info", "examples/jig.acl", "--set", "pitch=24"])).unwrap();
+    assert_eq!(report["size_mm"][0], 38.);
+    assert_eq!(report["holes"], 2);
+}
+
+#[test]
+fn linked_modules_export_their_guide_examples() {
     let report = json(acl().arg("modules")).unwrap();
+    assert_eq!(report["modules"], serde_json::json!(ardor_cad::MODULES));
     let modules = report["modules"].as_array().unwrap();
     assert_eq!(
         modules.len(),
@@ -66,6 +74,20 @@ fn info_is_machine_readable() {
         serde_json::json!(["part"])
     };
     assert_eq!(modules[0]["kinds"], kinds);
+    let mechanics = &ardor_cad::MODULES[0];
+    assert_eq!(
+        mechanics.operations.contains(&"joint"),
+        cfg!(feature = "brep")
+    );
+    assert_eq!(
+        mechanics.checks.contains(&"no_collisions"),
+        cfg!(feature = "brep")
+    );
+    assert_eq!(
+        mechanics.operations.contains(&"board_import"),
+        cfg!(all(feature = "brep", feature = "electronics"))
+    );
+    assert_eq!(mechanics.format("STP").unwrap(), ardor_cad::Format::Step);
     if cfg!(feature = "electronics") {
         assert_eq!(modules[1]["name"], "electronics");
         assert_eq!(modules[1]["kinds"], serde_json::json!(["board"]));
@@ -75,11 +97,15 @@ fn info_is_machine_readable() {
         let example = guide_example(name);
         let header = ardor_cad::SourceHeader::parse(&example).unwrap();
         assert_eq!(serde_json::to_value(header.domain).unwrap(), name);
-        ardor_cad::compile_design(&example, &Default::default()).unwrap();
+        let design = ardor_cad::compile_design(&example, &Default::default()).unwrap();
+        let module = design.module();
+        assert_eq!(module.name, name);
+        assert!(module.inputs.contains(&header.dialect.as_str()));
+        for extension in m["outputs"].as_array().unwrap() {
+            let format = module.format(extension.as_str().unwrap()).unwrap();
+            assert!(!design.export(format).unwrap().is_empty());
+        }
     }
-    let report = json(acl().args(["info", "examples/jig.acl", "--set", "pitch=24"])).unwrap();
-    assert_eq!(report["size_mm"][0], 38.);
-    assert_eq!(report["holes"], 2);
 }
 
 #[test]
@@ -88,11 +114,36 @@ fn check_reports_errors_on_stderr() {
     assert_eq!(err["code"], "invalid_parameter");
     assert_eq!(err["line"], 4);
     assert_eq!(err["file"], "examples/washer.part");
+    if !cfg!(feature = "brep") {
+        let err = json(acl().args(["check", "examples/slider/main.asm"])).unwrap_err();
+        assert_eq!(err["code"], "unavailable_capability");
+        assert_eq!(err["choices"], serde_json::json!(["part"]));
+    }
+    if !cfg!(feature = "electronics") {
+        let err = json(acl().args(["check", "examples/xiao/carrier.acl"])).unwrap_err();
+        assert_eq!(err["code"], "unavailable_capability");
+        assert_eq!(err["choices"], serde_json::json!(["mechanics"]));
+        if cfg!(feature = "brep") {
+            let err = json(acl().args(["check", "examples/xiao/main.asm"])).unwrap_err();
+            assert_eq!(err["code"], "unavailable_capability");
+            assert_eq!(err["line"], 3);
+        }
+    }
 }
 
 #[test]
 fn builds_do_not_clobber_existing_files_or_write_invalid_parts() {
     let dir = tempfile::tempdir().unwrap();
+    let unsupported = dir.path().join("pad.json");
+    let err = json(
+        acl()
+            .args(["build", "examples/pad.acl", "-o"])
+            .arg(&unsupported),
+    )
+    .unwrap_err();
+    assert_eq!(err["code"], "unavailable_capability");
+    assert_eq!(err["choices"], serde_json::json!(["step", "stl"]));
+    assert!(!unsupported.exists());
     for ext in ["stl", "step"] {
         let path = dir.path().join(format!("example.{ext}"));
         let build = |value: &str| {
@@ -110,6 +161,24 @@ fn builds_do_not_clobber_existing_files_or_write_invalid_parts() {
         assert!(!build("width=42").status.success());
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
+}
+
+#[test]
+fn stl_precision_failure_keeps_the_model_inspectable() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("plate.acl");
+    // Adjacent vertices of a 1 µm corner coincide at STL precision on this plate.
+    let source = include_str!("../examples/pad.acl").replace(
+        "rect(width, 12 mm)",
+        "rect(5000 mm, 5000 mm, corner: 0.001 mm)",
+    );
+    fs::write(&input, source).unwrap();
+    let info = json(acl().arg("info").arg(&input)).unwrap();
+    assert_eq!(info["size_mm"][0], 5000.);
+    let out = input.with_extension("stl");
+    let err = json(acl().arg("build").arg(&input).arg("-o").arg(&out)).unwrap_err();
+    assert_eq!(err["code"], "export_failed");
+    assert!(!out.exists());
 }
 
 #[cfg(feature = "brep")]

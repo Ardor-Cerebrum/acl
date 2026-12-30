@@ -14,6 +14,8 @@ pub enum ErrorCode {
     ImportFailed,
     Electrical,
     Layout,
+    UnavailableCapability,
+    ExportFailed,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -32,6 +34,10 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
+    pub(crate) fn export(error: impl ToString) -> Self {
+        Self::new(error).code(ErrorCode::ExportFailed)
+    }
+
     pub(crate) fn new(message: impl ToString) -> Self {
         Self {
             code: ErrorCode::InvalidDesign,

@@ -31,12 +31,14 @@ pub struct Brep {
     pub(super) volume: f64,
     pub solids: usize,
     #[serde(skip)]
-    pub(crate) step: String,
-    #[serde(skip)]
     geometry: Geometry,
 }
 
 impl Brep {
+    pub(crate) fn step(&self, name: &str) -> Result<String> {
+        self.geometry.step(name)
+    }
+
     pub(crate) fn stl(&self) -> std::result::Result<Vec<u8>, String> {
         self.geometry.stl(self.size)
     }
@@ -75,12 +77,10 @@ pub(crate) fn build(
     // One-shot callers can release unplaced components before export.
     d.mechanism = None;
     let (size, volume, solids) = d.geometry.measure()?;
-    let step = d.geometry.step(&d.title)?;
     let solid = Body::Brep(Box::new(Brep {
         size,
         volume,
         solids,
-        step,
         geometry: d.geometry,
     }));
     Ok(Model {
@@ -244,9 +244,14 @@ fn evaluate(
                 Kind::Use(e) => {
                     let v = val(&e)?;
                     let (kind, a) = v.call()?;
-                    let supported = matches!(kind, "part" | "assembly")
-                        || (cfg!(feature = "electronics") && kind == "board");
-                    if !supported || a.pos.len() != 1 {
+                    if kind == "board" && !cfg!(feature = "electronics") {
+                        return Err(Diagnostic::new(
+                            "board imports require the electronics feature",
+                        )
+                        .code(crate::ErrorCode::UnavailableCapability)
+                        .choices(["part", "assembly"]));
+                    }
+                    if !matches!(kind, "part" | "assembly" | "board") || a.pos.len() != 1 {
                         return Err(Diagnostic::new(
                             "expected a supported design kind with one file name",
                         ));

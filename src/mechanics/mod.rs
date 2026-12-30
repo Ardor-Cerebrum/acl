@@ -1,6 +1,6 @@
 //! Shared model types. The analytic stock compiler can be built on its own.
 use crate::{
-    Diagnostic, Model,
+    Diagnostic, Domain, Format, Model,
     document::{Input, Module, ModuleInfo},
     geometry, parser,
 };
@@ -75,16 +75,80 @@ impl Body {
     }
 }
 
+const BREP_OPERATIONS: &[&str] = &[
+    "sketch",
+    "rect",
+    "circle",
+    "extrude",
+    "hole",
+    "revolve",
+    "cut",
+    "loft",
+    "split",
+    "skin",
+    "mirror",
+    "flange",
+    "unfold",
+    "fillet",
+    "chamfer",
+    "shell",
+    "draft",
+    "tube",
+    "thread",
+    "import",
+    "frame",
+    "joint",
+    "fit",
+    "pose",
+    "assembly_session",
+    "scene",
+    #[cfg(feature = "electronics")]
+    "board_import",
+];
+
+#[cfg(not(feature = "brep"))]
+pub(crate) fn requires_brep(name: &str) -> bool {
+    BREP_OPERATIONS.contains(&name) && !Mechanics::INFO.operations.contains(&name)
+}
+
 pub(crate) struct Mechanics;
 impl Module for Mechanics {
     type Output = Model;
     const INFO: ModuleInfo = ModuleInfo {
+        domain: Domain::Mechanics,
         name: "mechanics",
+        inputs: &["acl 1", "partdown 2", "partdown 3"],
         kinds: if cfg!(feature = "brep") {
             &["part", "assembly"]
         } else {
             &["part"]
         },
+        operations: if cfg!(feature = "brep") {
+            BREP_OPERATIONS
+        } else {
+            &["sketch", "rect", "circle", "extrude", "hole"]
+        },
+        checks: if cfg!(feature = "brep") {
+            &[
+                "parameter_range",
+                "hole_boundary",
+                "hole_overlap",
+                "constraint",
+                "clearance",
+                "no_collisions",
+            ]
+        } else {
+            &["parameter_range", "hole_boundary", "hole_overlap"]
+        },
+        outputs: &[Format::Step, Format::Stl],
+        #[cfg(feature = "brep")]
+        guide: include_str!("../../docs/guide.md"),
+        #[cfg(not(feature = "brep"))]
+        guide: concat!(
+            "# Stock parts\n\nUse a centred rectangle, an extrusion and through holes.\n\n```text\n",
+            include_str!("../../examples/jig.acl"),
+            "```\n\nRun `acl check FILE --json` and `acl sweep FILE --json`.\n"
+        ),
     };
     fn compile(input: Input<'_>) -> Result<Model, Diagnostic> {
         let Input {
@@ -101,13 +165,13 @@ impl Module for Mechanics {
         #[cfg(not(feature = "brep"))]
         {
             let _ = (source, path);
-            parser::compile(tokens, overrides)
+            parser::compile(tokens, &header, overrides)
         }
         #[cfg(feature = "brep")]
         {
             if !header.assembly {
                 // Keep the original exact prism writer and diagnostics for its grammar.
-                match parser::compile(tokens, overrides) {
+                match parser::compile(tokens, &header, overrides) {
                     Ok(m) => return Ok(m),
                     Err(e) if parser::prism_syntax(tokens) => return Err(e),
                     Err(native) if native.message.starts_with("unsupported operation") => {
