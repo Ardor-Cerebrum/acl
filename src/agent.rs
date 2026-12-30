@@ -1,13 +1,14 @@
 //! Bounded, side-effect-free checks for callers editing a design.
-use ardor_cad::{Overrides, compile_design_file};
+use ardor_cad::{DesignSession, Overrides};
 use serde_json::{Value, json};
 use std::path::Path;
 
 /// Try one dimension at a time. A successful candidate is evidence only
 /// for that point. Shape validity need not be monotone over the interval.
 pub fn sweep(file: &str, as_json: bool) -> Result<(), Value> {
-    let evaluate = |settings: &Overrides| compile_design_file(Path::new(file), settings, None);
-    let model = evaluate(&Overrides::new()).map_err(|e| json!(e))?;
+    let session =
+        DesignSession::open(Path::new(file), &Overrides::new(), None).map_err(|e| json!(e))?;
+    let model = session.design();
     let mut trials = Vec::new();
     let mut failures = 0;
     if model
@@ -27,7 +28,7 @@ pub fn sweep(file: &str, as_json: bool) -> Result<(), Value> {
             if bound == p.value {
                 continue;
             }
-            let build = |v| evaluate(&Overrides::from([(p.name.clone(), v)]));
+            let build = |v| session.check_parameters(&Overrides::from([(p.name.clone(), v)]));
             let mut test =
                 json!({"parameter":p.name,"default":p.value,"value":bound,"kind":p.kind,"ok":true});
             if let Err(problem) = build(bound) {

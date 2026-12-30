@@ -5,7 +5,7 @@ use crate::{Diagnostic, lexer::Token};
 use std::collections::BTreeMap;
 type Result<T> = std::result::Result<T, Diagnostic>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Unit {
     Scalar,
     /// A unitless literal from Partdown 2, before its length context is known.

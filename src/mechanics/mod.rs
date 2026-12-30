@@ -11,9 +11,9 @@ use std::collections::BTreeMap;
 #[cfg(feature = "brep")]
 mod compiler;
 #[cfg(feature = "brep")]
-pub(crate) use compiler::build;
+pub(crate) use compiler::Project;
 #[cfg(feature = "brep")]
-pub use compiler::{AssemblySession, AssemblyState, Brep, scene};
+pub use compiler::{AssemblySession, AssemblyState, Brep, Dependencies, Dependency, scene};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Frame {
@@ -151,31 +151,23 @@ impl Module for Mechanics {
         ),
     };
     fn compile(input: Input<'_>) -> Result<Model, Diagnostic> {
-        let Input {
-            source,
-            tokens,
-            header,
-            path,
-            overrides,
-            pose,
-        } = input;
-        if pose.is_some() && !header.assembly {
+        if input.pose.is_some() && !input.header.assembly {
             return Err(Diagnostic::new("pose requires an assembly"));
         }
         #[cfg(not(feature = "brep"))]
         {
-            let _ = (source, path);
-            parser::compile(tokens, &header, overrides)
+            let _ = (input.source, input.path);
+            parser::compile(input.tokens, &input.header, input.overrides)
         }
         #[cfg(feature = "brep")]
         {
-            if !header.assembly {
+            if !input.header.assembly {
                 // Keep the original exact prism writer and diagnostics for its grammar.
-                match parser::compile(tokens, &header, overrides) {
+                match parser::compile(input.tokens, &input.header, input.overrides) {
                     Ok(m) => return Ok(m),
-                    Err(e) if parser::prism_syntax(tokens) => return Err(e),
+                    Err(e) if parser::prism_syntax(input.tokens) => return Err(e),
                     Err(native) if native.message.starts_with("unsupported operation") => {
-                        return build(source, tokens, path, header, overrides, pose).map_err(|e| {
+                        return compiler::build(input).map_err(|e| {
                             if e.message.starts_with("unsupported solid operation") {
                                 native
                             } else {
@@ -186,7 +178,7 @@ impl Module for Mechanics {
                     _ => {}
                 }
             }
-            build(source, tokens, path, header, overrides, pose)
+            compiler::build(input)
         }
     }
 }

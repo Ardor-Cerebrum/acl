@@ -12,7 +12,7 @@ use std::{
 /// Row-major matrix acting on a column [x, y, z, 1]. Translation is in millimetres.
 pub type Transform = [[f64; 4]; 4];
 
-/// A snapshot. The static assets are shared across all snapshots from one session.
+/// A snapshot. The static assets are shared across poses of one parameter revision.
 #[derive(Debug, Serialize)]
 pub struct Scene {
     pub assets: Arc<Assets>,
@@ -38,13 +38,15 @@ impl Scene {
         self.assets
             .geometries
             .get(&self.assets.instances.get(path)?.geometry)
+            .map(Arc::as_ref)
     }
 
-    /// Compare any two poses of this session, including skipped frames and a reset to rest.
+    /// Compare poses and placement-only edits. Geometry or joint changes require a full scene.
     pub fn changes_since(&self, previous: &Self) -> Result<Delta<'_>> {
-        if !Arc::ptr_eq(&self.assets, &previous.assets) {
+        if !Arc::ptr_eq(&self.assets, &previous.assets) && !self.assets.compatible(&previous.assets)
+        {
             return Err(Diagnostic::new(
-                "different assembly session, send the full scene",
+                "different assembly assets, send the full scene",
             ));
         }
         Ok(Delta {
@@ -65,19 +67,19 @@ pub struct Assets {
     /// Keys are fully qualified leaf instance paths, including copy indices.
     pub instances: BTreeMap<String, Instance>,
     /// One unplaced mesh per source file and resolved parameter set.
-    pub geometries: BTreeMap<String, Mesh>,
+    pub geometries: BTreeMap<String, Arc<Mesh>>,
     /// Keys are qualified declaration names. Only independent joints can be driven.
     pub joints: BTreeMap<String, Joint>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct Source {
     pub file: String,
     pub line: usize,
     pub column: usize,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct Instance {
     pub geometry: String,
     /// The use statement in the containing assembly.
@@ -87,13 +89,13 @@ pub struct Instance {
 }
 
 /// A pair of actual frame paths. A single joint can place multiple copies.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct Connection {
     pub parent: String,
     pub child: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct Joint {
     pub kind: String,
     pub connections: Vec<Connection>,
@@ -134,6 +136,18 @@ pub struct Edge {
 }
 
 impl Assets {
+    fn compatible(&self, other: &Self) -> bool {
+        self.instances == other.instances
+            && self.joints == other.joints
+            && self.geometries.len() == other.geometries.len()
+            && self.geometries.iter().all(|(id, mesh)| {
+                other
+                    .geometries
+                    .get(id)
+                    .is_some_and(|old| Arc::ptr_eq(old, mesh))
+            })
+    }
+
     pub(in crate::mechanics::compiler) fn build(mechanism: &Mechanism) -> Result<Self> {
         let mut assets = Self::default();
         assets.collect(mechanism, "")?;
@@ -190,11 +204,7 @@ impl Assets {
             }
             let geometry = geometry_id(design);
             if let Entry::Vacant(entry) = self.geometries.entry(geometry.clone()) {
-                entry.insert(
-                    design
-                        .scene_mesh()
-                        .map_err(|e| e.in_file(design.file.as_ref()))?,
-                );
+                entry.insert(design.shared_mesh()?);
             }
             self.instances.insert(
                 path,
@@ -209,10 +219,24 @@ impl Assets {
     }
 }
 
+impl Design {
+    fn shared_mesh(&self) -> Result<Arc<Mesh>> {
+        if let Some(mesh) = self.mesh.get() {
+            return Ok(Arc::clone(mesh));
+        }
+        let mesh = Arc::new(
+            self.scene_mesh()
+                .map_err(|e| e.in_file(self.file.as_ref()))?,
+        );
+        self.mesh.set(Arc::clone(&mesh)).unwrap();
+        Ok(mesh)
+    }
+}
+
 // Names resolve to sibling files. Evaluated parameters also distinguish board envelopes.
 fn geometry_id(design: &Design) -> String {
     let mut id = design.file.clone();
-    for parameter in &design.params {
+    for parameter in design.parameters() {
         id.push_str(&format!(";{}={}", parameter.name, parameter.value));
     }
     id

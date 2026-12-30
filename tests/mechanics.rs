@@ -198,6 +198,104 @@ fn scene_reuses_local_meshes_and_sends_only_pose_changes() {
 }
 
 #[test]
+fn dimension_edits_reuse_siblings_and_preserve_the_last_checked_pose() {
+    let dir = tempfile::tempdir().unwrap();
+    for file in ["body.acl", "shuttle.part"] {
+        fs::copy(
+            Path::new("examples/slider").join(file),
+            dir.path().join(file),
+        )
+        .unwrap();
+    }
+    let path = dir.path().join("adjustable.asm");
+    // The shuttle still reads body.acl at its defaults, independently of the base.
+    let source = include_str!("../examples/slider/main.asm")
+        .replace(
+            r#"use base = part("body.acl")"#,
+            r#"param width = 60 mm in 40..90 mm
+               param gap = 1 mm in 0..3 mm
+               use base = part("body.acl", width: width)"#,
+        )
+        .replace("base.seat_z", "base.thickness + gap")
+        .replace("lift: 20 mm", "lift: width / 3");
+    fs::write(&path, &source).unwrap();
+    let mut session = AssemblySession::open(&path, &Overrides::new(), Some("raised")).unwrap();
+    let before = session.dependencies().clone();
+    let original = session.scene().unwrap();
+    let width = Overrides::from([("width".into(), 72.)]);
+    let clean = compile_file(&path, &width, Some("raised")).unwrap();
+    fs::write(dir.path().join("body.acl"), "broken on disk").unwrap();
+    session.set_parameters(&width).unwrap();
+    assert_eq!(session.step().unwrap(), clean.step().unwrap());
+    let resized = session.scene().unwrap();
+    assert_eq!(resized.transforms["slider"][2][3], 31.);
+    assert!(resized.changes_since(&original).is_err());
+    assert!(std::ptr::eq(
+        original.mesh("slider").unwrap(),
+        resized.mesh("slider").unwrap()
+    ));
+    assert!(!before["base"].same_definition(&session.dependencies()["base"]));
+    assert!(before["slider"].same_definition(&session.dependencies()["slider"]));
+    assert_eq!(
+        session.dependencies()["slider"].dependencies()["stock"].parameters()[0].value,
+        60.
+    );
+    session
+        .set_joints(&Overrides::from([("lift".into(), 0.25)]))
+        .unwrap();
+    let accepted = session.scene().unwrap();
+    let bytes = session.step().unwrap();
+    let bad = Overrides::from([("width".into(), 45.), ("gap".into(), 0.)]);
+    let err = session.set_parameters(&bad).unwrap_err();
+    assert_eq!(err.code, ardor_cad::ErrorCode::CheckFailed);
+    assert_eq!(session.step().unwrap(), bytes);
+    assert!(std::sync::Arc::ptr_eq(
+        &session.scene().unwrap().assets,
+        &accepted.assets
+    ));
+    let recovered = session
+        .set_parameters(&Overrides::from([("gap".into(), 2.)]))
+        .unwrap();
+    assert_eq!(recovered.size_mm, [72., 30., 13.25]);
+    assert_eq!(recovered.details.checks[0]["measured"], 2.25);
+    assert_eq!(session.scene().unwrap().transforms["slider"][2][3], 8.25);
+}
+
+#[test]
+fn an_explicit_default_can_split_and_rejoin_a_shared_mesh() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("body.acl"), BASE).unwrap();
+    let path = dir.path().join("pair.asm");
+    fs::write(
+        &path,
+        r#"acl 1 assembly "Pair" {
+        param width = 60 mm
+        use base = part("body.acl", width: width)
+        use spare = part("body.acl")
+        joint first = fixed(world, base.origin)
+        joint second = fixed(world, spare.origin, gap: 20 mm)
+    }"#,
+    )
+    .unwrap();
+    let mut session = AssemblySession::open(&path, &Overrides::new(), None).unwrap();
+    let original = session.scene().unwrap();
+    let spare = original.mesh("spare").unwrap();
+    for width in [72., 60., 45.] {
+        session
+            .set_parameters(&Overrides::from([("width".into(), width)]))
+            .unwrap();
+        let scene = session.scene().unwrap();
+        assert!(std::ptr::eq(spare, scene.mesh("spare").unwrap()));
+        assert_eq!(
+            std::ptr::eq(spare, scene.mesh("base").unwrap()),
+            width == 60.
+        );
+        let deps = session.dependencies();
+        assert_eq!(deps["base"].same_definition(&deps["spare"]), width == 60.);
+    }
+}
+
+#[test]
 fn copies_accept_their_reported_joint_paths_independently() {
     let dir = tempfile::tempdir().unwrap();
     for file in ["body.acl", "shuttle.part", "main.asm"] {
@@ -385,8 +483,14 @@ fn cross_version_imports_load_original_text_and_check_units() {
             .unwrap();
         assert_eq!(face.features, [feature]);
     }
-    fs::write(&entry, main.replace("3 cm", "30 deg")).unwrap();
-    assert!(compile_file(&entry, &Overrides::new(), None).is_err());
+    // The cached 3 cm slab must not make a second override of 30 degrees valid.
+    let mixed = main.replace(
+        "body =",
+        r#"use bad = part("pad.part", width: 30 deg) body ="#,
+    );
+    fs::write(&entry, mixed).unwrap();
+    let err = compile_file(&entry, &Overrides::new(), None).unwrap_err();
+    assert!(err.message.contains("incompatible units"), "{err}");
 
     let legacy = src
         .replace("partdown 3", "partdown 2")
@@ -696,4 +800,17 @@ fn board_and_chip_envelope_enforce_lid_clearance() {
     assert!(blocked.message.contains("0.2000 mm"));
     let open = at(3.2, Some("open")).unwrap();
     close(open.details.checks[0]["measured"].as_f64().unwrap(), 15.2);
+    let mut session = AssemblySession::open(path, &Overrides::new(), None).unwrap();
+    let original = session.scene().unwrap();
+    let height = |h| Overrides::from([("lid_height".into(), h)]);
+    assert_eq!(session.set_parameters(&height(3.2)).unwrap_err(), blocked);
+    session.set_parameters(&height(4.5)).unwrap();
+    let raised = session.scene().unwrap();
+    let delta = raised.changes_since(&original).unwrap();
+    assert_eq!(delta.transforms.len(), 1);
+    assert_eq!(delta.transforms["lid"][2][3], 4.5);
+    assert_eq!(delta.checks.unwrap()[0]["measured"], 1.5);
+    session.set_pose(Some("open")).unwrap();
+    session.set_parameters(&height(3.2)).unwrap();
+    assert_eq!(session.step().unwrap(), open.step().unwrap());
 }

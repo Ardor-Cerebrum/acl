@@ -51,6 +51,34 @@ cargo build --release --locked --no-default-features --target-dir target/simple
 - [Electronics](../src/electronics/) resolves components and nets, validates the circuit and planar layout, and serializes checked boards. The [electronics tests](../tests/electronics.rs) run independently with `cargo test --locked --no-default-features --features electronics --test electronics`.
 - The [export API](../src/export.rs) selects a representation and encodes it on request. The [CLI](../src/main.rs) handles arguments, strict mode, presentation and file creation. The [parameter sweep](../src/agent.rs) uses the same file compiler with one override at a time.
 
+## Edit parameters in a session
+
+Open a `DesignSession` for a part, board or assembly. Pass root parameter names to `set_parameters` using the same units as `--set`. Each batch preserves earlier explicit overrides. Defaults that depend on an edited value are recalculated. Use `check_parameters` to try a batch without committing it. This is how `acl sweep` tests each endpoint against the same starting design.
+
+For an interactive mechanism, `AssemblySession` also keeps joint positions. Editing dimensions recomputes a named pose or preserves manual drive values. An invalid parameter, placement, circuit or fit leaves the last accepted design and exports available. Reopen to read source changes.
+
+This example moves the XIAO module and reads the checked board from the same revision as the tray.
+
+```rust
+use ardor_cad::{Overrides, mechanics::AssemblySession};
+use std::path::Path;
+
+fn main() -> Result<(), ardor_cad::Diagnostic> {
+    let path = Path::new("examples/xiao/main.asm");
+    let mut session = AssemblySession::open(path, &Overrides::new(), None)?;
+    session.set_parameters(&Overrides::from([("shift".into(), 4.)]))?;
+    let parts = session.dependencies();
+    let board = &parts["pcb"];
+    assert!(board.same_definition(&parts["tray"].dependencies()["pcb"]));
+    let layout = board.board().unwrap().kicad();
+    let assembly = session.step()?;
+    assert!(layout.contains("(kicad_pcb") && assembly.starts_with("ISO-10303-21;"));
+    Ok(())
+}
+```
+
+With `brep`, follow `dependencies()` by declaration name at each level. Clone a `Dependency` handle before an edit to compare definitions with `same_definition`. The session evaluates the entry file on each changed batch, reuses matching imports and rebuilds affected definitions as whole parts, boards or subassemblies. The parent still runs its placement and clearance checks.
+
 ## Move an assembly from Rust
 
 With `brep` enabled, `AssemblySession` keeps the loaded part definitions and joint graph in memory. Run this example from the repository root.
@@ -80,11 +108,11 @@ For a child with a drive named `lift`, `use pair = assembly("main.asm", copies: 
 
 An out-of-range edit points to the joint declaration in its source file. An invalid named pose in the source points to the pose declaration. For nested errors, `import_chain` lists the files leading to the failing component.
 
-Each move solves the joints and runs the declared checks. The session can reuse a placed component and its measurements when every leaf has exactly the same world transform as in the last accepted pose. Inspect `state().details.diagnostics` before export. STEP and STL are generated on request. Reopen the session to pick up source edits or different dimensional overrides.
+Each move solves the joints and runs the declared checks. Between poses with fixed dimensions, the session can reuse a placed component and its measurements when every leaf has exactly the same world transform. Inspect `state().details.diagnostics` before export. STEP and STL are generated on request.
 
 ## Draw an assembly and update its pose
 
-`AssemblySession::scene()` returns an owned [scene](../src/mechanics/compiler/assembly/scene.rs). The first call tessellates each distinct part definition in its local coordinates. Later calls share the same assets. A renderer can keep the last snapshot it received and skip intermediate poses.
+`AssemblySession::scene()` returns an owned [scene](../src/mechanics/compiler/assembly/scene.rs). The first call tessellates each distinct part definition in its local coordinates. Later poses share the same assets. In Rust, `assets.geometries` stores `Arc<Mesh>` values so unchanged definitions can share meshes across parameter edits. The serialized layout is unchanged. Use `changes_since` for placement-only edits. Send a full scene when the meshes, instance declarations or joints change.
 
 ```rust
 use ardor_cad::{Overrides, mechanics::AssemblySession};
@@ -117,7 +145,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Crossing the boundary
 
-The [project loader](../src/mechanics/compiler/project.rs) resolves sibling files, detects cycles and caches default instances. Each sibling owns its header. A mechanical project can bind a validated board with `use pcb = board("carrier.acl", shift: shift)`. With `brep`, the board supplies an envelope, mounting holes, a frame and dimensions for connector openings. The [carrier and tray example](../examples/xiao/) demonstrates this interface. A wiring error blocks assembly construction. A successful fit check covers only the modelled geometry. See [board limitations](electronics.md).
+The [project loader](../src/mechanics/compiler/project.rs) resolves sibling files, detects cycles and shares definitions by file, kind and resolved overrides including units. Each sibling owns its header. A mechanical project can bind a validated board with `use pcb = board("carrier.acl", shift: shift)`. With `brep`, the board supplies an envelope, mounting holes, a frame and dimensions for connector openings. The [carrier and tray example](../examples/xiao/) demonstrates this interface. A wiring error blocks assembly construction. A successful fit check covers only the modelled geometry. See [board limitations](electronics.md).
 
 PartUp runs only when requested through [cargo xtask compare](../tools/src/compare.rs). The separate [Open Cascade reader](../tools/occt/) checks STEP files independently. Both run outside the compiler.
 

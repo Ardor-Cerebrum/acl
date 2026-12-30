@@ -8,6 +8,12 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
+pub(super) struct Motion<'a> {
+    pub pose: Option<&'a str>,
+    pub drives: Option<&'a Args>,
+}
+
+#[derive(Default)]
 pub(super) struct Plan {
     pub source: Option<std::path::PathBuf>,
     pub joints: Vec<Joint>,
@@ -482,8 +488,8 @@ impl Mechanism {
                 Diagnostic::new(format!("unknown pose '{name}'")).choices(self.plan.poses.keys())
             })
     }
-    pub fn build(&self, pose: Option<&str>) -> Result<(Geometry, Details)> {
-        let active = self.pose_args(pose)?;
+    pub fn build(&self, motion: Motion<'_>) -> Result<(Geometry, Details)> {
+        let active = self.pose_args(motion.pose)?;
         for (line, column, values) in self.plan.poses.values() {
             if let Err(mut err) = self.validate(values) {
                 // A broken default joint is independent of any named pose.
@@ -493,7 +499,7 @@ impl Mechanism {
                 return Err(err);
             }
         }
-        self.solve(&active, pose, None)
+        self.solve(motion.drives.unwrap_or(&active), motion.pose, None)
     }
     pub fn solve(
         &self,

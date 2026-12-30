@@ -1,16 +1,12 @@
 //! Reuse a resolved assembly while an editor or local client changes its pose.
 use super::{
-    Args, Details, Expr, Geometry, Overrides, Parameter, Result, Unit,
+    Args, Dependencies, Details, Expr, Geometry, Parameter, Result, Unit,
     assembly::Mechanism,
     scene::{Assets, Scene},
 };
-use crate::{Diagnostic, document};
+use crate::{Diagnostic, Overrides, session::Snapshot};
 use serde::Serialize;
-use std::{
-    cell::OnceCell,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{cell::OnceCell, path::Path, sync::Arc};
 
 /// The last successfully placed and checked pose. Dimensions are in millimetres.
 #[derive(Debug, Serialize)]
@@ -37,9 +33,9 @@ impl AssemblyState {
 }
 
 /// An in-memory snapshot of one multi-file assembly and its component definitions.
-/// Open a new session to load changed sources or change dimensional overrides.
+/// Reopen to read source edits. Use `set_parameters` for dimensional changes.
 pub struct AssemblySession {
-    path: PathBuf,
+    snapshot: Snapshot,
     title: String,
     parameters: Vec<Parameter>,
     mechanism: Mechanism,
@@ -51,26 +47,51 @@ pub struct AssemblySession {
 impl AssemblySession {
     /// Open at rest (`None`) or at a declared pose, without exporting a solid.
     pub fn open(path: &Path, overrides: &Overrides, pose: Option<&str>) -> Result<Self> {
-        document::read(path)
-            .and_then(|source| {
-                let (tokens, header) = document::parse(&source, overrides)?;
-                if !header.assembly {
-                    return Err(Diagnostic::new("expected a mechanical assembly"));
-                }
-                let design = super::load(&source, &tokens, Some(path), &header, overrides, pose)?;
-                let mechanism = design.mechanism.expect("assembly has a mechanism");
-                let active = mechanism.pose_args(pose)?;
-                Ok(Self {
-                    path: path.to_owned(),
-                    title: design.title,
-                    parameters: design.params,
-                    mechanism,
-                    active,
-                    state: AssemblyState::new(design.geometry, design.details)?,
-                    assets: OnceCell::new(),
-                })
-            })
-            .map_err(|e| e.in_file(path))
+        Self::from_snapshot(Snapshot::open(path, overrides)?, pose, None)
+    }
+
+    fn from_snapshot(
+        mut snapshot: Snapshot,
+        pose: Option<&str>,
+        drives: Option<&Args>,
+    ) -> Result<Self> {
+        let design = snapshot.evaluate(pose, |mut input| {
+            if !input.header.assembly {
+                return Err(Diagnostic::new("expected a mechanical assembly"));
+            }
+            super::load(&mut input, drives)
+        })?;
+        let mechanism = design.mechanism.expect("assembly has a mechanism");
+        let active = match drives {
+            Some(values) => values.clone(),
+            None => mechanism.pose_args(pose)?,
+        };
+        let state = AssemblyState::new(design.geometry, design.details)
+            .map_err(|e| e.in_file(&snapshot.path))?;
+        Ok(Self {
+            snapshot,
+            title: design.title,
+            parameters: design.params,
+            mechanism,
+            active,
+            state,
+            assets: OnceCell::new(),
+        })
+    }
+
+    pub fn dependencies(&self) -> &Dependencies {
+        &self.snapshot.project.roots
+    }
+
+    /// Edit root dimensions together. Re-evaluate the named pose or keep manual
+    /// drives, and commit only after the new geometry and all checks succeed.
+    pub fn set_parameters(&mut self, changes: &Overrides) -> Result<&AssemblyState> {
+        if let Some(next) = self.snapshot.edited(changes) {
+            let pose = self.state.details.pose.as_deref();
+            let manual = (pose.is_none() && !self.active.named.is_empty()).then_some(&self.active);
+            *self = Self::from_snapshot(next, pose, manual)?;
+        }
+        Ok(&self.state)
     }
 
     pub fn title(&self) -> &str {
@@ -91,8 +112,9 @@ impl AssemblySession {
         let assets = match self.assets.get() {
             Some(assets) => Arc::clone(assets),
             None => {
-                let assets =
-                    Arc::new(Assets::build(&self.mechanism).map_err(|e| e.in_file(&self.path))?);
+                let assets = Arc::new(
+                    Assets::build(&self.mechanism).map_err(|e| e.in_file(&self.snapshot.path))?,
+                );
                 self.assets.set(Arc::clone(&assets)).unwrap();
                 assets
             }
@@ -110,7 +132,7 @@ impl AssemblySession {
         let active = self
             .mechanism
             .pose_args(pose)
-            .map_err(|e| e.in_file(&self.path))?;
+            .map_err(|e| e.in_file(&self.snapshot.path))?;
         self.apply(active, pose)
     }
 
@@ -141,7 +163,7 @@ impl AssemblySession {
                 super::finish_diagnostics(&mut details);
                 AssemblyState::new(geometry, details)
             })
-            .map_err(|e| e.in_file(&self.path))?;
+            .map_err(|e| e.in_file(&self.snapshot.path))?;
         self.state = next;
         self.active = active;
         Ok(self.state())
@@ -152,7 +174,7 @@ impl AssemblySession {
         self.state
             .geometry
             .step(&self.title)
-            .map_err(|e| e.in_file(&self.path))
+            .map_err(|e| e.in_file(&self.snapshot.path))
     }
 
     /// Tessellate the last accepted pose on demand.
@@ -160,6 +182,6 @@ impl AssemblySession {
         self.state
             .geometry
             .stl(self.state.size_mm)
-            .map_err(|e| Diagnostic::export(e).in_file(&self.path))
+            .map_err(|e| Diagnostic::export(e).in_file(&self.snapshot.path))
     }
 }

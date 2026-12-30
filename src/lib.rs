@@ -14,6 +14,7 @@ mod lexer;
 pub mod mechanics;
 mod mesh;
 mod parser;
+mod session;
 mod step;
 
 use serde::Serialize;
@@ -24,6 +25,7 @@ pub use diagnostics::{Diagnostic, ErrorCode, Severity, Warning, WarningCode};
 pub use document::{DEFAULT_MODULE, Domain, MODULES, ModuleInfo, SourceHeader};
 pub use export::{Format, Inspection, PreparedExport};
 pub use mechanics::{Body as Solid, Details, Frame};
+pub use session::DesignSession;
 
 pub type Overrides = BTreeMap<String, f64>;
 

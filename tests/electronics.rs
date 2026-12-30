@@ -119,6 +119,20 @@ fn a_failed_check_never_writes_a_board_and_sweep_suggests_a_replayable_point() {
     assert_eq!(trial["value"], 20.0);
     let value = trial["verified_value"].as_f64().unwrap();
     assert!(value > 0. && value < 20.);
+    let mut board = ardor_cad::DesignSession::open(&input, &Overrides::new(), None).unwrap();
+    let shift = |x| Overrides::from([("shift".into(), x)]);
+    let last = board.design().export(ardor_cad::Format::KicadPcb).unwrap();
+    let err = board.set_parameters(&shift(20.)).unwrap_err();
+    assert_eq!(err.code, ardor_cad::ErrorCode::Layout);
+    assert_eq!(
+        board.design().export(ardor_cad::Format::KicadPcb).unwrap(),
+        last
+    );
+    board.set_parameters(&shift(value)).unwrap();
+    assert_ne!(
+        board.design().export(ardor_cad::Format::KicadPcb).unwrap(),
+        last
+    );
     assert!(
         run("check")
             .arg("--set")
@@ -144,12 +158,16 @@ fn a_failed_check_never_writes_a_board_and_sweep_suggests_a_replayable_point() {
 #[cfg(feature = "brep")]
 #[test]
 fn enclosure_uses_the_board_port_and_exported_dimensions() {
-    use ardor_cad::compile_file;
+    use ardor_cad::{Format, compile_file, mechanics::AssemblySession};
     use std::path::Path;
     let tray = Path::new("examples/xiao/tray.acl");
+    let main = Path::new("examples/xiao/main.asm");
+    let access = Path::new("examples/xiao/access.asm");
+    let mut product = AssemblySession::open(main, &Overrides::new(), None).unwrap();
+    let mut gauge = AssemblySession::open(access, &Overrides::new(), None).unwrap();
     let base = 56. * 42. * 14. - 52. * 38. * 12.5;
     let aperture = 11. * 5.5 - (4. - std::f64::consts::PI) * 0.8_f64.powi(2);
-    for shift in [-4., 0., 4.] {
+    for shift in [-4., 0., 4., -4.] {
         let vars = Overrides::from([("shift".into(), shift)]);
         let board = compile_design(PCB, &vars).unwrap();
         let output = board.prepare_export(ardor_cad::Format::Step).unwrap();
@@ -160,12 +178,34 @@ fn enclosure_uses_the_board_port_and_exported_dimensions() {
         assert!(output.encode().unwrap().starts_with(b"ISO-10303-21;"));
         let wall = compile_file(tray, &vars, None).unwrap();
         assert!((wall.solid.volume_mm3() - (base - 2. * aperture)).abs() < 1e-5);
-        let m = compile_file(Path::new("examples/xiao/main.asm"), &vars, None).unwrap();
+        let m = compile_file(main, &vars, None).unwrap();
         assert_eq!(m.solid.solids(), 2);
         assert_eq!(m.details.checks[0]["measured"], 0.5);
         assert!(m.details.checks.iter().all(|c| c["passed"] == true));
 
-        let fit = compile_file(Path::new("examples/xiao/access.asm"), &vars, None).unwrap();
+        let fit = compile_file(access, &vars, None).unwrap();
+        for (session, clean) in [(&mut product, &m), (&mut gauge, &fit)] {
+            let state = session.set_parameters(&vars).unwrap();
+            assert_eq!(state.details.checks, clean.details.checks);
+            assert_eq!(state.size_mm, clean.solid.size_mm());
+            assert_eq!(state.volume_mm3, clean.solid.volume_mm3());
+            assert_eq!(session.step().unwrap(), clean.step().unwrap());
+        }
+        let pcb = &product.dependencies()["pcb"];
+        assert!(pcb.same_definition(&product.dependencies()["tray"].dependencies()["pcb"]));
+        assert!(
+            gauge.dependencies()["plug"].dependencies()["pcb"]
+                .same_definition(&gauge.dependencies()["tray"].dependencies()["pcb"])
+        );
+        let live = pcb.board().unwrap();
+        assert_eq!(
+            live.kicad().as_bytes(),
+            board.export(Format::KicadPcb).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(live).unwrap(),
+            board.inspect().report()["board"]
+        );
         // The square gauge corner is 0.3 mm from both coordinates of the R0.8 arc centre.
         let expected = 0.8 - 0.3 * std::f64::consts::SQRT_2;
         let gap = fit.details.checks[0]["measured"].as_f64().unwrap();
