@@ -1,22 +1,25 @@
-# ACL 0.1 release and provenance
+# Release archives and source provenance
 
-Ardor's ACL code and documentation are covered by the [MIT License](../LICENSE). Third-party components, font data and fixtures retain their own terms. The repository is private and Cargo publication is disabled with `publish = false`.
+Ardor's ACL code, examples and documentation use the [MIT License](../LICENSE). Third-party components, font data and test fixtures retain their own terms. Download tagged builds from [GitHub Releases](https://github.com/Ardor-Cerebrum/acl/releases). The crate is built from source and is not published to crates.io.
 
-ACL implements its own grammar, expression evaluator, project loader, feature construction and assembly solver. Its original stock geometry and exporters also remain available. The V2 drilling jig example comes from Ardor's `artifact-service/cad/examples/plate.part.txt` at `3ee8c37ebafe00620704bbc51d786567aca9117f`. The ACL and V3 jigs adapt it for comparison. The repository excludes service code, cloud integrations, production data and compiled binaries.
+The [Partdown 2 drilling jig](../examples/jig-v2.part) is an Ardor design. The [ACL](../examples/jig.acl) and [Partdown 3](../examples/jig-v3.part) versions adapt it to compare the three input formats.
 
 ## Build a release archive
 
-Use Rust and Cargo on macOS arm64 or Linux x86_64. Run these commands at the root of a clean checkout.
+Use stable Rust on macOS arm64 or Linux x86_64. Start at the root of a clean checkout of the revision to ship. Remap local paths before compiling so that embedded source locations omit the builder's home and checkout directories.
 
 ```sh
-cargo build --release --locked
+CARGO_ENCODED_RUSTFLAGS="$(printf '%s\037%s\037%s' \
+  "--remap-path-prefix=$HOME=/home/build" \
+  "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" \
+  "--remap-path-prefix=$PWD=/acl")" cargo build --release --locked
 cargo xtask verify examples
 cargo xtask package
 ```
 
 The Rust packager builds a ZIP in `target/dist`, extracts it, exercises the shell installer in a temporary home and runs the agent skill against the packaged examples. It publishes the ZIP to the output directory only after a successful test. The optional `--out DIR` selects another destination. CI repeats this on Linux and tests the four feature combinations. See the [0.1 contract](acl-0.1.md).
 
-Keep binary archives and checksums in the private release. The repository contains references to external test inputs. The archive excludes those inputs. Verify the [documented limitations](compatibility.md) before using an export.
+CI keeps the Linux build for each successful pull request or push to `main` for seven days. For a release, verify both platform archives against the same tested commit on `main`. Match `acl --version` to the tag and attach both ZIPs and their SHA-256 checksums to the GitHub release. Keep existing tags fixed.
 
 ## Dependencies
 
@@ -29,12 +32,14 @@ Keep binary archives and checksums in the private release. The repository contai
 | serde | Serialization | MIT or Apache-2.0 |
 | serde_json | Reports and quoted strings | MIT or Apache-2.0 |
 
-Release archives include ACL's `LICENSE` at the root, SpringRep's licenses in `vendor/springrep/`, font terms in `docs/notices/` and Cargo dependency licenses in `notices/`. Before a public release, verify the fixture rights and notices for the exact distribution, including the Unicode data license in unicode-ident.
+Release archives include ACL's `LICENSE` at the root, SpringRep's licenses in `vendor/springrep/`, font terms in `docs/notices/` and Cargo dependency licenses in `notices/`, including the Unicode data license from `unicode-ident`.
 
 The full compiler builds the pinned [SpringRep sources and local patches](../vendor/springrep/UPSTREAM.md) from the checkout. The kernel keeps its upstream licenses. Open Cascade runs only in separate verification tools. [PartUp](https://github.com/pzfreo/partup) can be run externally for comparison. Its code, IR and assets are absent from the current ACL source tree and distribution. Historical previews used it as a dependency.
 
 The polygonal ASCII lettering in the full build derives from DejaVu Sans and DejaVu Sans Bold. [Font terms](notices/dejavu.txt) accompany the data. To regenerate both subsets use `cargo xtask font /path/to/ttf` with the two source fonts distributed with Matplotlib 3.11.2. The generator uses the Rust crate `ttf-parser`. Pass `--out DIR` to compare the results without replacing the committed outlines.
 
-The preview API uses `Model.solid.drilled_holes() -> Option<usize>` because a general solid has no reliable drill count. The prior `hole_count()` method is specific to prism stock.
+## Test models
 
-The manifests store source links, revisions and byte hashes. The public comparison designs stay outside the checkout. The kernel includes its own upstream unit-test fixtures and notices. Public access to a design does not grant a license to redistribute it. The sample comparisons use independent measurement of published geometry. Construction assumptions are documented per feature.
+The [comparison manifests](compatibility.md#original-files) record links, revisions and hashes. The external designs stay outside the checkout and the CLI archives.
+
+The source tree includes SpringRep's STEP test inputs from the [pinned upstream revision](../vendor/springrep/UPSTREAM.md). Keep its licenses and the notices alongside the files in `src/step/fixtures` and `tests/fixtures` when copying the kernel. The CLI archives omit these test inputs.

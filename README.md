@@ -82,18 +82,11 @@ assert_eq!(assembly.solid.solids(), 2);
 
 For either domain, use `compile_design` or `compile_design_file` and match on `Design::Mechanics` or `Design::Board`. The `compile` and `compile_file` functions above return a mechanical model.
 
-## Development
+## Contributing
 
-```sh
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-cargo test --locked --no-default-features
-cargo test --locked --no-default-features --features electronics
-cargo test --locked --no-default-features --features brep
-```
+Found a part that builds incorrectly? A small model, the command you ran and the dimension you expected make a useful [bug report](https://github.com/Ardor-Cerebrum/acl/issues/new/choose). See [Contributing](docs/CONTRIBUTING.md) for local checks and pull requests.
 
-See [module and build options](docs/modules.md), [file checks](docs/compatibility.md#reproduce-the-comparisons), [known warnings](docs/mechanics-audit.md) and [release packaging](docs/release.md). The compiler reads referenced sibling files. Limit CPU and memory externally when processing untrusted geometry.
+The compiler reads files referenced by the model. See the [security policy](docs/SECURITY.md) before running unfamiliar models or reporting a vulnerability.
 
 ## License
 
