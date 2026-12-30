@@ -4,6 +4,35 @@ Ardor's ACL code, examples and documentation use the [MIT License](../LICENSE). 
 
 The [Partdown 2 drilling jig](../examples/jig-v2.part) is an Ardor design. The [ACL](../examples/jig.acl) and [Partdown 3](../examples/jig-v3.part) versions adapt it to compare the three input formats.
 
+## Identify a build
+
+Each [CI run](https://github.com/Ardor-Cerebrum/acl/actions/workflows/ci.yml) keeps macOS arm64 and Linux x86_64 archives for seven days. Extract the artifact for your platform, verify the ZIP against its `.sha256` file with `shasum -a 256 -c *.sha256`, then extract the ZIP.
+
+- A pull request build such as `0.2.0-pr.42+gabcdef012345` identifies the PR and its head commit.
+- A push to `main` produces a build such as `0.2.0-dev.57+gabcdef012345` with the workflow run number and commit.
+- Local builds use the Cargo package version by default. To reproduce a CI build from a full checkout with tags, run `ACL_BUILD_VERSION="$(cargo xtask release --build pr.42)" cargo build --release --locked`.
+
+`acl --version`, `acl --version --json` and the ZIP name report the same compiler version. The language header stays `acl 1`.
+
+## Prepare a release
+
+Run `cargo xtask release` from an up-to-date `main` to preview the next version and notes without editing files. The proposal considers compiler, dependency, model, skill and installer changes since the last reachable stable tag. Changes only to documentation, tests or CI do not warrant a compiler release.
+
+Before 1.0, `feat:` and breaking changes bump the minor version. Other changes bump the patch. Scoped subjects such as `feat(scene):`, a `!` before the colon and a `BREAKING CHANGE:` footer are recognized. Review the proposal and choose the actual version when the milestone is ready.
+
+For example, to prepare 0.2.0 from a clean checkout, use
+
+```sh
+git switch -c release/v0.2.0
+cargo xtask release --prepare 0.2.0
+```
+
+Edit `docs/releases/v0.2.0.md` for users. Commit it with `Cargo.toml` and `Cargo.lock` and open a pull request against `main`. The preparation command runs locally and creates no tag.
+
+After merging the release PR, run **Actions → Rust → Run workflow** on `main`. Enter the reviewed tag, for example `v0.2.0`. Leave **Publish** off for a dry run. Check both native archives, then run again with **Publish** enabled on the same revision. Every run tests the selected revision and checks the tag against the compiler version, notes and archives.
+
+Publication creates a tag only if it is missing. A tag at a different commit stops the run. Retrying a published version at the same commit leaves its files intact. If an upload left a draft, inspect it before retrying.
+
 ## Build a release archive
 
 Use stable Rust on macOS arm64 or Linux x86_64. Start at the root of a clean checkout of the revision to ship. Remap local paths before compiling so that embedded source locations omit the builder's home and checkout directories.
@@ -18,8 +47,6 @@ cargo xtask package
 ```
 
 The Rust packager builds a ZIP in `target/dist`, extracts it, exercises the shell installer in a temporary home and runs the agent skill against the packaged examples. It publishes the ZIP to the output directory only after a successful test. The optional `--out DIR` selects another destination. CI repeats this on Linux and tests the four feature combinations. See the [0.1 contract](acl-0.1.md).
-
-CI keeps the Linux build for each successful pull request or push to `main` for seven days. For a release, verify both platform archives against the same tested commit on `main`. Match `acl --version` to the tag and attach both ZIPs and their SHA-256 checksums to the GitHub release. Keep existing tags fixed.
 
 ## Dependencies
 

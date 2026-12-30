@@ -190,7 +190,8 @@ fn smoke(bundle: &Path) -> Result<()> {
 
 pub fn run(acl: &Path, out: &Path) -> Result<()> {
     let version = json_output(Command::new(acl).args(["--version", "--json"]))?;
-    let version = version["version"].as_str().context("missing CLI version")?;
+    let version =
+        semver::Version::parse(version["version"].as_str().context("missing CLI version")?)?;
     let arch = match (consts::OS, consts::ARCH) {
         ("macos", "aarch64") => "arm64",
         (_, arch) => arch,

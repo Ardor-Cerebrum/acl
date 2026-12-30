@@ -6,6 +6,7 @@ mod compare;
 mod font;
 mod mesh;
 mod package;
+mod release;
 mod verify;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -36,6 +37,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Task {
+    /// Preview a release, prepare a review branch, or identify a development build.
+    Release {
+        /// Write the selected stable version and draft notes in a clean worktree.
+        #[arg(long)]
+        prepare: Option<semver::Version>,
+        /// Print a prerelease version for this checkout, e.g. --build pr.42.
+        #[arg(long, conflicts_with = "prepare")]
+        build: Option<semver::Prerelease>,
+    },
     /// Build a native ZIP and test the installed CLI and agent skill.
     Package {
         #[arg(long)]
@@ -72,6 +82,7 @@ fn main() -> Result<()> {
             .context("build ACL with cargo build --release --locked or pass --acl")
     };
     match cli.task {
+        Task::Release { prepare, build } => release::run(prepare, build),
         Task::Package { out } => {
             package::run(&compiler()?, &out.unwrap_or_else(|| target.join("dist")))
         }

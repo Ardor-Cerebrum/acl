@@ -43,6 +43,16 @@ fn guide_example(module: &str) -> String {
 
 #[test]
 fn info_is_machine_readable() {
+    let version = json(acl().arg("--version")).unwrap();
+    let version = version["version"].as_str().unwrap();
+    assert_eq!(
+        version,
+        option_env!("ACL_BUILD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(
+        acl().arg("--version").output().unwrap().stdout,
+        format!("acl {version}\n").as_bytes()
+    );
     let report = json(acl().arg("modules")).unwrap();
     let modules = report["modules"].as_array().unwrap();
     assert_eq!(
