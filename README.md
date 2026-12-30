@@ -4,9 +4,11 @@ ACL describes physical designs as text. **Mechanics** builds parametric parts an
 
 ACL parses and evaluates designs directly. It owns the units, parameters, features, assembly constraints and checks. The full compiler uses a pinned [SpringRep fork](vendor/springrep/UPSTREAM.md) for solid geometry. A smaller build supports [stock parts](docs/language.md#original-stock-grammar) with ACL's own geometry and exporters.
 
-## Install ACL 0.1 Alpha
+## Install ACL 0.1.0
 
-The [0.1 contract](docs/acl-0.1.md) covers the language header, linked modules, CLI and diagnostics. Choose the private archive for macOS arm64 or Linux x86_64. Extract it into an empty directory. Run `./bin/acl --version` there, or install for the current user.
+Download [ACL 0.1.0](https://github.com/Ardor-Cerebrum/acl/releases/tag/v0.1.0) for macOS arm64 or Linux x86_64. Extract the ZIP into an empty directory and run `./bin/acl --version`. You can try the compiler directly in that directory. The [0.1 contract](docs/acl-0.1.md) covers commands and diagnostics.
+
+For a per-user installation with the agent skill, run the following from the extracted directory.
 
 ```sh
 sh install.sh --skill
@@ -139,7 +141,7 @@ The [domain boundaries](docs/modules.md) separate the document header and diagno
 
 For the stock subset, run `cargo build --locked --release --no-default-features --target-dir target/stock`. This build omits SpringRep, general features and assemblies. Test it with `target/stock/release/acl info examples/jig.acl`.
 
-The [file checker](tools/verify.py) reopens STEP in Open Cascade and compares individual assembly solids when a reference is available. The [project checker](tools/projects.py) adds 389 pinned inputs to the original 111, including 94 independent pilot cases. The [comparison tool](tools/compare.py) runs a separate PartUp executable when requested. These are optional development tools. See the [file results and reproduction commands](docs/compatibility.md) and [warning audit](docs/mechanics-audit.md).
+Run `cargo xtask verify examples` to export each example in STEP and STL and check signed mesh volume. Run `cargo xtask package` to build and test the native ZIP. These [Rust tools](tools/) have their own dependency graph. The optional independent STEP reader and PartUp comparison are described in the [file results and reproduction commands](docs/compatibility.md). See also the [warning audit](docs/mechanics-audit.md).
 
 ## License
 

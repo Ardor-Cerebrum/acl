@@ -92,10 +92,10 @@ The four local failures reproduce in both exports. Each alternative below passed
 | `p6/cover.part.txt` | `usb_h=25` | The opening reaches 36.5 mm, past the 30.4 mm top. | 16.5 | 19.375 |
 | `p6/cover.part.txt` | `usb_tall=14` | The 0.6 mm chamfer has only 0.4 mm of material. | 10 | 13.375 |
 
-The [variant check](../tools/variants.py) reads STEP with Open Cascade and checks signed STL volume for nine cases below. It runs separately from the 500 defaults. It needs the same Python environment as the [other comparisons](#reproduce-the-comparisons).
+The [variant check](../tools/src/cases.rs) reads STEP with Open Cascade and checks signed STL volume for the nine cases below. It runs separately from the 500 defaults. Build the [independent reader](#reproduce-the-comparisons) first.
 
 ```sh
-python3 tools/variants.py work/variants --fetch --report work/variants.json
+cargo xtask verify variants ../variants --fetch --reader tools/occt/target/release/acl-read-step --report ../variants.json
 ```
 
 - The tail with `wide=8` and `wide=14` bounds each inside round by the supporting planes and adjusts the chamfer setback. The rear band with `inner_r=94` continues a cubic past the stock, clips the long round and stops two vertical rounds 0.001 mm before the upper transition. Each builds one solid. These three cases have no matching author export. Square terminations remain visible and warn.
@@ -104,7 +104,7 @@ python3 tools/variants.py work/variants --fetch --report work/variants.json
 
 ### Imported meshes
 
-The [Okey-Dokey project](https://github.com/zephyr-m/okey-dokey/tree/b8c94ac04f16179ad76c71ece99dbbd254e9a480) supplies both source assets and printable STL. The [witness checker](../tools/mesh_witnesses.py) confirms a crossing in each of 12 unmodified input meshes using integer arithmetic on binary32 coordinates. The [witness list](../tools/mesh-crossings.json) pins the hashes and triangle indices. No reference meshes enter compilation.
+The [Okey-Dokey project](https://github.com/zephyr-m/okey-dokey/tree/b8c94ac04f16179ad76c71ece99dbbd254e9a480) supplies both source assets and printable STL. The [witness checker](../tools/src/mesh.rs) confirms a crossing in each of 12 unmodified input meshes using integer arithmetic on binary32 coordinates. The [witness list](../tools/mesh-crossings.json) pins the hashes and triangle indices. No reference meshes enter compilation.
 
 All 12 parts and their parent now export with a [bounded local repair](language.md). Each repair emits a warning inherited by the assembly. The visor also uses a closed periodic spline for an offset and a Boolean clip. The largest difference between an exported part and its published STL was under 0.003% in signed volume and 0.001 mm in axis lengths. The author's right eye and sole still have crossings in the published STL. Matching global measurements does not establish surface identity.
 
@@ -116,7 +116,7 @@ Compared with the [published assembly STL](https://github.com/zephyr-m/okey-doke
 
 The ACL compiler reads the original source. Its release graph contains no PartUp or partup-ir. The only general solid library is the [in-tree SpringRep fork](../vendor/springrep/UPSTREAM.md). Both engines use related geometry code, so agreement between compilers is weaker evidence than a published model.
 
-The [comparison tool](../tools/compare.py) ran the same 111 sources through the standalone [PartUp 0.2.23](https://github.com/pzfreo/partup/tree/0d8466183a38f47b843cf4bdbf0cc2756500c130) executable. It stages identical bytes for both programs with the trailing `.txt` removed from filenames. The tool checks reported solid counts, extents and volumes with the STEP tolerances above.
+The [comparison tool](../tools/src/compare.rs) ran the same 111 sources through the standalone [PartUp 0.2.23](https://github.com/pzfreo/partup/tree/0d8466183a38f47b843cf4bdbf0cc2756500c130) executable. It stages identical bytes for both programs with the trailing `.txt` removed from filenames. The tool checks reported solid counts, extents and volumes with the STEP tolerances above.
 
 | Outcome at default settings | Files |
 | --- | ---: |
@@ -130,7 +130,6 @@ The nine ACL-only builds were the gauge assembly, phone cover and assembly, vari
 
 For [lock_cam](https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/lock_cam.part.txt), ACL's flat-ended stroke gives 1,554.44 mm³ and PartUp gives 1,712.50 mm³. The [publisher's STEP](https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/step/13-came-da-trava.step) measures 1,554.44 mm³.
 
-Before the current kernel and frame changes, all 110 successful default builds and the alternate gauge pose matched the [previous ACL executable](https://github.com/Ardor-Cerebrum/acl/commit/2c84eb84a7096dc19e8f9b998c34ec3d1f6f09c6) on geometry and published frames. The frame comparison uses a Euclidean tolerance of 0.00001 on origins in mm and on unit X and Z vectors. Both versions refused to build the gauge at rest. This previous build already used the native ACL compiler.
 
 ## Supported paths and limits
 
@@ -150,51 +149,38 @@ Before the current kernel and frame changes, all 110 successful default builds a
 
 ## Reproduce the comparisons
 
-Build the Rust CLI, then use Python 3.12 and the optional Open Cascade binding in an isolated environment. Downloaded models stay in the chosen directories outside the checkout. The test tool verifies SHA-256 before evaluation. Omit `--fetch` to rerun offline.
+Run Rust and Cargo at the repository root. The CLI and local checks run without a CAD installation. The first `--fetch` needs curl and a network connection. It downloads missing inputs only. The tools verify pinned hashes before evaluation. Omit `--fetch` to rerun offline and choose a new filename for each report.
 
 ```sh
 cargo build --release --locked
-python3 tools/verify.py examples --examples
-python3 tools/verify.py examples --examples --format stl
-python3 -m venv ../acl-check
-../acl-check/bin/python -m pip install cadquery-ocp-novtk==8.0.1.2
-../acl-check/bin/python tools/verify.py ../cases --fetch --references ../references --report ../step.json
-../acl-check/bin/python tools/verify.py ../cases --format stl --report ../stl.json
-target/release/acl info ../cases/p0/main.asm.txt --pose apart --json
+cargo xtask verify examples
+cargo xtask verify original ../cases --fetch --report ../original-exports.json
+cargo xtask verify projects ../projects --fetch --report ../project-exports.json
+cargo xtask witnesses ../projects
 ```
 
-The complete comparison returns a nonzero status while any default build or comparison fails. Inspect the JSON even on failure. The standalone camera mismatch remains visible. Use `--group extended` for a focused spring and stud run. The Rust suite runs without fetching any external design files.
+Each run checks both STEP and STL by default. Use `--info` for metadata only, `--case 3/ekor.part` to limit the projects run to one source, or `--acl path/to/acl` to check a different compiler. The project numbers in the table work as repeatable `--group` arguments.
 
+### Independent STEP measurements
 
-### Additional project checks
+The optional [reader](../tools/occt) uses Open Cascade 8.0.1 through a small C++ binding. It requires a C++17 compiler and an Open Cascade installation with headers in `include/opencascade` and shared libraries in `lib`. Set `OCCT_PREFIX` to that installation and make the libraries available to the system loader. With Cargo's default target directories, run the following commands.
 
 ```sh
-python3 tools/projects.py ../projects --fetch --report ../info.json
-python3 tools/projects.py ../projects --mode exports --report ../exports.json
-python3 tools/mesh_witnesses.py ../projects
-../acl-check/bin/python tools/projects.py ../projects --mode readback --group 1 --group 2 --group 8 --report ../controls.json
-../acl-check/bin/python tools/projects.py ../projects --mode readback --integration gauss --group 3 --group 4 --group 5 --group 6 --group 7 --report ../assemblies-and-parts.json
-../acl-check/bin/python tools/projects.py ../projects --mode readback --integration gauss --group 0 --report ../meshes.json
-../acl-check/bin/python tools/projects.py ../projects --mode readback --integration gauss --group 9 --group 10 --group 11 --report ../pneumatics-and-gripper.json
+cargo build --locked --release --manifest-path tools/occt/Cargo.toml
+reader=tools/occt/target/release/acl-read-step
+cargo xtask verify original ../cases --fetch --reader "$reader" --references ../references --report ../original-step.json
+cargo xtask verify projects ../projects --reader "$reader" --report ../project-step.json
+cargo xtask verify variants ../variants --fetch --reader "$reader" --report ../variants.json
 ```
 
-The group numbers match the table. Full group 0 STEP readback requires enough disk and memory for the complete assembly. Its two additional poses can be exported with `--pose drawing` and `--pose travelling`. Each report retains the diagnostics. Use `--case 3/ekor.part` to select one source with its sibling assets or `--acl path/to/acl` to test a different build. The tool verifies all input hashes before evaluation.
+The original suite writes its report and exits with a failure for the standalone camera discrepancy described above. The project suite also checks the published STEP and numerical controls. Group 0 includes a large robot assembly. Allow extra memory and disk space for that run.
 
-The optional `--integration gauss` selects adaptive Gauss integration for expensive trimmed surfaces. The default uses Gauss–Kronrod with knot subdivision. Both request 1e-7 relative error and apply the same readback thresholds. Use the default for group 8. Adaptive Gauss alone misestimated the short shelf leg by 112 mm³ and the entire shelf by about 19,078 mm³. Knot subdivision resolved the discrepancy against the compiler and both published legs.
+The reader uses Gauss–Kronrod integration with knot subdivision for the original suite and project groups 1, 2 and 8. Other project groups and the nine variants use adaptive Gauss integration. Both request a relative error of 1e-7. The short shelf leg in group 8 needs knot subdivision for accurate volume.
 
-### Optional compiler comparisons
+### Optional compiler comparison
 
-Build the external tools separately in fresh directories. The reference executables and models stay outside the ACL tree.
+Use a separately built [PartUp 0.2.23](https://github.com/pzfreo/partup/tree/0d8466183a38f47b843cf4bdbf0cc2756500c130) executable. The compiler comparison reports differences, rejected inputs and tool failures separately. Any discrepancy gives a nonzero exit status.
 
 ```sh
-git clone https://github.com/pzfreo/partup.git ../reference-partup
-git -C ../reference-partup checkout --detach 0d8466183a38f47b843cf4bdbf0cc2756500c130
-cargo build --release --locked --no-default-features --bin partup --manifest-path ../reference-partup/Cargo.toml
-python3 tools/compare.py ../cases --partup ../reference-partup/target/release/partup --report ../partup.json
-
-git worktree add --detach ../reference-acl 2c84eb84a7096dc19e8f9b998c34ec3d1f6f09c6
-cargo build --release --locked --manifest-path ../reference-acl/Cargo.toml
-python3 tools/compare.py ../cases --legacy ../reference-acl/target/release/acl --report ../legacy.json
+cargo xtask compare ../cases --partup ../reference-partup/target/release/partup --report ../partup.json
 ```
-
-The legacy command needs a checkout with that commit in its history. Both comparisons exit with a nonzero status for any difference, tool error or rejection. A shared rejection is recorded separately from a geometric match.

@@ -1,6 +1,6 @@
-# ACL 0.1 Alpha
+# ACL 0.1
 
-The compiler version is `0.1.0-alpha.1`. Keep the language header `acl 1`. During the alpha, pin the compiler version for repeatable work. The following contract covers local files and the CLI. The Rust API and internal geometry representation can change.
+The compiler version is `0.1.0`. Keep the language header `acl 1`. Pin the compiler version for repeatable work. The following contract covers local files and the CLI. The Rust API and internal geometry representation can change.
 
 ## Documents and modules
 

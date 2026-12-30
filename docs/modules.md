@@ -21,7 +21,7 @@ An ACL 1 file starts with a version, an optional module selector and one named d
 
 The [project loader](../src/mechanics/compiler/project.rs) resolves sibling files, detects cycles and caches default instances. Each sibling owns its header. A mechanical project can bind a validated board with `use pcb = board("carrier.acl", shift: shift)`. With `brep`, the board supplies an envelope, mounting holes, a frame and dimensions for connector openings. The [carrier and tray example](../examples/xiao/) demonstrates this interface. A wiring error blocks assembly construction. A successful fit check covers only the modelled geometry. See [board limitations](electronics.md).
 
-PartUp runs only as an external reference when explicitly requested through [tools/compare.py](../tools/compare.py). Open Cascade is used for independent STEP checks. Neither is linked into ACL.
+PartUp runs only when requested through [cargo xtask compare](../tools/src/compare.rs). The separate [Open Cascade reader](../tools/occt/) checks STEP files independently. Both run outside the compiler.
 
 ## Future domains
 
