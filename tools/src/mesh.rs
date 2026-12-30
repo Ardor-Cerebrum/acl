@@ -16,13 +16,14 @@ pub fn volume(path: &Path) -> Result<f64> {
             .context("missing STL header")?
             .try_into()?,
     ) as usize;
+    let (faces, remainder) = bytes[84..].as_chunks::<50>();
     ensure!(
-        count > 0 && bytes.len() == 84 + count * 50,
+        count > 0 && faces.len() == count && remainder.is_empty(),
         "invalid binary STL length"
     );
     // Sum signed tetrahedra with compensation for nearly cancelling triangles.
     let (mut sum, mut correction) = (0.0, 0.0);
-    for face in bytes[84..].chunks_exact(50) {
+    for face in faces {
         let [x, y, z] = point(&face[12..]).map(f64::from);
         let [a, b, c] = point(&face[24..]).map(f64::from);
         let [i, j, k] = point(&face[36..]).map(f64::from);
