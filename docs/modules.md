@@ -4,10 +4,21 @@ An ACL 1 file starts with a version, an optional module selector and one named d
 
 | Cargo features | Design kinds | Output |
 | --- | --- | --- |
-| None | Stock mechanical `part` | STEP and STL with ACL's analytic writers |
-| `brep` | Mechanical `part` and `assembly` | STEP and STL with SpringRep |
-| `electronics` | Stock mechanical `part` and electronic `board` | Stock exports and KiCad or JSON for boards |
+| None | Simple mechanical `part` | STEP and STL with ACL's analytic writers |
+| `brep` | Mechanical `part` and `assembly` | STEP and STL, including general solids and assemblies with SpringRep |
+| `electronics` | Simple mechanical `part` and electronic `board` | Simple part exports and KiCad or JSON for boards |
 | Both (default) | `part`, `assembly`, `board` | All of the above, plus 3D board envelopes and board imports |
+
+## Simple mechanical parts
+
+ACL can build a centred rectangle or circle extruded to a constant thickness, with optional through holes. For these [simple profiles](language.md#original-stock-grammar), the default compiler checks hole placement, counts the holes and calculates volume directly from the profile. It writes STEP and STL without constructing a SpringRep solid. General features and assemblies use the [SpringRep fork](../vendor/springrep/UPSTREAM.md).
+
+To build only the simple part compiler from a source checkout, use a separate target directory so the full CLI stays available.
+
+```sh
+cargo build --release --locked --no-default-features --target-dir target/simple
+./target/simple/release/acl info examples/jig.acl
+```
 
 ## Implementation
 
