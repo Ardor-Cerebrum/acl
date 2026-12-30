@@ -355,6 +355,31 @@ pub(super) struct Part {
     solid: Option<Brep>,
 }
 impl Part {
+    fn rotation_axis(&self, about: &Expr) -> Result<Plane> {
+        match about {
+            Expr::Name(axis) if axis == "x" => axes("yz", 0.),
+            Expr::Name(axis) if axis == "y" => axes("back", 0.),
+            Expr::Name(axis) if axis == "z" => Ok(Plane::WORLD),
+            _ => self.plane(about),
+        }
+    }
+    fn rotations(&self, a: &Args) -> Result<impl ExactSizeIterator<Item = Transform> + use<>> {
+        a.validate(1..=1, &["about", "count"])?;
+        let axis = self.rotation_axis(a.get("about")?)?;
+        let n = a.get("count")?.count()?;
+        Ok((0..n).map(move |i| {
+            Transform::rotation(
+                axis.origin,
+                axis.z,
+                std::f64::consts::TAU * i as f64 / n as f64,
+            )
+        }))
+    }
+    pub fn spin_frames(&self, a: &Args) -> Result<Vec<Frame>> {
+        let rotations = self.rotations(a)?;
+        let source = self.plane(&a.pos[0])?;
+        Ok(rotations.map(|t| source.transformed(&t).into()).collect())
+    }
     fn plane(&self, e: &Expr) -> Result<Plane> {
         if let Expr::Name(id) = e {
             if let Some(f) = self.frames.get(id) {

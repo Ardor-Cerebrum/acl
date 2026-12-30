@@ -1,6 +1,6 @@
 //! Paths are computed from evaluated dimensions. They can be parameterized
 //! just like the rest of the feature tree.
-use super::{Args, Brep, Diagnostic, Expr, Plane, Result, Sketch, Vec2, Vec3, vector};
+use super::{Args, Brep, Diagnostic, Expr, Part, Plane, Result, Sketch, Vec2, Vec3, vector};
 use crate::{Warning, WarningCode};
 use springrep::{
     geom::{BSpline, Curve},
@@ -29,25 +29,29 @@ pub(super) fn turns(v: f64) -> Result<f64> {
     }
     Ok(v * TAU)
 }
-pub(super) fn screw(id: &str, sketch: &Sketch, e: &Expr) -> Result<Brep> {
-    let ("helix", a) = e.call()? else {
-        return Err(Diagnostic::new("expected a helix"));
-    };
-    a.validate(0..=0, &["pitch", "turns", "about", "hand"])?;
-    let [p] = sketch.profiles.as_slice() else {
-        return Err(Diagnostic::new("expected one helical cutter"));
-    };
-    if a.word("about", "z")? != "z" {
-        return Err(Diagnostic::new("only Z-axis helical cuts are supported"));
+impl Part {
+    pub(super) fn screw(&self, id: &str, sketch: &Sketch, e: &Expr) -> Result<Brep> {
+        let ("helix", a) = e.call()? else {
+            return Err(Diagnostic::new("expected a helix"));
+        };
+        a.validate(0..=0, &["pitch", "turns", "about", "hand"])?;
+        let [p] = sketch.profiles.as_slice() else {
+            return Err(Diagnostic::new("expected one helical cutter"));
+        };
+        let mut h = helix(a.get("pitch")?.positive()?, hand(a)?);
+        if let Some(about) = a.opt("about") {
+            let frame = self.rotation_axis(about)?;
+            h.origin = frame.origin;
+            h.axis = frame.z;
+        }
+        Ok(sweep::helix(
+            p,
+            &sketch.plane,
+            &h,
+            turns(a.get("turns")?.scalar()?)?,
+            id,
+        )?)
     }
-    let h = helix(a.get("pitch")?.positive()?, hand(a)?);
-    Ok(sweep::helix(
-        p,
-        &sketch.plane,
-        &h,
-        turns(a.get("turns")?.scalar()?)?,
-        id,
-    )?)
 }
 // Free tube ends have zero second derivative. Chord length sets the
 // parameter scale, so adding a long span need not tilt a distant port.

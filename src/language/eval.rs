@@ -132,7 +132,10 @@ impl Args {
         }
     }
     pub fn expand(&self, scope: &Scope, budget: &mut usize, depth: usize) -> Result<Self> {
-        let mut out = Args::default();
+        let mut out = Args {
+            partdown2: self.partdown2,
+            ..Args::default()
+        };
         for v in &self.pos {
             out.pos.push(expand(v, scope, budget, depth + 1)?)
         }
@@ -152,14 +155,14 @@ fn calculate(op: &str, left: &Expr, right: &Expr) -> Result<Expr> {
     if op == "/" && b == 0. {
         return Err(Diagnostic::new("division by zero"));
     }
+    let same_dimension = u == v || (l_bare && v == Length) || (r_bare && u == Length);
+    let common = if u == Scalar { v } else { u };
     let (n, unit) = match op {
-        "+" | "-" if (l_bare && v == Length) || (r_bare && u == Length) => {
-            (if op == "+" { a + b } else { a - b }, Length)
+        "+" | "-" if same_dimension || (a == 0. && u == Scalar) || (b == 0. && v == Scalar) => {
+            (if op == "+" { a + b } else { a - b }, common)
         }
-        "+" | "-" if u == v || (a == 0. && u == Scalar) || (b == 0. && v == Scalar) => (
-            if op == "+" { a + b } else { a - b },
-            if u == Scalar { v } else { u },
-        ),
+        "min" if same_dimension => (a.min(b), common),
+        "max" if same_dimension => (a.max(b), common),
         "*" if u == Scalar => (a * b, v),
         "*" if v == Scalar => (a * b, u),
         "*" if u == Length && v == Length => (a * b, Area),
@@ -242,18 +245,22 @@ fn math(name: &str, a: Args) -> Result<Expr> {
                 },
             )
         }
-        "abs" | "min" | "max" => {
-            let count = if name == "abs" { 1 } else { 2 };
-            a.validate(count..=count, &[])?;
-            let (v, u) = a.pos[0].number()?;
-            finite(
-                match name {
-                    "min" => v.min(a.pos[1].value(u)?),
-                    "max" => v.max(a.pos[1].value(u)?),
-                    _ => v.abs(),
-                },
-                u,
-            )
+        "abs" => {
+            a.validate(1..=1, &[])?;
+            let Expr::Num(n, unit) = a.pos[0] else {
+                return Err(Diagnostic::new("abs expects a number"));
+            };
+            finite(n.abs(), unit)
+        }
+        "min" | "max" => {
+            a.validate(2..=2, &[])?;
+            if a.partdown2 {
+                return calculate(name, &a.pos[0], &a.pos[1]);
+            }
+            // ACL 1 and Partdown 3 take the second argument in the first's unit.
+            let (x, u) = a.pos[0].number()?;
+            let y = a.pos[1].value(u)?;
+            finite(if name == "min" { x.min(y) } else { x.max(y) }, u)
         }
         _ => Ok(Expr::Call(name.into(), a)),
     }

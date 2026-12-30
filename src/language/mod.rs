@@ -57,6 +57,8 @@ pub(crate) enum Expr {
 pub(crate) struct Args {
     pub pos: Vec<Expr>,
     pub named: BTreeMap<String, Expr>,
+    // Calls keep their source dialect when expanded in an importing file.
+    partdown2: bool,
 }
 impl Args {
     pub fn validate(&self, count: std::ops::RangeInclusive<usize>, keys: &[&str]) -> Result<()> {
@@ -170,7 +172,10 @@ impl<'a> Parser<'a> {
         }
     }
     fn args(&mut self, end: &str, depth: usize) -> Result<Args> {
-        let mut a = Args::default();
+        let mut a = Args {
+            partdown2: self.literal == Unit::Bare,
+            ..Args::default()
+        };
         while !self.eat(end) {
             let t = self.current();
             if self.tokens.get(self.i + 1).is_some_and(|n| n.text == ":") {

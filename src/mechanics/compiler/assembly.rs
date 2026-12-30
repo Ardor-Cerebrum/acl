@@ -636,7 +636,7 @@ impl Mechanism {
                 2..=2,
                 match kind {
                     "pin_slot" => &["same_way"],
-                    "pinched" => &["by"],
+                    "pinched" | "pressed" => &["by"],
                     "threaded" => &["pitch", "min_engagement"],
                     _ => &[],
                 },
@@ -655,7 +655,7 @@ impl Mechanism {
                 }
             }
             let data = match kind {
-                "pinched" => {
+                "pinched" | "pressed" => {
                     json!({"kind":kind,"held":l,"holder":r,"interference_mm":a.get("by")?.positive()?})
                 }
                 "threaded" => {
