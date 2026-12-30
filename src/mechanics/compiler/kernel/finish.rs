@@ -216,7 +216,7 @@ impl Part {
                     if stopped {
                         details.warnings.push(format!("{id}: vertical rounds stop 0.001 mm before the top transition. Check the square ends."));
                     }
-                    details.warnings.push(format!("{id}: rounded the extended side profile and clipped it to the stock. Inspect the intersections with the end rounds."));
+                    details.warnings.push(format!("{id}: intersected the rounded side profile, stock cap and ends. Inspect the transitions between rounds."));
                     return Ok(stock);
                 }
                 let stock =

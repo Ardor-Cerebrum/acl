@@ -21,7 +21,7 @@ The table tracks the original 39 warning cases. [Mesh repair](compatibility.md#i
 | External spur gears | 7 → 7 | Four straight chords per involute flank reproduce the tested pinion. Check undercut, backlash and meshing independently. |
 | Sheet end relief | 2 → 2 | The RAVEN tray passes its reference check. The flush 90° bend assumes an inside radius equal to sheet thickness and K = 0.45. |
 | Tail chamfer ends | 2 → 2 | `3/ekor` has square setback ends. Its 4,141.28 mm³ compares with 4,143.21 mm³ in the assembly. The transition differs. |
-| Headband rounds | 3 → 3 | `4/front_band` and `4/rear_band` round an extended side profile before trimming. Check junctions with the end rounds. |
+| Headband rounds | 3 → 3 | `4/front_band` and `4/rear_band` now trim the extended side round with a rounded cap. The [section test](compatibility.md#parameter-endpoints-and-curved-skins) checks the front rim. Continuity at the end rounds still needs review. |
 | Starting tangent | 3 → 3 | The same headband paths prescribe the tangent direction. Its magnitude is estimated. |
 | Inside round ends | 3 → 3 | The R15 round on `6/mount` stops at the edge limits. The assembly has 3.947 mm clearance against a 1 mm minimum. Local blend continuity remains unverified. |
 | Point colours | 2 → 2 | `7/abdomen` and its parent retain metadata. The STEP writer does not paint the selected faces. |

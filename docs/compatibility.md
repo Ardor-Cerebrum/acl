@@ -75,7 +75,7 @@ With the previous ACL code and unmodified upstream SpringRep at `701a817`, only 
 | Group | Parts that build | Assembly at default | Checks and limitations |
 | --- | --- | ---: | --- |
 | 3 | ekor, kaki, kepala, tutup | 49 solids | 23 declared thread contacts. The tail chamfers reach the trimmed cylinder setback and have square ends. Tail volume is 4,141.28 mm³ vs 4,143.21 mm³ in the published assembly. The transition surfaces differ. |
-| 4 | front_band, rear_band | 126 solids | 10 declared thread contacts. A taller temporary prism permits a continuous round along the side profile, then the stock and rounded ends clip it. Check the junctions of the rounds. |
+| 4 | front_band, rear_band | 126 solids | 10 declared thread contacts. The extended side round is intersected with stock rounded along the top rim, then with the end rounds. Check the junctions of the rounds. |
 | 6 | mount | 15 solids | The dependent cap also builds. The R15 inside round ends at the limits of the selected straight edge. The assembly reports 3.947 mm clearance against a 1 mm requirement. |
 | 7 | abdomen, cap | 240 solids | All four named poses keep 240 solids and total volume within 0.00002 mm³. The file declares no collision check. The cap approximates the inner offset from an 11 × 11 surface grid. 36 sampled normal distances were within 0.000002 mm of 2 mm. This does not bound thickness elsewhere. |
 
@@ -83,13 +83,23 @@ With the previous ACL code and unmodified upstream SpringRep at `701a817`, only 
 
 Of 594 non-default endpoints for 322 parameters on 178 files, 582 build with a single override. The previous [ACL build](https://github.com/Ardor-Cerebrum/acl/commit/11ced63) built 579. Eight failures have inconsistent or degenerate input geometry and four hit local size limits on a round or chamfer. These are construction tests with every other parameter at its default.
 
-The [variant check](../tools/variants.py) reads STEP with Open Cascade and checks signed STL volume for all seven cases below. It runs separately from the 500 defaults. It needs the same Python environment as the [other comparisons](#reproduce-the-comparisons).
+The four local failures reproduce in both exports. Each alternative below passed independent STEP readback and the signed STL volume check. The last column comes from `acl sweep FILE --json`, followed by a separate export of each reported `verified_value`. These are individual examples. ACL leaves the requested sizes unchanged and reports an error at the failing values.
+
+| Source | Setting (mm) | Why it fails | Checked example (mm) | Sweep sample (mm) |
+| --- | --- | --- | ---: | ---: |
+| `4/dock.part` | `spine_w=60` | The R14 round only has 8 mm of stock. | 46 | 47.625 |
+| `p5/cover.part.txt` | `roof_t=1.2` | The 3.2 mm chamfer consumes the full 2 + 1.2 mm step. | 1.3 | 1.21875 |
+| `p6/cover.part.txt` | `usb_h=25` | The opening reaches 36.5 mm, past the 30.4 mm top. | 16.5 | 19.375 |
+| `p6/cover.part.txt` | `usb_tall=14` | The 0.6 mm chamfer has only 0.4 mm of material. | 10 | 13.375 |
+
+The [variant check](../tools/variants.py) reads STEP with Open Cascade and checks signed STL volume for nine cases below. It runs separately from the 500 defaults. It needs the same Python environment as the [other comparisons](#reproduce-the-comparisons).
 
 ```sh
 python3 tools/variants.py work/variants --fetch --report work/variants.json
 ```
 
 - The tail with `wide=8` and `wide=14` bounds each inside round by the supporting planes and adjusts the chamfer setback. The rear band with `inner_r=94` continues a cubic past the stock, clips the long round and stops two vertical rounds 0.001 mm before the upper transition. Each builds one solid. These three cases have no matching author export. Square terminations remain visible and warn.
+- The front band builds at its default radius and at `inner_r=90`. At the default, 15 height samples in the centre section follow the R1.2 top round. In a separate experiment comparing the front band against an independently constructed Open Cascade solid, the maximum vertical difference at 2,715 fixed XY locations fell from 0.23338 mm to 0.00017 mm. This sample cannot establish continuity at every junction.
 - Four variants of the [bract and leaf](https://github.com/az9713/claude-3d-build-poinsettias-stand/tree/0b8697801060ab3a18c6990d4eea458bb8b873db/project) are checked against local solids #19923, #20882, #22949 and #23990 in the [published STEP](https://github.com/az9713/claude-3d-build-poinsettias-stand/blob/0b8697801060ab3a18c6990d4eea458bb8b873db/exports/poinsettia-stand.step). Compare the unplaced solids so placement cannot mask surface differences. All four match size, volume and centroid checks. This covers two source files, excluding the full stand.
 
 ### Imported meshes

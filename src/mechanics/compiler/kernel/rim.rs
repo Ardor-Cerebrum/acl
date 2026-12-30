@@ -423,11 +423,15 @@ pub(super) fn sectors(
 }
 
 pub(super) fn bottom(b: &Brep, base: &str) -> Vec<EdgeId> {
-    let start = springrep::topo::FaceName::new(base, "start");
+    cap_edges(b, base, "start")
+}
+
+fn cap_edges(b: &Brep, base: &str, side: &str) -> Vec<EdgeId> {
+    let cap = springrep::topo::FaceName::new(base, side);
     b.edge_ids()
         .filter(|&e| {
             sides(b, e)
-                .filter(|&f| b.face(f).names.contains(&start))
+                .filter(|&f| b.face(f).names.contains(&cap))
                 .count()
                 == 1
         })
@@ -672,6 +676,11 @@ impl super::Part {
             return Err(err());
         }
         let long = blend::fillet_edges(&full, &seeds, r, id)?;
+        // Where the profile rises above the extrusion, the cap takes
+        // over as support. Clipping against a flat cap truncates the roll.
+        let stock = sweep::extrude(profile, &s.plane, *h, base)?;
+        let cap = blend::fillet_edges(&stock, &cap_edges(&stock, base, "end"), r, id)?;
+        let long = boolean::intersection(&long, &cap)?;
         let result = boolean::intersection(&long, &ends)?;
         let result = match stop {
             Some(s) => stop_rounds(&result, &tall, side.plane, s, r, id)?,
