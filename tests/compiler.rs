@@ -45,6 +45,27 @@ fn dimensional_overrides_recompute_dependent_geometry() {
         assert_eq!(part.parameters[0].label.as_deref(), Some("Hole spacing"));
         assert!(part.stl().is_ok());
     }
+    let mut session =
+        ardor_cad::DesignSession::open(std::path::Path::new("examples/jig.acl"), &overrides, None)
+            .unwrap();
+    let sizes = |name: &str, n| Overrides::from([(name.into(), n)]);
+    let edit = session.set_parameters(&sizes("pitch", 24.)).unwrap();
+    assert_eq!(
+        edit.inspect().report()["size_mm"],
+        serde_json::json!([38., 18., 9.])
+    );
+    let last = edit.export(ardor_cad::Format::Step).unwrap();
+    for invalid in [
+        sizes("pitch", 0.),
+        sizes("pitch", f64::NAN),
+        sizes("typo", 2.),
+    ] {
+        assert!(session.set_parameters(&invalid).is_err());
+        assert_eq!(
+            session.design().export(ardor_cad::Format::Step).unwrap(),
+            last
+        );
+    }
 }
 
 #[test]

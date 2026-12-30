@@ -11,10 +11,11 @@ pub use assembly::scene;
 pub use session::{AssemblySession, AssemblyState};
 
 use super::{Body, Details, Frame};
-use crate::{Diagnostic, Model, Overrides, Parameter, SourceHeader};
+use crate::{Diagnostic, Model, Parameter, SourceHeader, document::Input};
 use eval::{Scope, resolve};
 use kernel::Geometry;
-use project::Project;
+pub(crate) use project::Project;
+pub use project::{Dependencies, Dependency};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -53,9 +54,22 @@ struct Design {
     scope: Scope,
     geometry: Geometry,
     params: Vec<Parameter>,
+    imports: Dependencies,
+    #[cfg(feature = "electronics")]
+    board: Option<Box<crate::electronics::Board>>,
+    mesh: std::cell::OnceCell<std::sync::Arc<scene::Mesh>>,
     material: Option<String>,
     details: Details,
     mechanism: Option<assembly::Mechanism>,
+}
+impl Design {
+    fn parameters(&self) -> &[Parameter] {
+        #[cfg(feature = "electronics")]
+        if let Some(board) = &self.board {
+            return &board.parameters;
+        }
+        &self.params
+    }
 }
 struct Component {
     line: usize,
@@ -65,15 +79,8 @@ struct Component {
     mirror: Option<String>,
 }
 
-pub(crate) fn build(
-    input: &str,
-    tokens: &[crate::lexer::Token],
-    path: Option<&Path>,
-    header: SourceHeader,
-    vars: &Overrides,
-    pose: Option<&str>,
-) -> Result<Model> {
-    let mut d = load(input, tokens, path, &header, vars, pose)?;
+pub(super) fn build(mut input: Input<'_>) -> Result<Model> {
+    let mut d = load(&mut input, None)?;
     // One-shot callers can release unplaced components before export.
     d.mechanism = None;
     let (size, volume, solids) = d.geometry.measure()?;
@@ -84,8 +91,8 @@ pub(crate) fn build(
         geometry: d.geometry,
     }));
     Ok(Model {
-        domain: header.domain,
-        dialect: header.dialect,
+        domain: input.header.domain,
+        dialect: input.header.dialect,
         title: d.title,
         parameters: d.params,
         material: d.material,
@@ -94,28 +101,38 @@ pub(crate) fn build(
     })
 }
 
-fn load(
-    input: &str,
-    tokens: &[crate::lexer::Token],
-    path: Option<&Path>,
-    header: &SourceHeader,
-    vars: &Overrides,
-    pose: Option<&str>,
-) -> Result<Design> {
-    let mut project = Project::new(input, path, header.assembly)?;
-    let vars = vars
+fn load(input: &mut Input<'_>, drives: Option<&Args>) -> Result<Design> {
+    if input.header.assembly && input.path.is_none() {
+        return Err(Diagnostic::new(
+            "expected 'part' without imports on stdin. Use a file for a project",
+        ));
+    }
+    let mut local;
+    let project = match input.project.as_deref_mut() {
+        Some(project) => project,
+        None => {
+            local = Project::new(input.source, input.path)?;
+            &mut local
+        }
+    };
+    let vars = input
+        .overrides
         .iter()
         .map(|(k, v)| (k.clone(), Expr::Num(*v, Unit::Scalar)))
         .collect();
     let mut d = evaluate(
-        &mut project,
-        syntax::parse(tokens, header)?,
-        header,
+        project,
+        syntax::parse(input.tokens, &input.header)?,
+        &input.header,
         &vars,
-        pose,
-        path,
+        assembly::Motion {
+            pose: input.pose,
+            drives,
+        },
+        input.path,
     )?;
     d.details.dependencies = project.names();
+    project.roots = std::mem::take(&mut d.imports);
     finish_diagnostics(&mut d.details);
     Ok(d)
 }
@@ -171,7 +188,7 @@ fn evaluate(
     program: Program,
     header: &SourceHeader,
     vars: &Scope,
-    pose: Option<&str>,
+    motion: assembly::Motion<'_>,
     path: Option<&Path>,
 ) -> Result<Design> {
     let mut d = Design {
@@ -279,6 +296,7 @@ fn evaluate(
                         None
                     };
                     let child = project.load(file, kind, &settings)?;
+                    d.imports.insert(id.clone(), Dependency(child.clone()));
                     for (k, v) in &child.scope {
                         if !k.contains('.') && matches!(v, Expr::Num(..) | Expr::List(_)) {
                             let mut value = eval::copy_value(v, &mut budget)?;
@@ -346,6 +364,7 @@ fn evaluate(
                         let g = match &a.pos[0] {
                             Expr::Text(f) if f.ends_with(".part") || f.ends_with(".acl") => {
                                 let stock = project.load(f, "part", &Scope::new())?;
+                                d.imports.insert(id.clone(), Dependency(stock.clone()));
                                 d.details
                                     .diagnostics
                                     .extend(stock.details.diagnostics.iter().cloned());
@@ -488,7 +507,7 @@ fn evaluate(
     d.geometry = if asm {
         d.details.metadata = json!({"components":parts});
         let mechanism = assembly::Mechanism::new(plan, components, d.details)?;
-        let (geometry, details) = mechanism.build(pose)?;
+        let (geometry, details) = mechanism.build(motion)?;
         d.details = details;
         d.mechanism = Some(mechanism);
         geometry

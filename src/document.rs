@@ -126,6 +126,8 @@ pub(crate) struct Input<'a> {
     pub path: Option<&'a Path>,
     pub overrides: &'a Overrides,
     pub pose: Option<&'a str>,
+    #[cfg(feature = "brep")]
+    pub project: Option<&'a mut crate::mechanics::Project>,
 }
 
 pub(crate) fn body_start(tokens: &[Token]) -> usize {
@@ -167,14 +169,19 @@ pub(crate) fn compile(
     pose: Option<&str>,
 ) -> Result<Design, Diagnostic> {
     let (tokens, header) = parse(source, overrides)?;
-    let input = Input {
+    evaluate(Input {
         source,
         tokens: &tokens,
         header,
         path,
         overrides,
         pose,
-    };
+        #[cfg(feature = "brep")]
+        project: None,
+    })
+}
+
+pub(crate) fn evaluate(input: Input<'_>) -> Result<Design, Diagnostic> {
     match input.header.domain {
         Domain::Mechanics => Mechanics::compile(input)
             .map(Box::new)

@@ -1,21 +1,76 @@
 //! Only referenced sibling files are read. Resolving a project does not
 //! create, modify or execute files. Each child retains its own dialect.
-use super::{Design, Diagnostic, Result, eval::Scope, syntax};
+use super::{Design, Diagnostic, Parameter, Result, Unit, eval::Scope, syntax};
 use crate::{SourceHeader, document};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
+/// Direct design imports keyed by the local declaration name.
+pub type Dependencies = BTreeMap<String, Dependency>;
+
+/// A checked definition shared by all uses with identical inputs.
+#[derive(Clone)]
+pub struct Dependency(pub(super) Rc<Design>);
+
+impl Dependency {
+    pub fn file(&self) -> &str {
+        &self.0.file
+    }
+    pub fn parameters(&self) -> &[Parameter] {
+        self.0.parameters()
+    }
+    pub fn dependencies(&self) -> &Dependencies {
+        &self.0.imports
+    }
+    pub fn same_definition(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// The electrical design that supplied this exact mechanical envelope.
+    #[cfg(feature = "electronics")]
+    pub fn board(&self) -> Option<&crate::electronics::Board> {
+        self.0.board.as_deref()
+    }
+}
+
+// Resolved numeric arguments in canonical units. Never conflate incompatible
+// dimensions or round small edits to display precision.
+#[derive(Eq, PartialEq, Ord, PartialOrd)]
+struct Binding {
+    file: String,
+    kind: String,
+    settings: Vec<(String, Unit, u64)>,
+}
+
+impl Binding {
+    fn new(file: &str, kind: &str, vars: &Scope) -> Option<Self> {
+        let settings = vars
+            .iter()
+            .map(|(key, value)| {
+                let (n, unit) = value.number().ok()?;
+                Some((key.clone(), unit, n.to_bits()))
+            })
+            .collect::<Option<_>>()?;
+        Some(Self {
+            file: file.to_owned(),
+            kind: kind.to_owned(),
+            settings,
+        })
+    }
+}
+
 #[derive(Default)]
-pub(super) struct Project {
+pub(crate) struct Project {
     root: Option<PathBuf>,
     files: BTreeMap<String, Source>,
     pending: BTreeSet<String>,
-    defaults: BTreeMap<String, (&'static str, Rc<Design>)>,
+    pub roots: Dependencies,
+    definitions: BTreeMap<Rc<Binding>, Weak<Design>>,
     total: usize,
     builds: usize,
 }
@@ -27,12 +82,7 @@ struct Source {
 }
 
 impl Project {
-    pub fn new(src: &str, path: Option<&Path>, assembly: bool) -> Result<Self> {
-        if assembly && path.is_none() {
-            return Err(Diagnostic::new(
-                "expected 'part' without imports on stdin. Use a file for a project",
-            ));
-        }
+    pub fn new(src: &str, path: Option<&Path>) -> Result<Self> {
         let root = path
             .map(|p| {
                 if p.is_symlink() {
@@ -50,6 +100,20 @@ impl Project {
             ..Self::default()
         })
     }
+    // Files stay frozen until reopen. Only live definitions can be reused.
+    pub fn next(&self) -> Self {
+        Self {
+            files: self.files.clone(),
+            definitions: self
+                .definitions
+                .iter()
+                .filter(|(_, weak)| weak.strong_count() > 0)
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+            ..Self::default()
+        }
+    }
+
     pub fn names(&self) -> Vec<String> {
         self.files.keys().cloned().collect()
     }
@@ -116,7 +180,7 @@ impl Project {
             .map(|s| s.bytes)
             .map_err(|e| e.code(crate::ErrorCode::ImportFailed))
     }
-    pub fn load(&mut self, name: &str, kind: &str, vars: &Scope) -> Result<Rc<Design>> {
+    pub(super) fn load(&mut self, name: &str, kind: &str, vars: &Scope) -> Result<Rc<Design>> {
         if self.pending.len() >= 16 || !self.pending.insert(name.into()) {
             return Err(
                 Diagnostic::new(format!("cyclic or too deep import: {name}"))
@@ -133,13 +197,11 @@ impl Project {
             Diagnostic::new(format!("wrong design type for '{name}'"))
                 .code(crate::ErrorCode::ImportFailed)
         };
-        if vars.is_empty()
-            && let Some((cached_kind, design)) = self.defaults.get(name)
+        let binding = Binding::new(name, kind, vars);
+        if let Some(key) = &binding
+            && let Some(design) = self.definitions.get(key).and_then(Weak::upgrade)
         {
-            if *cached_kind != kind {
-                return Err(wrong_kind());
-            }
-            return Ok(design.clone());
+            return Ok(design);
         }
         let Source { path, bytes } = self
             .file(name)
@@ -150,11 +212,9 @@ impl Project {
             .map_err(here)?;
         let tokens = crate::lexer::lex(source).map_err(here)?;
         let header = SourceHeader::read(&tokens).map_err(here)?;
-        let source_kind = header.kind();
-        if source_kind != kind {
+        if header.kind() != kind {
             return Err(wrong_kind());
         }
-        let default_instance = vars.is_empty();
         self.builds += 1;
         if self.builds > 512 {
             return Err(Diagnostic::new("too many component evaluations"));
@@ -166,7 +226,7 @@ impl Project {
         #[cfg(feature = "electronics")]
         let envelope;
         #[cfg(feature = "electronics")]
-        let (tokens, header, vars, board_parameters) = if kind == "board" {
+        let (tokens, header, vars, board) = if kind == "board" {
             use crate::{document::Module, electronics::Electronics};
             let settings = vars
                 .iter()
@@ -179,23 +239,33 @@ impl Project {
                 path: Some(&path),
                 overrides: &settings,
                 pose: None,
+                project: None,
             })
             .map_err(here)?;
             envelope = board.envelope();
             let body = crate::lexer::lex(&envelope).map_err(here)?;
             let h = SourceHeader::read(&body).map_err(here)?;
-            (body, h, &empty, Some(board.parameters))
+            (body, h, &empty, Some(Box::new(board)))
         } else {
             (tokens, header, vars, None)
         };
         let child = syntax::parse(&tokens, &header)
-            .and_then(|program| super::evaluate(self, program, &header, vars, None, Some(&path)))
+            .and_then(|program| {
+                super::evaluate(
+                    self,
+                    program,
+                    &header,
+                    vars,
+                    Default::default(),
+                    Some(&path),
+                )
+            })
             .map_err(here)?;
         #[cfg(feature = "electronics")]
-        let child = if let Some(params) = board_parameters {
+        let child = if board.is_some() {
             // The generated envelope has no parameters or feature lines of its own in the board file.
             Design {
-                params,
+                board,
                 features: BTreeMap::new(),
                 ..child
             }
@@ -203,9 +273,8 @@ impl Project {
             child
         };
         let child = Rc::new(child);
-        if default_instance {
-            self.defaults
-                .insert(name.into(), (source_kind, child.clone()));
+        if let Some(key) = binding {
+            self.definitions.insert(Rc::new(key), Rc::downgrade(&child));
         }
         Ok(child)
     }
