@@ -57,7 +57,40 @@ For a child with a drive named `lift`, `use pair = assembly("main.asm", copies: 
 
 An out-of-range edit points to the joint declaration in its source file. An invalid named pose in the source points to the pose declaration. For nested errors, `import_chain` lists the files leading to the failing component.
 
-Each move recomputes placement, measurements and declared checks. Inspect `state().details.diagnostics` before export. STEP and STL are generated on request. Reopen the session to pick up source edits or different dimensional overrides.
+Each move solves the joints and runs the declared checks. The session can reuse a placed component and its measurements when every leaf has exactly the same world transform as in the last accepted pose. Inspect `state().details.diagnostics` before export. STEP and STL are generated on request. Reopen the session to pick up source edits or different dimensional overrides.
+
+## Draw an assembly and update its pose
+
+`AssemblySession::scene()` returns an owned [scene](../src/mechanics/compiler/assembly/scene.rs). The first call tessellates each distinct part definition in its local coordinates. Later calls share the same assets. A renderer can keep the last snapshot it received and skip intermediate poses.
+
+```rust
+use ardor_cad::{Overrides, mechanics::AssemblySession};
+use std::path::Path;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut session = AssemblySession::open(
+        Path::new("examples/slider/main.asm"), &Overrides::new(), None,
+    )?;
+    let initial = session.scene()?;
+    let full = serde_json::to_vec(&initial)?;
+    assert_eq!(initial.assets.joints["lift"].limit, Some([0., 30.]));
+
+    session.set_joints(&Overrides::from([("lift".into(), 4.5)]))?;
+    let current = session.scene()?;
+    let delta = current.changes_since(&initial)?;
+    assert_eq!(delta.transforms.len(), 1);
+    assert_eq!(delta.transforms["slider"][2][3], 11.5);
+    let update = serde_json::to_vec(&delta)?;
+    assert!(update.len() < full.len());
+    Ok(())
+}
+```
+
+- Index `assets.instances` and `transforms` by the same leaf path, for example `pair[1].slider`. Each instance identifies its `use` statement and an entry in `assets.geometries`. Repeated and mirrored parts can share a mesh. Geometry IDs are opaque and scoped to the loaded sources and resolved parameters. After reopening, send a full scene. Comparing snapshots from separate sessions returns an error.
+- Apply each row-major 4×4 matrix to a local column vector `[x, y, z, 1]` in millimetres. Matrices already include all parent placements and reflections. For a mirrored instance, account for reversed winding exactly once. The linear 3×3 block transforms the local normals.
+- Keep the instance path and the zero-based face or edge index for picking. Each face has its own positions, normals and triangle indices. Edges are polylines with adjacent face indices. Use `scene.mesh(path)` to look up the mesh. Its `features` table maps known generating features to one-based source locations. Imported faces refer to the local `import` statement. Generated board envelopes can lack source features. Face colours override the part colour. Point colours remain metadata.
+- `assets.joints` groups frame connections by joint and records the declaration, limits, motor and follower links. Only drive independent prismatic or revolute joints. Read `position` in `state().details.metadata.joints` to initialise a control and `rest` to restore its default. Both are null for fixed joints. A joint with `follows` is read-only. The placement totals `angle_deg` and `travel_mm` include the fixed mounting angle and gap. For example, a 10° drive with a 40° mounting angle reports `position = 10` and `angle_deg = 50`.
+- Apply changed matrices as absolute replacements. Replace checks or diagnostics only when present. An empty update serializes as `{}`. A rejected edit leaves the last accepted snapshot intact. Display triangles approximate curved faces. Use the checked solid for measurements and export.
 
 ## Crossing the boundary
 

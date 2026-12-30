@@ -5,7 +5,7 @@ use super::{
 use crate::{Warning, WarningCode};
 use springrep::{
     boolean, distance, loft, primitive, sweep,
-    topo::{EdgeId, FaceId},
+    topo::{EdgeId, FaceId, FaceName},
 };
 use std::f64::consts::TAU;
 
@@ -33,7 +33,18 @@ fn caps(p: Plane, h: f64) -> Result<(Plane, Plane)> {
 impl Part {
     pub(in crate::mechanics::compiler) fn import(&mut self, id: &str, g: Geometry) -> Result<()> {
         self.revolution = None;
-        self.apply(id, std::sync::Arc::unwrap_or_clone(g.body), false, None)
+        // Imported names belong to another document. Bind surviving faces to the
+        // local import before a boolean can mix them with same-named local features.
+        let mut stock = std::sync::Arc::unwrap_or_clone(g.body);
+        stock.rename_faces(|name| [FaceName::new(id, &name.face)]);
+        let unnamed: Vec<_> = stock
+            .face_ids()
+            .filter(|&f| stock.face(f).names.is_empty())
+            .collect();
+        for face in unnamed {
+            stock.set_face_names(face, [FaceName::new(id, "surface")].into());
+        }
+        self.apply(id, stock, false, None)
     }
     pub(super) fn apply(
         &mut self,

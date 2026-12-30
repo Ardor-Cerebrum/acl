@@ -166,7 +166,7 @@ impl Project {
         #[cfg(feature = "electronics")]
         let envelope;
         #[cfg(feature = "electronics")]
-        let (tokens, header, vars) = if kind == "board" {
+        let (tokens, header, vars, board_parameters) = if kind == "board" {
             use crate::{document::Module, electronics::Electronics};
             let settings = vars
                 .iter()
@@ -184,13 +184,24 @@ impl Project {
             envelope = board.envelope();
             let body = crate::lexer::lex(&envelope).map_err(here)?;
             let h = SourceHeader::read(&body).map_err(here)?;
-            (body, h, &empty)
+            (body, h, &empty, Some(board.parameters))
         } else {
-            (tokens, header, vars)
+            (tokens, header, vars, None)
         };
         let child = syntax::parse(&tokens, &header)
             .and_then(|program| super::evaluate(self, program, &header, vars, None, Some(&path)))
             .map_err(here)?;
+        #[cfg(feature = "electronics")]
+        let child = if let Some(params) = board_parameters {
+            // The generated envelope has no parameters or feature lines of its own in the board file.
+            Design {
+                params,
+                features: BTreeMap::new(),
+                ..child
+            }
+        } else {
+            child
+        };
         let child = Rc::new(child);
         if default_instance {
             self.defaults

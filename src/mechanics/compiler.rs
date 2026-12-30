@@ -7,6 +7,7 @@ mod kernel;
 mod project;
 mod session;
 mod syntax;
+pub use assembly::scene;
 pub use session::{AssemblySession, AssemblyState};
 
 use super::{Body, Details, Frame};
@@ -44,6 +45,9 @@ impl Brep {
 #[derive(Default)]
 struct Design {
     title: String,
+    file: String,
+    features: BTreeMap<String, (usize, usize)>,
+    face_colors: kernel::FaceColors,
     scope: Scope,
     geometry: Geometry,
     params: Vec<Parameter>,
@@ -52,7 +56,8 @@ struct Design {
     mechanism: Option<assembly::Mechanism>,
 }
 struct Component {
-    file: String,
+    line: usize,
+    column: usize,
     design: Rc<Design>,
     copies: usize,
     mirror: Option<String>,
@@ -171,12 +176,18 @@ fn evaluate(
 ) -> Result<Design> {
     let mut d = Design {
         title: program.title,
+        file: path
+            .and_then(Path::file_name)
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
         ..Design::default()
     };
     let asm = header.assembly;
     d.details.assembly = asm;
     d.details.metadata = json!({"bought":false,"color":null,"designation":null,"center_of_mass_mm":null,"material":null,"mass_g":null,"routes":[],"threads":{}});
     let mut components = BTreeMap::new();
+    let mut parts = Vec::new();
     let mut used = BTreeSet::new();
     let mut part = kernel::Part::default();
     let mut budget = 500_000;
@@ -275,12 +286,18 @@ fn evaluate(
                     d.details
                         .diagnostics
                         .extend(child.details.diagnostics.iter().cloned());
-                    plan.order.push(id.clone());
+                    if asm {
+                        parts.push(json!({
+                            "id":id, "file":file, "copies":copies, "mirror":mirror,
+                            "nested":child.details.assembly, "frames":child.details.frames.keys().collect::<Vec<_>>(),
+                        }));
+                    }
                     components.insert(
                         id.clone(),
                         Component {
                             design: child,
-                            file: file.into(),
+                            line: stmt.line,
+                            column: stmt.column,
                             copies,
                             mirror,
                         },
@@ -316,6 +333,7 @@ fn evaluate(
                     part.sketch(&id, &val(&p)?, items, &mut d.details.diagnostics)?;
                 }
                 Kind::Feature(e) if !asm => {
+                    d.features.insert(id.clone(), (stmt.line, stmt.column));
                     let v = val(&e)?;
                     let (op, a) = v.call()?;
                     if op == "import" {
@@ -346,12 +364,12 @@ fn evaluate(
                         part.feature(&id, op, a, &mut d.details)?;
                     }
                 }
-                Kind::Joint(e) if asm => plan.joints.push(assembly::Joint {
-                    name: id.clone(),
-                    expr: val(&e)?,
-                    line: stmt.line,
-                    column: stmt.column,
-                }),
+                Kind::Joint(e) if asm => plan.joints.push(assembly::Joint::new(
+                    id.clone(),
+                    val(&e)?,
+                    stmt.line,
+                    stmt.column,
+                )?),
                 Kind::Pose(a) if asm => {
                     d.details.poses.push(id.clone());
                     let values = a.expand(&d.scope, &mut budget, 0)?;
@@ -463,12 +481,14 @@ fn evaluate(
             .choices(d.params.iter().map(|p| &p.name)));
     }
     d.geometry = if asm {
+        d.details.metadata = json!({"components":parts});
         let mechanism = assembly::Mechanism::new(plan, components, d.details)?;
         let (geometry, details) = mechanism.build(pose)?;
         d.details = details;
         d.mechanism = Some(mechanism);
         geometry
     } else {
+        d.face_colors = part.face_colors(&d.details);
         part.finish()?
     };
     Ok(d)

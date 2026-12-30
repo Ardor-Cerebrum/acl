@@ -13,7 +13,7 @@ mod compiler;
 #[cfg(feature = "brep")]
 pub(crate) use compiler::build;
 #[cfg(feature = "brep")]
-pub use compiler::{AssemblySession, AssemblyState, Brep};
+pub use compiler::{AssemblySession, AssemblyState, Brep, scene};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Frame {
