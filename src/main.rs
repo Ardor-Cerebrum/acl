@@ -204,7 +204,10 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
             }
             for c in &model.details.checks {
                 if let Some(text) = c["detail"].as_str() {
-                    println!("  {text}");
+                    match c["instance"].as_str() {
+                        Some(path) => println!("  [{path}] {text}"),
+                        None => println!("  {text}"),
+                    }
                 }
             }
             for p in &model.parameters {

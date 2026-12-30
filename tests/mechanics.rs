@@ -109,7 +109,8 @@ fn assembly_uses_dimensions_and_rechecks_named_poses() {
     close(state.details.checks[0]["measured"].as_f64().unwrap(), 5.5);
     close(state.volume_mm3, rest.solid.volume_mm3());
     for bad in [31., f64::NAN, f64::INFINITY] {
-        assert!(session.set_joints(&lift(bad)).is_err());
+        let err = session.set_joints(&lift(bad)).unwrap_err();
+        assert_eq!((err.line, err.column), (9, 3), "{err}");
     }
     assert_eq!(
         session.set_pose(Some("nowhere")).unwrap_err().choices,

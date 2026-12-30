@@ -346,7 +346,12 @@ fn evaluate(
                         part.feature(&id, op, a, &mut d.details)?;
                     }
                 }
-                Kind::Joint(e) if asm => plan.joints.push((id.clone(), val(&e)?)),
+                Kind::Joint(e) if asm => plan.joints.push(assembly::Joint {
+                    name: id.clone(),
+                    expr: val(&e)?,
+                    line: stmt.line,
+                    column: stmt.column,
+                }),
                 Kind::Pose(a) if asm => {
                     d.details.poses.push(id.clone());
                     let values = a.expand(&d.scope, &mut budget, 0)?;

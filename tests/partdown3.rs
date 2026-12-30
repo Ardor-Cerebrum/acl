@@ -518,6 +518,10 @@ fn named_pose_drives_a_nested_joint_and_leaves_other_instances_alone() {
     let child = r#"partdown 3 assembly "Lift" {
         use unit=part("unit.part")
         joint rise=prismatic(world,unit.base,same_way:true,limit:0..8 mm)
+        use stop=part("unit.part")
+        frame seat=place(origin:[0,0,-3],z:[0,0,1])
+        joint anchor=fixed(seat,stop.base,same_way:true)
+        check clearance(stop,unit) >= 1 mm
     }"#;
     fs::write(dir.path().join("lift.asm"), child).unwrap();
     let parent = r#"partdown 3 assembly "Bench" {
@@ -532,13 +536,20 @@ fn named_pose_drives_a_nested_joint_and_leaves_other_instances_alone() {
     let m = compile_file(&path, &Overrides::new(), Some("high")).unwrap();
     assert_eq!(m.details.frames["left.unit.base"].origin_mm, [0., 0., 0.]);
     assert_eq!(m.details.frames["right.unit.base"].origin_mm, [20., 0., 6.]);
-    close(m.solid.size_mm()[2], 8.);
+    close(m.solid.size_mm()[2], 11.);
+    assert_eq!(m.details.checks.len(), 2);
+    assert_eq!(m.details.checks[0]["instance"], "left");
+    assert_eq!(m.details.checks[1]["instance"], "right");
+    assert_eq!(m.details.checks[0]["measured"], 1.);
+    assert_eq!(m.details.checks[1]["measured"], 7.);
+    assert_eq!(m.details.metadata["joints"][0]["name"], "mount");
     let mut session =
         ardor_cad::mechanics::AssemblySession::open(&path, &Overrides::new(), Some("high"))
             .unwrap();
     let rejected = Overrides::from([("right.rise".into(), 3.), ("left.rise".into(), 9.)]);
     let err = session.set_joints(&rejected).unwrap_err();
     assert_eq!(err.file, Some(dir.path().join("lift.asm")));
+    assert_eq!((err.line, err.column), (3, 9));
     assert_eq!(err.import_chain, std::slice::from_ref(&path));
     let state = session
         .set_joints(&Overrides::from([("left.rise".into(), 4.)]))
@@ -551,8 +562,18 @@ fn named_pose_drives_a_nested_joint_and_leaves_other_instances_alone() {
         state.details.frames["right.unit.base"].origin_mm,
         [20., 0., 6.]
     );
+    let joints = &state.details.metadata["joints"];
+    assert_eq!(joints[1]["name"], "left.rise");
+    assert_eq!(joints[1]["parent"], "left.world");
+    assert_eq!(joints[1]["child"], "left.unit.base");
+    assert_eq!(joints[1]["travel_mm"], 4.);
+    assert_eq!(joints[3]["name"], "right.rise");
+    assert_eq!(joints[3]["travel_mm"], 6.);
+    assert_eq!(state.details.checks[0]["measured"], 5.);
+    assert_eq!(state.details.checks[1]["measured"], 7.);
     session.set_pose(Some("high")).unwrap();
-    close(session.state().size_mm[2], 8.);
+    assert_eq!(session.state().details.checks, m.details.checks);
+    close(session.state().size_mm[2], 11.);
     for id in ["right.missing", "lost.rise", "mount"] {
         assert!(
             session
@@ -571,7 +592,8 @@ fn named_pose_drives_a_nested_joint_and_leaves_other_instances_alone() {
     }
     dir.close().unwrap();
     session.set_pose(None).unwrap();
-    close(session.state().size_mm[2], 2.);
+    close(session.state().size_mm[2], 5.);
+    assert_eq!(session.state().details.checks[1]["measured"], 1.);
 }
 
 #[test]
