@@ -264,6 +264,11 @@ fn copies_accept_their_reported_joint_paths_independently() {
     let delta = moved.changes_since(&initial).unwrap();
     assert_eq!(delta.transforms.len(), 1);
     assert_eq!(delta.transforms["pair[0].slider"][2][3], 9.);
+    session.set_pose(Some("raised")).unwrap();
+    let clean = compile_file(&path, &Overrides::new(), Some("raised")).unwrap();
+    assert_eq!(session.step().unwrap(), clean.step());
+    assert_eq!(session.state().details.checks, clean.details.checks);
+    session.set_joints(&edit).unwrap();
 
     for invalid in ["pair.lift", "pair[2].lift", "pair[01].lift"] {
         let edit = Overrides::from([("pair[0].lift".into(), 6.), (invalid.into(), 1.)]);
@@ -272,6 +277,47 @@ fn copies_accept_their_reported_joint_paths_independently() {
     }
     let rest = session.set_pose(None).unwrap();
     assert_eq!(rest.details.checks[2]["measured"], 1.);
+}
+
+#[test]
+fn reported_drive_positions_exclude_fixed_mounting_offsets() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("body.acl"), BASE).unwrap();
+    let path = tmp.path().join("offset.asm");
+    fs::write(
+        &path,
+        r#"acl 1 assembly "Offsets" {
+        use bodies = part("body.acl", copies: 2)
+        joint turn = revolute(world, bodies[0].origin, at: 10 deg, angle: 40 deg, limit: 0..20 deg)
+        joint slide = prismatic(world, bodies[1].origin, at: 2 mm, gap: 8 mm, limit: 0..5 mm)
+    }"#,
+    )
+    .unwrap();
+    let mut session = AssemblySession::open(&path, &Overrides::new(), None).unwrap();
+    let original = session.scene().unwrap();
+    let joints = session.state().details.metadata["joints"]
+        .as_array()
+        .unwrap();
+    assert_eq!(joints[0]["angle_deg"], 50.);
+    assert_eq!(joints[0]["position"], 10.);
+    assert_eq!(joints[1]["travel_mm"], 10.);
+    assert_eq!(joints[1]["position"], 2.);
+    let values = joints
+        .iter()
+        .map(|j| {
+            (
+                j["name"].as_str().unwrap().to_owned(),
+                j["position"].as_f64().unwrap(),
+            )
+        })
+        .collect();
+    session.set_joints(&values).unwrap();
+    assert_eq!(original.transforms, session.scene().unwrap().transforms);
+    let moved = session
+        .set_joints(&Overrides::from([("turn".into(), 15.)]))
+        .unwrap();
+    assert_eq!(moved.details.metadata["joints"][0]["position"], 15.);
+    assert_eq!(moved.details.metadata["joints"][0]["rest"], 10.);
 }
 
 #[test]
@@ -327,6 +373,39 @@ fn cross_version_imports_load_original_text_and_check_units() {
     assert_eq!(m.dialect, "partdown 2");
     assert_eq!(fs::read_to_string(&pad).unwrap(), src);
     assert!(compile(main, &Overrides::new()).is_err());
+
+    // Both source documents define "body". A pick on the bottom belongs to
+    // the imported pad, including after the local addition merges with it.
+    fs::write(
+        &entry,
+        r#"acl 1 part "Base" {
+        stock = import("pad.part")
+        sketch p on xy(4 mm) { top = rect(8 mm, 8 mm) }
+        body = extrude(p, 2 mm)
+    }"#,
+    )
+    .unwrap();
+    let asm = tmp.path().join("main.asm");
+    fs::write(
+        &asm,
+        r#"acl 1 assembly "Pick" { use plate = part("base.part") }"#,
+    )
+    .unwrap();
+    let scene = AssemblySession::open(&asm, &Overrides::new(), None)
+        .unwrap()
+        .scene()
+        .unwrap();
+    let mesh = scene.mesh("plate").unwrap();
+    for (z, feature) in [(0., "stock"), (6., "body")] {
+        let face = mesh
+            .faces
+            .iter()
+            .find(|face| {
+                !face.positions_mm.is_empty() && face.positions_mm.iter().all(|p| p[2] == z)
+            })
+            .unwrap();
+        assert_eq!(face.features, [feature]);
+    }
     fs::write(&entry, main.replace("3 cm", "30 deg")).unwrap();
     assert!(compile_file(&entry, &Overrides::new(), None).is_err());
 

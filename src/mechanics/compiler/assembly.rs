@@ -215,7 +215,9 @@ fn place(
     bindings: &[(String, Expr)],
     values: &BTreeMap<String, Coordinate>,
     frames: &mut BTreeMap<String, Frame>,
+    previous: Option<&Geometry>,
 ) -> Result<BTreeMap<String, Geometry>> {
+    let cached = |id: &str| previous.and_then(|g| g.group(id));
     let mut placed = BTreeMap::<String, Geometry>::new();
     for (id, d) in instances {
         if children.contains(id.as_str()) {
@@ -224,7 +226,7 @@ fn place(
         for (name, f) in &d.details.frames {
             frames.insert(format!("{id}.{name}"), f.clone());
         }
-        placed.insert(id.clone(), d.geometry.instance());
+        placed.insert(id.clone(), d.geometry.placed(None, cached(id)));
     }
     while placed.len() < instances.len() {
         let before = placed.len();
@@ -255,7 +257,10 @@ fn place(
             for (name, f) in &d.details.frames {
                 frames.insert(format!("{owner}.{name}"), f.placed(&transform)?);
             }
-            placed.insert(owner.into(), d.geometry.placed(&transform));
+            placed.insert(
+                owner.into(),
+                d.geometry.placed(Some(&transform), cached(owner)),
+            );
         }
         if before == placed.len() {
             return Err(Diagnostic::new(
@@ -358,12 +363,17 @@ impl Mechanism {
                 return Err(err);
             }
         }
-        self.solve(&active, pose)
+        self.solve(&active, pose, None)
     }
-    pub fn solve(&self, active: &Args, pose: Option<&str>) -> Result<(Geometry, Details)> {
+    pub fn solve(
+        &self,
+        active: &Args,
+        pose: Option<&str>,
+        previous: Option<&Geometry>,
+    ) -> Result<(Geometry, Details)> {
         let mut details = self.base.clone();
         details.pose = pose.map(str::to_owned);
-        let geometry = self.place_pose(active, &mut details)?;
+        let geometry = self.place_pose(active, &mut details, previous)?;
         Ok((geometry, details))
     }
     fn child(&self, path: &str) -> Result<&Self> {
@@ -410,7 +420,7 @@ fn include_instance(path: &str, child: &Details, checks: &mut Vec<Value>, joints
     }
     if let Some(inner) = child.metadata["joints"].as_array() {
         for mut joint in inner.iter().cloned() {
-            for key in ["name", "parent", "child", "motor"] {
+            for key in ["name", "parent", "child", "motor", "follows"] {
                 if let Some(local) = joint[key].as_str() {
                     joint[key] = format!("{path}.{local}").into();
                 }
@@ -421,7 +431,12 @@ fn include_instance(path: &str, child: &Details, checks: &mut Vec<Value>, joints
 }
 
 impl Mechanism {
-    fn place_pose(&self, pose: &Args, details: &mut Details) -> Result<Geometry> {
+    fn place_pose(
+        &self,
+        pose: &Args,
+        details: &mut Details,
+        previous: Option<&Geometry>,
+    ) -> Result<Geometry> {
         let Self {
             plan, components, ..
         } = self;
@@ -447,10 +462,11 @@ impl Mechanism {
         for (id, args) in children {
             let m = self.child(&id)?;
             let (geometry, child_details) =
-                m.solve(&args, None).map_err(|e| match &m.plan.source {
-                    Some(file) => e.in_file(file),
-                    None => e,
-                })?;
+                m.solve(&args, None, None)
+                    .map_err(|e| match &m.plan.source {
+                        Some(file) => e.in_file(file),
+                        None => e,
+                    })?;
             details
                 .diagnostics
                 .extend(child_details.diagnostics.iter().cloned());
@@ -553,7 +569,12 @@ impl Mechanism {
                 ));
             }
             let v = &values[id];
-            joints.push(json!({"name":id,"kind":kind,"parent":parent,"child":child,"angle_deg":v.angle,"motor":motor,"travel_mm":v.travel}));
+            joints.push(json!({
+                "name":id, "kind":kind, "parent":parent, "child":child, "motor":motor,
+                "angle_deg":v.angle, "travel_mm":v.travel,
+                "position":v.motion.map(|_| v.position), "rest":v.motion.map(|_| v.rest),
+                "follows":a.opt("follows").map(Expr::name).transpose()?,
+            }));
         }
         let world = details.frames.clone();
         let placed = place(
@@ -562,6 +583,7 @@ impl Mechanism {
             &bindings,
             &values,
             &mut details.frames,
+            previous,
         )?;
         let mut relationships = BTreeMap::new();
         let mut threads = Threads::new();
@@ -716,6 +738,7 @@ impl Mechanism {
                                     &bindings,
                                     &sampled,
                                     &mut world.clone(),
+                                    None,
                                 )?;
                                 let hits = collisions(&sample, &threads)?.pairs;
                                 if !hits.is_empty() {

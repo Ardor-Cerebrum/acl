@@ -236,6 +236,24 @@ fn stl_stock_loads_in_three_encodings_and_rejects_broken_meshes() {
         fs::write(&file, data).unwrap();
         close(read().unwrap().solid.volume_mm3(), 576.);
     }
+    let asm = dir.path().join("main.asm");
+    fs::write(
+        &asm,
+        r#"partdown 3 assembly "Stock" { use item = part("sample.part") }"#,
+    )
+    .unwrap();
+    let scene = AssemblySession::open(&asm, &Overrides::new(), None)
+        .unwrap()
+        .scene()
+        .unwrap();
+    assert!(
+        scene
+            .mesh("item")
+            .unwrap()
+            .faces
+            .iter()
+            .all(|f| f.features == ["b"])
+    );
     let mut broken = bytes.clone();
     broken.truncate(bytes.len() - 50);
     let count = (broken.len() - 84) / 50;

@@ -21,7 +21,10 @@ use springrep::{
     measure, mesh, overlap, step,
     topo::Brep,
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, OnceLock},
+};
 
 impl From<springrep::Error> for Diagnostic {
     fn from(e: springrep::Error) -> Self {
@@ -31,7 +34,8 @@ impl From<springrep::Error> for Diagnostic {
 #[derive(Debug, Clone, Default)]
 pub(super) struct Geometry {
     body: Arc<Brep>,
-    groups: Vec<(String, Arc<Brep>)>,
+    groups: BTreeMap<String, Self>,
+    measurements: OnceLock<(Aabb, f64, usize)>,
     threads: Vec<threads::Thread>,
     // Keep leaf placements even when a parent needs the bodies joined for checks.
     leaves: Vec<(String, Transform)>,
@@ -48,21 +52,29 @@ impl Geometry {
             ..Self::default()
         })
     }
-    fn bodies(&self) -> impl Iterator<Item = &Brep> {
+    fn bodies(&self) -> impl Iterator<Item = &Self> {
         self.groups
             .is_empty()
-            .then_some(self.body.as_ref())
+            .then_some(self)
             .into_iter()
-            .chain(self.groups.iter().map(|(_, body)| body.as_ref()))
+            .chain(self.groups.values())
     }
     pub fn measure(&self) -> Result<([f64; 3], f64, usize)> {
         let mut b = Aabb::EMPTY;
         let mut n = 0;
         let mut v = 0.;
-        for body in self.bodies() {
-            b.union(&measure::bbox(body));
-            n += body.solid_ids().count();
-            v += measure::volume(body);
+        for group in self.bodies() {
+            let (bounds, volume, count) = group.measurements.get_or_init(|| {
+                let body = &group.body;
+                (
+                    measure::bbox(body),
+                    measure::volume(body),
+                    body.solid_ids().count(),
+                )
+            });
+            b.union(bounds);
+            n += count;
+            v += volume;
         }
         let size = (b.max - b.min).to_array();
         if n == 0 || !v.is_finite() || v <= 0. || size.iter().any(|x| !x.is_finite() || *x <= 0.) {
@@ -77,13 +89,13 @@ impl Geometry {
         let parts = self
             .groups
             .iter()
-            .map(|(id, b)| step::Part::new(id, b, None))
+            .map(|(id, group)| step::Part::new(id, &group.body, None))
             .collect::<Vec<_>>();
         let instances = self
             .groups
-            .iter()
+            .keys()
             .enumerate()
-            .map(|(i, (id, _))| step::Instance::new(id, i, Transform::IDENTITY))
+            .map(|(i, id)| step::Instance::new(id, i, Transform::IDENTITY))
             .collect::<Vec<_>>();
         Ok(step::write_assembly(name, &parts, &instances)?)
     }
@@ -103,8 +115,8 @@ impl Geometry {
         let mut points = Vec::new();
         let mut faces = Vec::new();
         let options = mesh::MeshOptions::new(chord, angle);
-        for body in self.bodies() {
-            let m = mesh::tessellate(body, &options).map_err(|e| e.to_string())?;
+        for group in self.bodies() {
+            let m = mesh::tessellate(&group.body, &options).map_err(|e| e.to_string())?;
             if m.triangles.is_empty() || faces.len() + m.triangles.len() > 3_000_000 {
                 return Err("empty or excessive tessellation".into());
             }
@@ -154,53 +166,65 @@ impl Geometry {
         }
         Ok(())
     }
-    /// The root exports the placed parts directly. Only a subassembly
-    /// being used as a component needs a single body for its parent.
-    pub fn instance(&self) -> Self {
-        if self.groups.is_empty() {
-            return self.clone();
+    pub fn group(&self, id: &str) -> Option<&Self> {
+        self.groups.get(id)
+    }
+
+    /// Within a session the definitions are immutable. Reuse a checked body only
+    /// when every leaf has exactly the same placement, including nested drives.
+    pub fn placed(&self, placement: Option<&Placement>, previous: Option<&Self>) -> Self {
+        let t = placement.map_or(Transform::IDENTITY, |p| p.0);
+        let mut leaves = self.leaves.clone();
+        if t != Transform::IDENTITY {
+            for (_, local) in &mut leaves {
+                *local = local.then(&t);
+            }
         }
-        let mut joined = Brep::new();
-        for body in self.bodies() {
-            joined.append(body);
+        if let Some(previous) = previous
+            && previous.leaves == leaves
+        {
+            return previous.clone();
+        }
+        let mut body = if self.groups.is_empty() {
+            Arc::clone(&self.body)
+        } else {
+            let mut joined = Brep::new();
+            for group in self.groups.values() {
+                joined.append(&group.body);
+            }
+            Arc::new(joined)
+        };
+        let mut threads = self.threads.clone();
+        if t != Transform::IDENTITY {
+            Arc::make_mut(&mut body).transform(&t);
+            for thread in &mut threads {
+                thread.axis = thread.axis.transformed(&t);
+            }
         }
         Self {
-            body: joined.into(),
-            threads: self.threads.clone(),
-            leaves: self.leaves.clone(),
+            body,
+            threads,
+            leaves,
             ..Self::default()
         }
-    }
-    pub fn placed(&self, t: &Placement) -> Self {
-        let mut instance = self.instance();
-        if t.0 != Transform::IDENTITY {
-            Arc::make_mut(&mut instance.body).transform(&t.0);
-            for (_, local) in &mut instance.leaves {
-                *local = local.then(&t.0);
-            }
-            for thread in &mut instance.threads {
-                thread.axis = thread.axis.transformed(&t.0);
-            }
-        }
-        instance
     }
     pub fn assembly(placed: BTreeMap<String, Self>) -> Result<Self> {
         if placed.is_empty() {
             return Err(Diagnostic::new("empty assembly"));
         }
         let mut result = Self::default();
-        for (name, g) in placed {
-            for (path, transform) in g.leaves {
+        for (name, g) in &placed {
+            for (path, transform) in &g.leaves {
                 let path = if path.is_empty() {
                     name.clone()
                 } else {
                     format!("{name}.{path}")
                 };
-                result.leaves.push((path, transform));
+                result.leaves.push((path, *transform));
             }
-            result.threads.extend(g.threads);
-            result.groups.push((name, g.body));
+            result.threads.extend_from_slice(&g.threads);
         }
+        result.groups = placed;
         Ok(result)
     }
     pub fn reach(&self, axis: &Frame) -> f64 {
@@ -479,9 +503,9 @@ impl Part {
                 .solid
                 .ok_or_else(|| Diagnostic::new("part has no solid"))?
                 .into(),
-            groups: vec![],
             threads: self.threads,
             leaves: vec![(String::new(), Transform::IDENTITY)],
+            ..Geometry::default()
         })
     }
 }

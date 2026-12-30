@@ -59,6 +59,7 @@ impl Path<'_> {
                 self.bindings,
                 &at(mid)?,
                 &mut frames,
+                None,
             )?;
             let mut paths = Vec::new();
             for (name, body) in &placed {

@@ -133,7 +133,7 @@ impl AssemblySession {
     fn apply(&mut self, active: Args, pose: Option<&str>) -> Result<&AssemblyState> {
         let next = self
             .mechanism
-            .solve(&active, pose)
+            .solve(&active, pose, Some(&self.state.geometry))
             .and_then(|(geometry, mut details)| {
                 details
                     .dependencies
