@@ -52,7 +52,7 @@ def smoke_test(bundle):
         subprocess.run(["sh", "install.sh", "--skill"], cwd=root, env=env, check=True)
         binary = home / ".local/bin/acl"
         skill = codex / "skills/ardor-acl/SKILL.md"
-        if not skill.with_name("agents").joinpath("openai.yaml").is_file():
+        if not (skill.parent / "agents/openai.yaml").is_file():
             raise ValueError("missing agent metadata")
         commands = skill.read_text().split("```sh\n", 1)[1].split("```", 1)[0]
         for command in ["acl modules --json", "acl guide mechanics --json",

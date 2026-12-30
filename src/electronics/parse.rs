@@ -168,10 +168,10 @@ fn net(line: usize, a: Args, components: &BTreeMap<String, Component>) -> Result
                 .choices(part.pins.keys().map(|k| format!("{id}.{k}")))
         })?;
         if layer == Layer::Bottom && pad.drill_mm.is_none() {
-            return Err(at(
-                line,
-                format!("bottom track cannot reach top SMD pad {pin}"),
-            ));
+            return Err(
+                at(line, format!("bottom track cannot reach top SMD pad {pin}"))
+                    .code(crate::ErrorCode::Layout),
+            );
         }
         points.push(pad.center(part));
         pins.push(pin.to_string());

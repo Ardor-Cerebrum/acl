@@ -47,7 +47,6 @@ fn wiring_and_rules_fail_at_the_broken_statement() {
         ("role: power_out", "role: input", "requires a power_out"),
         ("3300 mV", "3.3 mm", "incompatible units"),
         ("J1.SDA, width", "J1.SCL, width", "already belongs"),
-        ("role: nc", "role: input", "unconnected pin"),
         ("U1.SDA, [", "U1.D0, [", "marked nc"),
         ("width: 0.25 mm", "width: 0.01 mm", "minimum"),
         ("let bore = 1 mm", "let bore = 2 mm", "annular ring"),
@@ -68,6 +67,10 @@ fn wiring_and_rules_fail_at_the_broken_statement() {
         assert!(d.message.contains(message), "{from} -> {d}");
         assert!(d.line > 1, "missing location for {d}");
     }
+    let loose = invalid(&PCB.replacen("role: nc", "role: input", 1));
+    assert_eq!(loose.code, ardor_cad::ErrorCode::Electrical);
+    assert_eq!(loose.line, 12);
+    assert!(loose.message.contains("unconnected pin U1.D0"));
     let err = invalid(&PCB.replace("U1.SDA, [", "U1.SAD, ["));
     assert!(err.choices.contains(&"U1.SDA".to_owned()));
 }

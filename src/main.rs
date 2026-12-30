@@ -237,7 +237,17 @@ fn write_output(path: &str, data: &[u8]) -> Result<(), Value> {
         .write(true)
         .open(path)
         .map_err(|e| error(format!("{path}: {e}")))?;
-    file.write_all(data).map_err(error)
+    if let Err(cause) = file.write_all(data).and_then(|()| file.sync_all()) {
+        drop(file);
+        // create_new succeeded, so this output was created by this invocation.
+        if let Err(cleanup) = std::fs::remove_file(path) {
+            return Err(error(format!(
+                "{path}: {cause}. Could not remove incomplete output: {cleanup}"
+            )));
+        }
+        return Err(error(format!("{path}: {cause}")));
+    }
+    Ok(())
 }
 
 #[cfg(feature = "electronics")]

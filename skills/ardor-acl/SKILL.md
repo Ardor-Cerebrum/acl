@@ -29,6 +29,8 @@ Run from the bundle or source root with the trusted compiler on PATH. Choose fre
 acl info examples/xiao/carrier.acl --json
 acl sweep examples/xiao/main.asm --json
 acl sweep examples/xiao/access.asm --json
+acl check examples/xiao/carrier.acl --set shift=4 --strict --json
+acl check examples/xiao/main.asm --set shift=4 --strict --json
 acl check examples/xiao/access.asm --set shift=4 --strict --json
 acl build examples/xiao/carrier.acl --set shift=4 --strict --json -o carrier.kicad_pcb
 acl build examples/xiao/main.asm --set shift=4 --strict --json -o assembly.step

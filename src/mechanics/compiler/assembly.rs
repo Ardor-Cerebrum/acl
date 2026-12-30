@@ -10,7 +10,7 @@ pub(super) struct Plan {
     pub source: Option<std::path::PathBuf>,
     pub order: Vec<String>,
     pub joints: Vec<(String, Expr)>,
-    pub poses: BTreeMap<String, Args>,
+    pub poses: BTreeMap<String, (usize, usize, Args)>,
     pub fits: Vec<(String, Expr)>,
     pub checks: Vec<(usize, usize, Expr)>,
 }
@@ -119,7 +119,9 @@ fn coordinates(joints: &[(String, Expr)], pose: &Args) -> Result<BTreeMap<String
                 if let Some(limits) = a.opt("limit") {
                     let [lo, hi] = limits.range(u)?;
                     if position < lo || position > hi {
-                        return Err(Diagnostic::new(format!("joint '{id}' outside limit")));
+                        return Err(Diagnostic::new(format!(
+                            "joint '{id}' outside limit {lo}..{hi}, got {position}"
+                        )));
                     }
                 }
                 if u == Unit::Angle {
@@ -142,8 +144,15 @@ fn coordinates(joints: &[(String, Expr)], pose: &Args) -> Result<BTreeMap<String
             return Err(Diagnostic::new("unknown leader or cyclic joint followers"));
         }
     }
-    if !driven.is_empty() {
-        return Err(Diagnostic::new("pose references unknown or fixed joint"));
+    if let Some(id) = driven.keys().next() {
+        let drivers = joints.iter().filter_map(|(key, expr)| {
+            let (kind, args) = expr.call().ok()?;
+            (kind != "fixed" && args.opt("follows").is_none()).then_some(key)
+        });
+        return Err(
+            Diagnostic::new(format!("pose references unknown or fixed joint '{id}'"))
+                .choices(drivers),
+        );
     }
     Ok(values)
 }
@@ -262,13 +271,24 @@ impl Mechanism {
     pub fn build(&self, pose: Option<&str>, details: &mut Details) -> Result<Geometry> {
         let defaults = Args::default();
         let active = match pose {
-            Some(n) => self.plan.poses.get(n).ok_or_else(|| {
-                Diagnostic::new(format!("unknown pose '{n}'")).choices(self.plan.poses.keys())
-            })?,
+            Some(n) => self
+                .plan
+                .poses
+                .get(n)
+                .map(|(_, _, args)| args)
+                .ok_or_else(|| {
+                    Diagnostic::new(format!("unknown pose '{n}'")).choices(self.plan.poses.keys())
+                })?,
             None => &defaults,
         };
-        for values in self.plan.poses.values() {
-            self.validate(values)?;
+        for (line, column, values) in self.plan.poses.values() {
+            if let Err(mut err) = self.validate(values) {
+                // A broken default joint is independent of any named pose.
+                self.validate(&defaults)?;
+                err.line = *line;
+                err.column = *column;
+                return Err(err);
+            }
         }
         self.plan.place_pose(&self.components, active, details)
     }

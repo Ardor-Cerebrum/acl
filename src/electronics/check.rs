@@ -139,7 +139,8 @@ pub(super) fn validate(b: &Board) -> Result<()> {
                 return Err(at(
                     pin.line,
                     format!("unconnected pin {label}, connect it or explicitly mark it nc"),
-                ));
+                )
+                .code(crate::ErrorCode::Electrical));
             }
             if pin.drill_mm.is_some_and(|d| d >= pin.diameter_mm) {
                 return Err(at(

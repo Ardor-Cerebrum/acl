@@ -85,7 +85,7 @@ fn assembly_uses_dimensions_and_rechecks_named_poses() {
     close(raised.solid.size_mm()[2], 32.);
     close(raised.solid.volume_mm3(), rest.solid.volume_mm3());
     assert_ne!(rest.step(), raised.step());
-    assert!(at(Some("nowhere")).is_err());
+    assert_eq!(at(Some("nowhere")).unwrap_err().choices, ["raised"]);
     assert!(
         compile_file(
             Path::new("examples/slider/body.acl"),
@@ -110,7 +110,18 @@ fn failed_design_checks_block_export() {
     .unwrap();
     let diagnostic = compile_file(&entry, &Overrides::new(), None).unwrap_err();
     assert!(diagnostic.message.contains("clearance"), "{diagnostic}");
+    assert_eq!(diagnostic.code, ardor_cad::ErrorCode::CheckFailed);
     compile_file(&entry, &Overrides::new(), Some("raised")).unwrap();
+
+    let source = include_str!("../examples/slider/main.asm");
+    fs::write(&entry, source.replace("lift: 20 mm", "lift: 50 mm")).unwrap();
+    let limit = compile_file(&entry, &Overrides::new(), Some("raised")).unwrap_err();
+    assert_eq!((limit.line, limit.column), (10, 3));
+    assert!(limit.message.contains("0..30, got 50"));
+    fs::write(&entry, source.replace("lift: 20 mm", "left: 20 mm")).unwrap();
+    let joint = compile_file(&entry, &Overrides::new(), None).unwrap_err();
+    assert_eq!(joint.line, 10);
+    assert_eq!(joint.choices, ["lift"]);
 }
 
 #[test]

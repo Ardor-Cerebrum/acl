@@ -331,8 +331,9 @@ fn evaluate(
                 Kind::Joint(e) if asm => plan.joints.push((id.clone(), val(&e)?)),
                 Kind::Pose(a) if asm => {
                     d.details.poses.push(id.clone());
+                    let values = a.expand(&d.scope, &mut budget, 0)?;
                     plan.poses
-                        .insert(id.clone(), a.expand(&d.scope, &mut budget, 0)?);
+                        .insert(id.clone(), (stmt.line, stmt.column, values));
                 }
                 Kind::Fit(e) if asm => plan.fits.push((id.clone(), val(&e)?)),
                 Kind::Check(e) if asm => plan.checks.push((stmt.line, stmt.column, val(&e)?)),
