@@ -45,7 +45,7 @@ fn area_of_a_semi_circle_and_true_ellipse() {
         part("sketch p on xy { curve=ellipse(10,16)-rect(7,20,center:[3.5,0]) } b=extrude(p,3)");
     close(clipped.solid.volume_mm3(), PI * 60.);
     assert!(clipped.details.warnings.is_empty());
-    assert!(clipped.step().contains("ELLIPSE("));
+    assert!(clipped.step().unwrap().contains("ELLIPSE("));
     let arch = part(
         "sketch p on xy { curve=path([-4,0],line([4,0]),spline([[0,4],[-4,0]]))-rect(2,2) } b=extrude(p,1)",
     );

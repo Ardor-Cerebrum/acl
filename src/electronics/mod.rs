@@ -5,7 +5,7 @@ mod export;
 mod parse;
 
 use crate::{
-    Diagnostic, Parameter,
+    Diagnostic, Domain, Format, Parameter,
     document::{Input, Module, ModuleInfo},
 };
 use serde::Serialize;
@@ -18,8 +18,33 @@ pub(crate) struct Electronics;
 impl Module for Electronics {
     type Output = Board;
     const INFO: ModuleInfo = ModuleInfo {
+        domain: Domain::Electronics,
         name: "electronics",
         kinds: &["board"],
+        inputs: &["acl 1"],
+        operations: &[
+            "outline",
+            "mounts",
+            "component",
+            "pad",
+            "port",
+            "net",
+            #[cfg(feature = "brep")]
+            "board_envelope",
+        ],
+        checks: &[
+            "parameter_range",
+            "connectivity",
+            "voltage",
+            "clearance",
+            "min_track",
+        ],
+        outputs: if cfg!(feature = "brep") {
+            &[Format::KicadPcb, Format::Json, Format::Step, Format::Stl]
+        } else {
+            &[Format::KicadPcb, Format::Json]
+        },
+        guide: include_str!("../../docs/electronics.md"),
     };
     fn compile(input: Input<'_>) -> Result<Board> {
         if input.pose.is_some() {

@@ -9,7 +9,7 @@ Use the CLI directly. Prefer a trusted `acl` on PATH or `$HOME/.local/bin/acl`. 
 
 ## Understand the project
 
-1. Run `acl --version --json` and `acl modules --json`. Check which design kinds are present. Read `acl guide mechanics` or `acl guide electronics` for syntax supported by this binary.
+1. Run `acl --version --json` and `acl modules --json`. Check `kinds` and, when present, `inputs`, `operations`, `checks` and `outputs` before choosing a workflow. Read `acl guide MODULE` for syntax supported by this binary.
 2. Inspect the entry file and the siblings it references. For an existing design, run `acl info FILE --json` first. Capture units, parameters, requested pose, dimensions, nets, named checks and any pre-existing failures. An imported part may be shared by several assemblies.
 3. Prefer one-run overrides when exploring. Use `--set NAME=VALUE` for each parameter and `--pose NAME` for a named pose. Pass lengths in mm and angles in degrees. Edit the source only for requested persistent changes. Keep the original dialect, constraints and named interfaces. For new designs use `acl 1` with the appropriate module.
 

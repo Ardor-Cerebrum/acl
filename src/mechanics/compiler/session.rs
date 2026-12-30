@@ -160,6 +160,6 @@ impl AssemblySession {
         self.state
             .geometry
             .stl(self.state.size_mm)
-            .map_err(|e| Diagnostic::new(e).in_file(&self.path))
+            .map_err(|e| Diagnostic::export(e).in_file(&self.path))
     }
 }

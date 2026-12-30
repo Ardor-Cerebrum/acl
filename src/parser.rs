@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::geometry::{Point, Profile, Solid};
 use crate::lexer::Token;
-use crate::{Diagnostic, Model, Overrides, Parameter};
+use crate::{Diagnostic, Model, Overrides, Parameter, SourceHeader};
 
 type Result<T> = std::result::Result<T, Diagnostic>;
 
@@ -124,15 +124,19 @@ pub(crate) fn prism_syntax(t: &[Token]) -> bool {
     })
 }
 
-pub(crate) fn compile(tokens: &[Token], overrides: &Overrides) -> Result<Model> {
+pub(crate) fn compile(
+    tokens: &[Token],
+    header: &SourceHeader,
+    overrides: &Overrides,
+) -> Result<Model> {
     Parser {
         tokens,
-        pos: 0,
+        pos: crate::document::body_start(tokens),
         names: BTreeSet::new(),
         numbers: BTreeMap::new(),
         locations: BTreeMap::new(),
     }
-    .part(overrides)
+    .part(header, overrides)
 }
 
 impl<'a> Parser<'a> {
@@ -437,18 +441,7 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn part(&mut self, overrides: &Overrides) -> Result<Model> {
-        let header = self.take();
-        let version = self.take();
-        match (header.text, version.text) {
-            ("acl", "1") | ("partdown", "2" | "3") => {}
-            _ => return Err(header.error("expected acl 1, partdown 2 or partdown 3")),
-        }
-        let dialect = format!("{} {}", header.text, version.text);
-        if header.text == "acl" && self.accept("module") {
-            self.expect("mechanics")?;
-        }
-        self.expect("part")?;
+    fn part(&mut self, header: &SourceHeader, overrides: &Overrides) -> Result<Model> {
         let title = self.string()?;
         self.expect("{")?;
         let mut parameters = Vec::new();
@@ -462,7 +455,7 @@ impl<'a> Parser<'a> {
                 "" => return Err(at.error("expected '}'")),
                 "param" => {
                     self.take();
-                    parameters.push(self.parameter(version.text == "2", overrides)?);
+                    parameters.push(self.parameter(header.dialect == "partdown 2", overrides)?);
                 }
                 "let" => {
                     self.take();
@@ -509,6 +502,12 @@ impl<'a> Parser<'a> {
                                 .as_mut()
                                 .ok_or_else(|| op.error("extrude before drilling"))?,
                         )?,
+                        #[cfg(not(feature = "brep"))]
+                        name if crate::mechanics::requires_brep(name) => {
+                            return Err(op
+                                .error(format!("'{name}' requires the brep feature"))
+                                .code(crate::ErrorCode::UnavailableCapability));
+                        }
                         _ => return Err(op.error(format!("unsupported operation '{}'", op.text))),
                     }
                 }
@@ -521,15 +520,15 @@ impl<'a> Parser<'a> {
         let declared: BTreeSet<_> = parameters.iter().map(|p| &p.name).collect();
         for key in overrides.keys() {
             if !declared.contains(key) {
-                return Err(header
+                return Err(self.tokens[0]
                     .error(format!("unknown parameter '{key}'"))
                     .code(crate::ErrorCode::InvalidParameter)
                     .choices(declared));
             }
         }
         Ok(Model {
-            domain: crate::Domain::Mechanics,
-            dialect,
+            domain: header.domain,
+            dialect: header.dialect.clone(),
             title,
             material,
             parameters,

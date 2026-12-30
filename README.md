@@ -72,7 +72,7 @@ let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/jig.acl
 let settings = Overrides::from([("pitch".into(), 24.0)]);
 let part = compile(source, &settings).unwrap();
 assert_eq!(part.solid.size_mm(), [38.0, 18.0, 6.0]);
-let step: String = part.step();
+let step: String = part.step().unwrap();
 let stl: Vec<u8> = part.stl().unwrap();
 
 let main = Path::new("examples/slider/main.asm");
@@ -80,7 +80,7 @@ let assembly = compile_file(main, &Overrides::new(), Some("raised")).unwrap();
 assert_eq!(assembly.solid.solids(), 2);
 ```
 
-For either domain, use `compile_design` or `compile_design_file` and match on `Design::Mechanics` or `Design::Board`. The `compile` and `compile_file` functions above return a mechanical model.
+For either domain, use `compile_design` or `compile_design_file`. Check [available operations and outputs](docs/modules.md#inspect-and-export) with `design.module()`. Inspecting a design leaves STEP generation until you request it. When upgrading from 0.1.0, handle the `Result` returned by `Model::step()`.
 
 ## Contributing
 

@@ -1,10 +1,9 @@
 //! The document envelope is the extension point. A domain owns its grammar,
 //! lowering rules and solvers. No source file can load executable plugins.
-use crate::Design;
 #[cfg(feature = "electronics")]
 use crate::electronics::Electronics;
 use crate::{
-    Diagnostic, Overrides,
+    Design, Diagnostic, ErrorCode, Format, Overrides,
     lexer::{Token, lex},
     mechanics::Mechanics,
 };
@@ -42,37 +41,35 @@ impl SourceHeader {
 
     pub(crate) fn read(tokens: &[Token]) -> Result<Self, Diagnostic> {
         let word = |i: usize| tokens.get(i).map_or("", |t| t.text);
-        match (word(0), word(1)) {
-            ("acl", "1") => {}
-            ("partdown", "2" | "3") if word(2) != "module" => {}
-            _ => return Err(tokens[0].error("expected acl 1, partdown 2 or partdown 3")),
-        }
-        let explicit = word(2) == "module";
-        let name = if explicit {
-            word(3)
-        } else {
-            Mechanics::INFO.name
-        };
-        let (domain, info) = match name {
-            n if n == Mechanics::INFO.name => (Domain::Mechanics, Mechanics::INFO),
-            #[cfg(feature = "electronics")]
-            n if n == Electronics::INFO.name => (Domain::Electronics, Electronics::INFO),
-            _ => {
-                return Err(tokens[if explicit { 3 } else { 2 }]
-                    .error(format!("unsupported ACL module '{name}'"))
-                    .choices(MODULES.iter().map(|m| m.name)));
+        let dialect = format!("{} {}", word(0), word(1));
+        let info = if word(2) == "module" {
+            if dialect != "acl 1" {
+                return Err(tokens[0].error("a module selector requires acl 1"));
             }
+            ModuleInfo::find(word(3))
+                .map_err(|e| e.at_statement(tokens[3].line, tokens[3].column))?
+        } else {
+            DEFAULT_MODULE
         };
+        if !info.inputs.contains(&dialect.as_str()) {
+            return Err(tokens[0].error(format!("expected {}", info.inputs.join(" or "))));
+        }
         let index = body_start(tokens) - 1;
         let kind = word(index);
         if !info.kinds.contains(&kind) {
+            if info.domain == Domain::Mechanics && kind == "assembly" {
+                return Err(tokens[index]
+                    .error("expected 'part', assemblies require the brep feature")
+                    .code(ErrorCode::UnavailableCapability)
+                    .choices(info.kinds));
+            }
             return Err(tokens[index]
                 .error(format!("expected '{}'", info.kinds.join("' or '")))
                 .choices(info.kinds));
         }
         Ok(Self {
-            domain,
-            dialect: format!("{} {}", word(0), word(1)),
+            domain: info.domain,
+            dialect,
             assembly: kind == "assembly",
         })
     }
@@ -81,9 +78,35 @@ impl SourceHeader {
 /// Metadata and the compiler come from the same statically linked module.
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct ModuleInfo {
+    #[serde(skip)]
+    pub domain: Domain,
     pub name: &'static str,
     pub kinds: &'static [&'static str],
+    /// Source dialects accepted by this module. A header alone does not guarantee
+    /// support for every operation in a given dialect.
+    pub inputs: &'static [&'static str],
+    pub operations: &'static [&'static str],
+    pub checks: &'static [&'static str],
+    pub outputs: &'static [Format],
+    #[serde(skip)]
+    pub guide: &'static str,
 }
+
+impl ModuleInfo {
+    pub fn find(name: &str) -> Result<&'static Self, Diagnostic> {
+        MODULES.iter().find(|m| m.name == name).ok_or_else(|| {
+            let err = if name == "electronics" && !cfg!(feature = "electronics") {
+                Diagnostic::new("boards require the electronics feature")
+                    .code(ErrorCode::UnavailableCapability)
+            } else {
+                Diagnostic::new(format!("unsupported ACL module '{name}'"))
+            };
+            err.choices(MODULES.iter().map(|m| m.name))
+        })
+    }
+}
+
+pub const DEFAULT_MODULE: &ModuleInfo = &Mechanics::INFO;
 pub const MODULES: &[ModuleInfo] = &[
     Mechanics::INFO,
     #[cfg(feature = "electronics")]
