@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
-use ardor_cad::{Overrides, compile, compile_file};
+mod agent;
+use ardor_cad::{Design, Overrides, compile_design, compile_design_file};
 use serde_json::{Value, json};
 use std::env;
 use std::fs::OpenOptions;
@@ -9,9 +10,11 @@ use std::process::ExitCode;
 
 const HELP: &str = "ACL • Ardor CAD Language
   acl modules [--json]
+  acl guide [mechanics|electronics] [--json]
+  acl sweep FILE [--json]
   acl check FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
   acl info  FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
-  acl build FILE -o OUTPUT.step|OUTPUT.stl [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
+  acl build FILE -o OUTPUT.step|OUTPUT.stl|BOARD.kicad_pcb|BOARD.json [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
 
 Use --strict to treat warnings as errors.
 Repeat --set for more parameters. Length overrides are in mm.
@@ -33,6 +36,40 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
             println!("acl {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
+        "guide" => {
+            let name = args.next().unwrap_or("mechanics");
+            let content = match name {
+                #[cfg(feature = "brep")]
+                "mechanics" => include_str!("../docs/guide.md"),
+                #[cfg(not(feature = "brep"))]
+                "mechanics" => concat!(
+                    "# Stock parts\n\nUse a centred rectangle, an extrusion and through holes.\n\n```text\n",
+                    include_str!("../examples/jig.acl"),
+                    "```\n\nRun `acl check FILE --json` and `acl sweep FILE --json`.\n"
+                ),
+                #[cfg(feature = "electronics")]
+                "electronics" => include_str!("../docs/electronics.md"),
+                _ => return Err(error("unknown guide. Run acl modules")),
+            };
+            if args.next().is_some() {
+                return Err(error("guide takes at most one module name"));
+            }
+            if as_json {
+                println!("{}", json!({"ok":true,"module":name,"guide":content}));
+            } else {
+                print!("{content}");
+            }
+            return Ok(());
+        }
+        "sweep" => {
+            let file = args
+                .next()
+                .ok_or_else(|| error("sweep requires a project file"))?;
+            if file == "-" || args.next().is_some() {
+                return Err(error("usage: acl sweep FILE [--json]"));
+            }
+            return agent::sweep(file, as_json);
+        }
         "modules" if args.next().is_none() => {
             if as_json {
                 println!("{}", json!({"ok":true,"modules":ardor_cad::MODULES}));
@@ -45,9 +82,7 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         }
         "info" | "check" | "build" => (),
         _ => {
-            return Err(error(
-                "expected modules, check, info or build. See acl --help",
-            ));
+            return Err(error("unknown command. See acl --help"));
         }
     }
     let input = args.next().ok_or_else(|| error("missing input file"))?;
@@ -82,9 +117,9 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         }
     }
     if command == "build" && output.is_none() {
-        return Err(error("build requires -o FILE.step or -o FILE.stl"));
+        return Err(error("build requires -o FILE"));
     }
-    let model = if input == "-" {
+    let design = if input == "-" {
         if pose.is_some() {
             return Err(error("pose requires a project file"));
         }
@@ -93,33 +128,49 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
             .take(1024 * 1024 + 1)
             .read_to_string(&mut source)
             .map_err(error)?;
-        compile(&source, &overrides)
+        compile_design(&source, &overrides)
     } else {
-        compile_file(Path::new(input), &overrides, pose)
+        compile_design_file(Path::new(input), &overrides, pose)
     }
-    .map_err(|e| json!({"file":input,"line":e.line,"column":e.column,"message":e.message}))?;
+    .map_err(|e| agent::located(input, e))?;
+    let ext = output
+        .as_ref()
+        .and_then(|p| Path::new(p).extension())
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let model = match design {
+        Design::Mechanics(m) => m,
+        #[cfg(feature = "electronics")]
+        Design::Board(board) => {
+            #[cfg(feature = "brep")]
+            if matches!(ext.as_str(), "step" | "stp" | "stl") {
+                let mut m = board
+                    .mechanical_model()
+                    .map_err(|e| agent::located(input, e))?;
+                m.domain = ardor_cad::Domain::Electronics;
+                m.title = board.title;
+                m.parameters = board.parameters;
+                Box::new(m)
+            } else {
+                return board_output(board, output, &ext, as_json);
+            }
+            #[cfg(not(feature = "brep"))]
+            return board_output(board, output, &ext, as_json);
+        }
+    };
     if strict && !model.details.warnings.is_empty() {
         return Err(
             json!({"file":input, "message":model.details.warnings.join(" "), "warnings":model.details.warnings}),
         );
     }
     if let Some(path) = output {
-        let ext = Path::new(path)
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
         let data = match ext.as_str() {
             "step" | "stp" => model.step().into_bytes(),
             "stl" => model.stl().map_err(error)?,
             _ => return Err(error("output must end in .stl, .stp or .step")),
         };
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(path)
-            .map_err(|e| error(format!("{path}: {e}")))?;
-        file.write_all(&data).map_err(error)?;
+        write_output(path, &data)?;
     }
     let [x, y, z] = model.solid.size_mm();
     let volume = model.solid.volume_mm3();
@@ -173,6 +224,49 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     Ok(())
 }
 
+fn write_output(path: &str, data: &[u8]) -> Result<(), Value> {
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(path)
+        .map_err(|e| error(format!("{path}: {e}")))?;
+    file.write_all(data).map_err(error)
+}
+
+#[cfg(feature = "electronics")]
+fn board_output(
+    board: ardor_cad::electronics::Board,
+    output: Option<&str>,
+    ext: &str,
+    as_json: bool,
+) -> Result<(), Value> {
+    if let Some(path) = output {
+        let data = match ext {
+            "kicad_pcb" => board.kicad().into_bytes(),
+            "json" => serde_json::to_vec_pretty(&board).map_err(error)?,
+            _ => {
+                return Err(error(
+                    "expected .kicad_pcb or .json, or a 3D format with brep enabled",
+                ));
+            }
+        };
+        write_output(path, &data)?;
+    }
+    if as_json {
+        println!(
+            "{}",
+            json!({"ok":true,"module":"electronics","dialect":"acl 1","title":board.title,
+            "parameters":board.parameters,"board":board,"output":output})
+        );
+    } else {
+        println!("{} (electronics) · board checks passed", board.title);
+        if let Some(path) = output {
+            println!("Wrote {path}");
+        }
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     let as_json = args.iter().any(|a| a == "--json");
@@ -186,6 +280,16 @@ fn main() -> ExitCode {
                 eprint!("{path}:{line}:{column}: ");
             }
             eprintln!("{}", e["message"].as_str().unwrap_or("compilation failed"));
+            if let Some(names) = e["choices"].as_array() {
+                eprintln!(
+                    "Available options are {}",
+                    names
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
         }
         ExitCode::FAILURE
     } else {

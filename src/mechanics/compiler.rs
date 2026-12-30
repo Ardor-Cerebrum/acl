@@ -202,9 +202,11 @@ fn evaluate(
                 Kind::Use(e) => {
                     let v = val(&e)?;
                     let (kind, a) = v.call()?;
-                    if !matches!(kind, "part" | "assembly") || a.pos.len() != 1 {
+                    let supported = matches!(kind, "part" | "assembly")
+                        || (cfg!(feature = "electronics") && kind == "board");
+                    if !supported || a.pos.len() != 1 {
                         return Err(Diagnostic::new(
-                            "expected part or assembly with one file name",
+                            "expected a supported design kind with one file name",
                         ));
                     }
                     let file = a.pos[0].text()?;
@@ -229,7 +231,7 @@ fn evaluate(
                     } else {
                         None
                     };
-                    let child = project.load(file, kind == "assembly", &settings)?;
+                    let child = project.load(file, kind, &settings)?;
                     for (k, v) in &child.scope {
                         if !k.contains('.') && matches!(v, Expr::Num(..) | Expr::List(_)) {
                             d.scope
@@ -286,7 +288,7 @@ fn evaluate(
                         a.validate(1..=1, &["scale", "origin"])?;
                         let g = match &a.pos[0] {
                             Expr::Text(f) if f.ends_with(".part") || f.ends_with(".acl") => {
-                                let stock = project.load(f, false, &Scope::new())?;
+                                let stock = project.load(f, "part", &Scope::new())?;
                                 d.details
                                     .warnings
                                     .extend(stock.details.warnings.iter().cloned());
@@ -407,7 +409,8 @@ fn evaluate(
         .keys()
         .find(|k| !d.params.iter().any(|p| p.name == **k))
     {
-        return Err(Diagnostic::new(format!("unknown parameter '{k}'")));
+        return Err(Diagnostic::new(format!("unknown parameter '{k}'"))
+            .choices(d.params.iter().map(|p| &p.name)));
     }
     d.geometry = if asm {
         let mechanism = assembly::Mechanism::new(plan, components, d.details.frames.clone());

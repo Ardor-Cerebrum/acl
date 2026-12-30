@@ -95,9 +95,9 @@ impl Part {
     }
     fn get_sketch(&self, e: &Expr) -> Result<&Sketch> {
         let name = e.name()?;
-        self.sketches
-            .get(name)
-            .ok_or_else(|| Diagnostic::new(format!("unknown sketch '{name}'")))
+        self.sketches.get(name).ok_or_else(|| {
+            Diagnostic::new(format!("unknown sketch '{name}'")).choices(self.sketches.keys())
+        })
     }
     fn linear(&mut self, id: &str, s: Sketch, h: f64, cut: bool) -> Result<()> {
         let shapes = s
@@ -633,7 +633,9 @@ impl Part {
         let (id, selector) = s.split_once('.').unwrap_or((s, ""));
         let face = b.face(f);
         if !self.features.contains_key(id) {
-            return Err(Diagnostic::new(format!("unknown feature '{id}'")));
+            return Err(
+                Diagnostic::new(format!("unknown feature '{id}'")).choices(self.features.keys())
+            );
         }
         if !face.names.iter().any(|n| n.feature == id) {
             return Ok(false);
@@ -653,7 +655,26 @@ impl Part {
                 .iter()
                 .any(|n| n.feature == id && n.face == selector),
             _ => {
-                let target = axes(selector, 0.)?.z;
+                let target = axes(selector, 0.)
+                    .map_err(|_| {
+                        // A dimension can remove a face. Only offer selectors
+                        // that still match a face of this feature on this body.
+                        let names = [
+                            "top", "bottom", "front", "back", "left", "right", "start", "end",
+                            "sides", "inner", "outer", "surface",
+                        ];
+                        let choices =
+                            names
+                                .into_iter()
+                                .map(|key| format!("{id}.{key}"))
+                                .filter(|key| {
+                                    let expr = Expr::Name(key.clone());
+                                    b.face_ids()
+                                        .any(|f| self.selected(b, f, &expr).unwrap_or(false))
+                                });
+                        Diagnostic::new(format!("unknown face selector '{s}'")).choices(choices)
+                    })?
+                    .z;
                 let bounds = measure::face_bbox(b, f);
                 let h = extremum(&self.features[id].bounds, target);
                 (extremum(&bounds, target) - h).abs() < 1e-6

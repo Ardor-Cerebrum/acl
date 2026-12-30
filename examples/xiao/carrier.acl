@@ -1,0 +1,40 @@
+acl 1 module electronics board "XIAO ESP32C3 sensor carrier" {
+  // Fit prototype. The module supplies USB-C and the regulator.
+  // Check actual headers, USB stack height, antenna keep-out and pull-ups before manufacture.
+  param shift = 0 mm in -4..4 mm
+  param thickness = 1.6 mm in 1.2..2 mm
+  outline = rect(50 mm, 36 mm, thickness: thickness, clearance: 0.2 mm, min_track: 0.2 mm)
+  mounts = holes(at: [[-21, -14], [21, -14], [-21, 14], [21, 14]], drill: 3.2 mm)
+
+  let ring = 1.7 mm
+  let bore = 1 mm
+  component U1 = package("Seeed XIAO ESP32C3", at: [shift, 7 mm], size: [17.8, 21, 6.5]) {
+    D0 = pad(1, at: [-7.62, 7.62], d: ring, drill: bore, role: nc)
+    D1 = pad(2, at: [-7.62, 5.08], d: ring, drill: bore, role: nc)
+    D2 = pad(3, at: [-7.62, 2.54], d: ring, drill: bore, role: nc)
+    D3 = pad(4, at: [-7.62, 0], d: ring, drill: bore, role: nc)
+    SDA = pad(5, at: [-7.62, -2.54], d: ring, drill: bore, role: io, voltage: 3.3 V)
+    SCL = pad(6, at: [-7.62, -5.08], d: ring, drill: bore, role: io, voltage: 3.3 V)
+    D6 = pad(7, at: [-7.62, -7.62], d: ring, drill: bore, role: nc)
+    D7 = pad(8, at: [7.62, -7.62], d: ring, drill: bore, role: nc)
+    D8 = pad(9, at: [7.62, -5.08], d: ring, drill: bore, role: nc)
+    D9 = pad(10, at: [7.62, -2.54], d: ring, drill: bore, role: nc)
+    D10 = pad(11, at: [7.62, 0], d: ring, drill: bore, role: nc)
+    V33 = pad(12, at: [7.62, 2.54], d: ring, drill: bore, role: power_out, voltage: 3.3 V)
+    GND = pad(13, at: [7.62, 5.08], d: ring, drill: bore, role: power_out, voltage: 0 V)
+    VBUS = pad(14, at: [7.62, 7.62], d: ring, drill: bore, role: nc)
+    port usb = opening(at: [0, 10.5, 3.5], size: [10, 4.5])
+  }
+
+  component J1 = package("I2C sensor header 1x04", at: [0, -12.7], size: [10.16, 2.54, 8.5]) {
+    SDA = pad(1, at: [-3.81, 0], d: ring, drill: bore, role: io, voltage: 3300 mV)
+    SCL = pad(2, at: [-1.27, 0], d: ring, drill: bore, role: io, voltage: 3300 mV)
+    VCC = pad(3, at: [1.27, 0], d: ring, drill: bore, role: power_in, voltage: 3.3 V)
+    GND = pad(4, at: [3.81, 0], d: ring, drill: bore, role: power_in, voltage: 0 V)
+  }
+
+  net SDA = connect(U1.SDA, [shift - 10.4 mm, 4.46], [shift - 10.4 mm, -6], [-3.81, -10], J1.SDA, width: 0.25 mm)
+  net SCL = connect(U1.SCL, [shift - 5.5 mm, 1.92], [shift - 5.5 mm, -5], [-1.27, -10], J1.SCL, width: 0.25 mm, layer: bottom)
+  net V33 = connect(U1.V33, [shift + 5.5 mm, 9.54], [shift + 5.5 mm, -5], [1.27, -10], J1.VCC, width: 0.45 mm, layer: bottom)
+  net GND = connect(U1.GND, [shift + 10.4 mm, 12.08], [shift + 10.4 mm, -6], [3.81, -10], J1.GND, width: 0.45 mm)
+}

@@ -1,0 +1,16 @@
+acl 1 module mechanics part "Open tray with USB-C opening" {
+  param shift = 0 mm in -4..4 mm
+  use pcb = board("carrier.acl", shift: shift)
+  let outer = pcb.width + 6 mm
+  let depth = pcb.height + 6 mm
+  sketch base on xy(-2 mm) { shape = rect(outer, depth) }
+  body = extrude(base, 14 mm)
+  sketch cavity on body.top { shape = rect(pcb.width + 2 mm, pcb.height + 2 mm) }
+  pocket = cut(cavity, depth: 12.5 mm)
+  sketch usb on xz(-depth / 2 + 3 mm) {
+    window = rect(pcb.U1_usb_width + 1 mm, pcb.U1_usb_height + 1 mm,
+                  center: [pcb.U1_usb_x, pcb.U1_usb_z], corner: 0.8 mm)
+  }
+  access = cut(usb, depth: 3 mm)
+  frame origin = place(origin: [0,0,0], z: [0,0,1])
+}

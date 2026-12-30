@@ -15,7 +15,8 @@ name = "acl"
 path = "src/main.rs"
 
 [features]
-default = ["brep"]
+default = ["brep", "electronics"]
+electronics = []
 brep = ["dep:springrep", "dep:base64"]
 
 [dependencies]

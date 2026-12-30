@@ -264,7 +264,11 @@ fn axes(id: &str, d: f64) -> Result<Plane> {
         "back" => (Vec3::Y, -Vec3::X),
         "yz" | "right" => (Vec3::X, Vec3::Y),
         "left" => (-Vec3::X, -Vec3::Y),
-        _ => return Err(Diagnostic::new(format!("unknown plane '{id}'"))),
+        _ => {
+            return Err(Diagnostic::new(format!("unknown plane '{id}'")).choices([
+                "xy", "yz", "xz", "top", "bottom", "front", "back", "left", "right",
+            ]));
+        }
     };
     Ok(Plane::new(n * d, n, x)?)
 }
@@ -314,10 +318,10 @@ impl Part {
                 return f.plane();
             }
             if let Some((part, face)) = id.split_once('.') {
-                let feature = self
-                    .features
-                    .get(part)
-                    .ok_or_else(|| Diagnostic::new(format!("unknown feature '{part}'")))?;
+                let feature = self.features.get(part).ok_or_else(|| {
+                    Diagnostic::new(format!("unknown feature '{part}'"))
+                        .choices(self.features.keys())
+                })?;
                 if face == "floor"
                     && let Some((sketch, h, true)) = &feature.tool
                 {

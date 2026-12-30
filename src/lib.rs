@@ -2,8 +2,11 @@
 #![forbid(unsafe_code)]
 
 mod document;
+#[cfg(feature = "electronics")]
+pub mod electronics;
 mod geometry;
-#[cfg(feature = "brep")]
+#[cfg(any(feature = "brep", feature = "electronics"))]
+#[cfg_attr(not(feature = "brep"), allow(dead_code))]
 mod language;
 mod lexer;
 pub mod mechanics;
@@ -26,6 +29,8 @@ pub struct Diagnostic {
     pub line: usize,
     pub column: usize,
     pub message: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
 }
 
 impl Diagnostic {
@@ -34,7 +39,13 @@ impl Diagnostic {
             line: 1,
             column: 1,
             message: message.to_string(),
+            choices: Vec::new(),
         }
+    }
+
+    pub(crate) fn choices(mut self, names: impl IntoIterator<Item = impl ToString>) -> Self {
+        self.choices = names.into_iter().take(32).map(|n| n.to_string()).collect();
+        self
     }
 }
 
@@ -83,17 +94,56 @@ impl Model {
     }
 }
 
-/// Compile self-contained source. No file access is granted to the program.
-pub fn compile(source: &str, overrides: &Overrides) -> Result<Model, Diagnostic> {
-    document::compile::<mechanics::Mechanics>(source, None, overrides, None)
+/// A compiled ACL document. Electrical checks do not require a solid.
+#[derive(Debug)]
+pub enum Design {
+    Mechanics(Box<Model>),
+    #[cfg(feature = "electronics")]
+    Board(electronics::Board),
+}
+
+impl Design {
+    pub fn parameters(&self) -> &[Parameter] {
+        match self {
+            Self::Mechanics(m) => &m.parameters,
+            #[cfg(feature = "electronics")]
+            Self::Board(b) => &b.parameters,
+        }
+    }
+
+    fn mechanics(self) -> Result<Model, Diagnostic> {
+        match self {
+            Self::Mechanics(m) => Ok(*m),
+            #[cfg(feature = "electronics")]
+            Self::Board(_) => Err(Diagnostic::new(
+                "expected a mechanical design, use compile_design for boards",
+            )),
+        }
+    }
+}
+
+/// Compile self-contained source without file access.
+pub fn compile_design(source: &str, overrides: &Overrides) -> Result<Design, Diagnostic> {
+    document::compile(source, None, overrides, None)
 }
 
 /// Resolve a file and its sibling dependencies, evaluating one assembly pose.
+pub fn compile_design_file(
+    path: &Path,
+    overrides: &Overrides,
+    pose: Option<&str>,
+) -> Result<Design, Diagnostic> {
+    document::compile(&document::read(path)?, Some(path), overrides, pose)
+}
+
+pub fn compile(source: &str, overrides: &Overrides) -> Result<Model, Diagnostic> {
+    compile_design(source, overrides)?.mechanics()
+}
+
 pub fn compile_file(
     path: &Path,
     overrides: &Overrides,
     pose: Option<&str>,
 ) -> Result<Model, Diagnostic> {
-    let source = document::read(path)?;
-    document::compile::<mechanics::Mechanics>(&source, Some(path), overrides, pose)
+    compile_design_file(path, overrides, pose)?.mechanics()
 }

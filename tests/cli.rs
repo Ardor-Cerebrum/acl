@@ -6,6 +6,23 @@ fn acl() -> Command {
     Command::new(env!("CARGO_BIN_EXE_acl"))
 }
 
+fn guide_example(module: &str) -> String {
+    let r = acl().args(["guide", module, "--json"]).output().unwrap();
+    assert!(r.status.success());
+    let json: Value = serde_json::from_slice(&r.stdout).unwrap();
+    assert_eq!(json["module"], module);
+    json["guide"]
+        .as_str()
+        .unwrap()
+        .split_once("```text\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0
+        .to_owned()
+}
+
 #[test]
 fn info_is_machine_readable() {
     let list = acl().args(["modules", "--json"]).output().unwrap();
@@ -17,6 +34,13 @@ fn info_is_machine_readable() {
         modules["modules"][0]["kinds"].as_array().unwrap().len(),
         if cfg!(feature = "brep") { 2 } else { 1 }
     );
+    for m in modules["modules"].as_array().unwrap() {
+        let name = m["name"].as_str().unwrap();
+        let example = guide_example(name);
+        let header = ardor_cad::SourceHeader::parse(&example).unwrap();
+        assert_eq!(serde_json::to_value(header.domain).unwrap(), name);
+        ardor_cad::compile_design(&example, &Default::default()).unwrap();
+    }
     let r = acl()
         .args(["info", "examples/jig.acl", "--set", "pitch=24", "--json"])
         .output()
@@ -112,4 +136,27 @@ fn strict_mode_exports_a_checked_assembly_pose() {
     assert_eq!(report["solids"], 2);
     assert_eq!(report["size_mm"][2], 32.);
     assert!(out.exists());
+}
+
+#[cfg(feature = "brep")]
+#[test]
+fn failed_face_selection_reports_live_choices_and_blocks_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("plate.acl");
+    let output = dir.path().join("plate.step");
+    let plate = guide_example("mechanics");
+    fs::write(&input, plate.replace("body.top", "body.roof")).unwrap();
+    let r = acl()
+        .arg("build")
+        .arg(&input)
+        .args(["--json", "-o"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(!r.status.success() && !output.exists());
+    let response: Value = serde_json::from_slice(&r.stderr).unwrap();
+    let choices = response["error"]["choices"].as_array().unwrap();
+    assert!(choices.iter().any(|x| x == "body.top"));
+    assert!(!choices.iter().any(|x| x == "body.roof"));
+    assert_eq!(response["error"]["line"], 5);
 }

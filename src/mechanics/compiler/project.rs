@@ -99,7 +99,7 @@ impl Project {
         }
         self.file(name)
     }
-    pub fn load(&mut self, name: &str, assembly: bool, vars: &Scope) -> Result<Rc<Design>> {
+    pub fn load(&mut self, name: &str, kind: &str, vars: &Scope) -> Result<Rc<Design>> {
         if self.pending.len() >= 16 || !self.pending.insert(name.into()) {
             return Err(Diagnostic::new(format!(
                 "cyclic or too deep import: {name}"
@@ -109,12 +109,11 @@ impl Project {
         let source = std::str::from_utf8(&data).map_err(Diagnostic::new)?;
         let tokens = crate::lexer::lex(source)?;
         let header = SourceHeader::read(&tokens)?;
-        if header.assembly != assembly {
+        if header.kind() != kind {
             return Err(Diagnostic::new(format!("wrong design type for '{name}'")));
         }
-        if vars.is_empty()
-            && let Some(d) = self.defaults.get(name)
-        {
+        let default_instance = vars.is_empty();
+        if default_instance && let Some(d) = self.defaults.get(name) {
             self.pending.remove(name);
             return Ok(d.clone());
         }
@@ -122,6 +121,33 @@ impl Project {
         if self.builds > 512 {
             return Err(Diagnostic::new("too many component evaluations"));
         }
+        // Board overrides apply before the fit envelope is generated. Its
+        // coordinates are ordinary mechanical dimensions for the parent.
+        #[cfg(feature = "electronics")]
+        let empty = Scope::new();
+        #[cfg(feature = "electronics")]
+        let envelope;
+        #[cfg(feature = "electronics")]
+        let (tokens, header, vars) = if kind == "board" {
+            let settings = vars
+                .iter()
+                .map(|(k, v)| Ok((k.clone(), v.mm()?)))
+                .collect::<Result<crate::Overrides>>()?;
+            let crate::Design::Board(board) =
+                crate::compile_design(source, &settings).map_err(|mut e| {
+                    e.message = format!("{name}: {}", e.message);
+                    e
+                })?
+            else {
+                return Err(Diagnostic::new("expected an electronics board"));
+            };
+            envelope = board.envelope();
+            let body = crate::lexer::lex(&envelope)?;
+            let h = SourceHeader::read(&body)?;
+            (body, h, &empty)
+        } else {
+            (tokens, header, vars)
+        };
         let child = syntax::parse(&tokens, &header)
             .and_then(|program| super::evaluate(self, program, &header, vars, None))
             .map_err(|mut e| {
@@ -130,7 +156,7 @@ impl Project {
             })?;
         self.pending.remove(name);
         let child = Rc::new(child);
-        if vars.is_empty() {
+        if default_instance {
             self.defaults.insert(name.into(), child.clone());
         }
         Ok(child)

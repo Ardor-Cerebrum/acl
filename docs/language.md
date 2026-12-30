@@ -1,6 +1,6 @@
 # ACL 1 reference
 
-Each file declares a dialect and one design. The optional module selector defaults to `mechanics`. A standalone `part` can include imported shapes, ordered features, metadata and geometric checks. An `assembly` joins instances using named frames.
+Each file declares a dialect and one design. The optional module selector defaults to `mechanics`. A standalone `part` can include imported shapes, ordered features, metadata and geometric checks. An `assembly` joins instances using named frames. For `acl 1 module electronics board`, voltage units and the `use pcb = board("carrier.acl")` interface, see the [electronics guide](electronics.md).
 
 ```text
 acl 1

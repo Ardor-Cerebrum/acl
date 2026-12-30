@@ -1,6 +1,6 @@
 # ACL · Ardor CAD Language
 
-ACL describes physical designs as text. The first domain, **mechanics**, builds parametric parts and assemblies from ACL 1 and a [tested subset of Partdown 2 and 3](docs/compatibility.md). It runs locally as a Rust library or as the standalone `acl` executable. No Node.js, Python, hosted service or CAD installation is required at runtime.
+ACL describes physical designs as text. **Mechanics** builds parametric parts and assemblies from ACL 1 and a [tested subset of Partdown 2 and 3](docs/compatibility.md). **Electronics** checks pins, nets and simple two-layer layouts. A board can drive dimensions in its enclosure. ACL runs locally as a Rust library or as the standalone `acl` executable. No Node.js, Python, hosted service or CAD installation is required at runtime.
 
 ACL parses and evaluates designs directly. It owns the units, parameters, features, assembly constraints and checks. The full compiler uses a pinned [SpringRep fork](vendor/springrep/UPSTREAM.md) for solid geometry. A smaller build supports [stock parts](docs/language.md#original-stock-grammar) with ACL's own geometry and exporters.
 
@@ -57,12 +57,28 @@ part "Drilling jig" {
 ./target/release/acl build examples/slider/main.asm --strict -o rest.stl
 ```
 
-- `modules` lists the linked [modules](docs/modules.md) and the design kinds in this binary. Only mechanics is installed.
+## Edit with the CLI
+
+- `modules` lists the linked [modules](docs/modules.md) and the design kinds in this binary. `guide mechanics` and `guide electronics` print offline examples for the corresponding domains.
+- `sweep FILE --json` tests each non-default endpoint with the other parameters at their defaults. A failure reports `error.trials` on stderr. Replay a `verified_value` with `check FILE --set NAME=VALUE`. It is one value that compiled. The range may still contain invalid designs.
 - `check` compiles a design and enforces declared checks. `info` includes parameters, poses and check results. Use `--json` for frames, joints, materials, manufacturing routes, dependencies and warnings.
-- `build` writes STEP (`.step` or `.stp`) or binary STL (`.stl`). Existing files are protected. A failed design check blocks export.
+- `build` writes STEP (`.step` or `.stp`), binary STL (`.stl`), or for boards a KiCad layout (`.kicad_pcb`) or `.json`. Existing files are protected. A failed design check blocks export.
 - `--strict` also blocks exports with compiler warnings. Read them when trying the [pinion](examples/pinion.acl), [spring](examples/spring.acl) and [stud](examples/stud.acl).
 - Use `-` for self-contained parts. Load projects from disk. Repeat `--set name=value` to override parameters in mm, degrees, grams or unitless numbers.
-- With `--json`, successes go to stdout. Errors go to stderr with a nonzero exit status. Imported component errors include the sibling file name.
+- With `--json`, successes go to stdout. Errors go to stderr with a nonzero exit status. Imported component errors include the sibling file name. For unknown faces or pins, use `error.choices` to inspect names available in this design.
+
+## Move a USB-C port and its enclosure opening
+
+The [XIAO carrier](examples/xiao/carrier.acl) routes four nets to a sensor header. Move the module 4 mm to the right in both exports. The [tray](examples/xiao/tray.acl) reads the USB-C position and size from the board. The [assembly](examples/xiao/main.asm) checks clearance and collisions.
+
+```sh
+./target/release/acl guide electronics
+./target/release/acl sweep examples/xiao/main.asm --json
+./target/release/acl build examples/xiao/carrier.acl --set shift=4 -o carrier.kicad_pcb
+./target/release/acl build examples/xiao/main.asm --set shift=4 --strict -o assembly.step
+```
+
+The [electronics guide](docs/electronics.md) describes the two-layer layout, the simplified 3D model and the checks still needed before fabrication.
 
 ## Check a board under a lid
 
@@ -92,7 +108,7 @@ let assembly = compile_file(main, &Overrides::new(), Some("raised")).unwrap();
 assert_eq!(assembly.solid.solids(), 2);
 ```
 
-See the [language reference](docs/language.md) for units, constraints and export details. The [compatibility matrix](docs/compatibility.md) distinguishes tested inputs from unsupported features.
+For either domain, use `compile_design` or `compile_design_file` and match on `Design::Mechanics` or `Design::Board`. The `compile` and `compile_file` functions above return a mechanical model. See the [language reference](docs/language.md) for units, constraints and export details. The [compatibility matrix](docs/compatibility.md) distinguishes tested inputs from unsupported features.
 
 ## Development
 
@@ -100,6 +116,7 @@ See the [language reference](docs/language.md) for units, constraints and export
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+cargo test --locked --no-default-features --features electronics --test electronics
 ```
 
 The [domain boundaries](docs/modules.md) separate the document header and diagnostics from mechanical construction. The file compiler reads only referenced siblings and evaluates them in memory. The compiler has no script evaluator. Limit CPU and memory externally when processing untrusted geometry.

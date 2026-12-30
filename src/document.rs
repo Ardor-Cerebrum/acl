@@ -1,5 +1,8 @@
 //! The document envelope is the extension point. A domain owns its grammar,
 //! lowering rules and solvers. No source file can load executable plugins.
+use crate::Design;
+#[cfg(feature = "electronics")]
+use crate::electronics::Electronics;
 use crate::{
     Diagnostic, Overrides,
     lexer::{Token, lex},
@@ -12,6 +15,8 @@ use std::{fs::File, io::Read, path::Path};
 #[serde(rename_all = "lowercase")]
 pub enum Domain {
     Mechanics,
+    #[cfg(feature = "electronics")]
+    Electronics,
 }
 
 #[derive(Debug, PartialEq)]
@@ -22,14 +27,23 @@ pub struct SourceHeader {
 }
 
 impl SourceHeader {
+    pub fn kind(&self) -> &'static str {
+        match self.domain {
+            Domain::Mechanics if self.assembly => "assembly",
+            Domain::Mechanics => "part",
+            #[cfg(feature = "electronics")]
+            Domain::Electronics => "board",
+        }
+    }
+
     pub fn parse(source: &str) -> Result<Self, Diagnostic> {
         Self::read(&lex(source)?)
     }
 
     pub(crate) fn read(tokens: &[Token]) -> Result<Self, Diagnostic> {
-        let (dialect, kind) = header::<Mechanics>(tokens)?;
+        let (domain, dialect, kind) = header(tokens)?;
         Ok(Self {
-            domain: Domain::Mechanics,
+            domain,
             dialect,
             assembly: kind == "assembly",
         })
@@ -42,7 +56,11 @@ pub struct ModuleInfo {
     pub name: &'static str,
     pub kinds: &'static [&'static str],
 }
-pub const MODULES: &[ModuleInfo] = &[Mechanics::INFO];
+pub const MODULES: &[ModuleInfo] = &[
+    Mechanics::INFO,
+    #[cfg(feature = "electronics")]
+    Electronics::INFO,
+];
 
 pub(crate) trait Module {
     type Output;
@@ -64,7 +82,7 @@ pub(crate) fn body_start(tokens: &[Token]) -> usize {
     if tokens[2].text == "module" { 5 } else { 3 }
 }
 
-fn header<'a, M: Module>(tokens: &'a [Token<'a>]) -> Result<(String, &'a str), Diagnostic> {
+fn header<'a>(tokens: &'a [Token<'a>]) -> Result<(Domain, String, &'a str), Diagnostic> {
     let word = |i: usize| tokens.get(i).map_or("", |t| t.text);
     match (word(0), word(1)) {
         ("acl", "1") => {}
@@ -77,17 +95,24 @@ fn header<'a, M: Module>(tokens: &'a [Token<'a>]) -> Result<(String, &'a str), D
     } else {
         Mechanics::INFO.name
     };
-    if name != M::INFO.name {
-        return Err(
-            tokens[if explicit { 3 } else { 2 }].error(format!("unsupported ACL module '{name}'"))
-        );
-    }
+    let (domain, info) = match name {
+        n if n == Mechanics::INFO.name => (Domain::Mechanics, Mechanics::INFO),
+        #[cfg(feature = "electronics")]
+        n if n == Electronics::INFO.name => (Domain::Electronics, Electronics::INFO),
+        _ => {
+            return Err(tokens[if explicit { 3 } else { 2 }]
+                .error(format!("unsupported ACL module '{name}'"))
+                .choices(MODULES.iter().map(|m| m.name)));
+        }
+    };
     let index = body_start(tokens) - 1;
     let kind = word(index);
-    if !M::INFO.kinds.contains(&kind) {
-        return Err(tokens[index].error(format!("expected '{}'", M::INFO.kinds.join("' or '"))));
+    if !info.kinds.contains(&kind) {
+        return Err(tokens[index]
+            .error(format!("expected '{}'", info.kinds.join("' or '")))
+            .choices(info.kinds));
     }
-    Ok((format!("{} {}", word(0), word(1)), kind))
+    Ok((domain, format!("{} {}", word(0), word(1)), kind))
 }
 
 pub(crate) fn read(path: &Path) -> Result<String, Diagnostic> {
@@ -106,18 +131,18 @@ pub(crate) fn read(path: &Path) -> Result<String, Diagnostic> {
     Ok(text)
 }
 
-pub(crate) fn compile<M: Module>(
+pub(crate) fn compile(
     source: &str,
     path: Option<&Path>,
     overrides: &Overrides,
     pose: Option<&str>,
-) -> Result<M::Output, Diagnostic> {
+) -> Result<Design, Diagnostic> {
     let tokens = lex(source)?;
-    let (dialect, kind) = header::<M>(&tokens)?;
+    let (domain, dialect, kind) = header(&tokens)?;
     if overrides.values().any(|n| !n.is_finite()) {
         return Err(Diagnostic::new("expected finite overrides"));
     }
-    M::compile(Input {
+    let input = Input {
         source,
         tokens: &tokens,
         dialect,
@@ -125,38 +150,12 @@ pub(crate) fn compile<M: Module>(
         path,
         overrides,
         pose,
-    })
-}
-
-#[cfg(all(test, feature = "brep"))]
-mod tests {
-    use super::*;
-    use crate::language::{Parser, eval};
-
-    #[test]
-    fn a_module_can_return_a_dimension_without_a_solid() {
-        struct Measure;
-        impl Module for Measure {
-            type Output = f64;
-            const INFO: ModuleInfo = ModuleInfo {
-                name: "measure",
-                kinds: &["length"],
-            };
-            fn compile(input: Input<'_>) -> Result<f64, Diagnostic> {
-                let mut parser = Parser::new(input.tokens, body_start(input.tokens));
-                parser.need("{")?;
-                let value = parser.expr()?;
-                parser.need("}")?;
-                parser.need("")?;
-                eval::resolve(&value, &eval::Scope::new(), &mut 100)?.mm()
-            }
-        }
-        let run = |source: &str| compile::<Measure>(source, None, &Overrides::new(), None);
-        let source = "acl 1 module measure length { 2 cm + 5 mm }";
-        assert_eq!(run(source).unwrap(), 25.);
-        assert!(run(&source.replace("5 mm", "5 deg")).is_err());
-        assert!(run(&source.replace("measure", "mechanics")).is_err());
-        assert!(run(&source.replace("length", "part")).is_err());
-        assert!(crate::compile(source, &Overrides::new()).is_err());
+    };
+    match domain {
+        Domain::Mechanics => Mechanics::compile(input)
+            .map(Box::new)
+            .map(Design::Mechanics),
+        #[cfg(feature = "electronics")]
+        Domain::Electronics => Electronics::compile(input).map(Design::Board),
     }
 }

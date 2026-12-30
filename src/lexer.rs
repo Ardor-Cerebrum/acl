@@ -13,6 +13,7 @@ impl Token<'_> {
             line: self.line,
             column: self.column,
             message: message.into(),
+            choices: Vec::new(),
         }
     }
 }
