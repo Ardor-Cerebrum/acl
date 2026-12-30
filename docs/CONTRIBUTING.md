@@ -1,0 +1,36 @@
+# Contributing to ACL
+
+Small reproductions, fixes and clearer examples are welcome. For a language change, start with an [issue](https://github.com/Ardor-Cerebrum/acl/issues) showing the model you want to write and the result you expect. For security concerns, follow the [security policy](SECURITY.md).
+
+## Reproduce a problem
+
+Include the command, `acl --version`, OS and architecture. For a source build, include `git rev-parse --short HEAD`. Keep the entry file and any imports needed to reproduce the problem. Only share models you have permission to publish.
+
+For a geometry bug, give a measurement and units. For example, with `pitch=24` the [jig](../examples/jig.acl) should be 38 mm long. A successful export alone cannot establish the size.
+
+## Check a change
+
+Use stable Rust with rustfmt and Clippy. Run commands from the repository root. This example compares the three jig formats at their defaults, then checks the shorter ACL jig.
+
+```sh
+cargo test --locked --release --test compiler three_headers_produce_the_same_solid
+cargo run --locked --release -- info examples/jig.acl --set pitch=24 --json
+```
+
+For Rust changes, run the following checks locally.
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --release
+```
+
+CI also tests each [feature combination](modules.md) and [packages the CLI](release.md). To reproduce an isolated build, add `--no-default-features` to the test command, optionally followed by `--features brep` or `--features electronics`.
+
+For export changes, run `cargo build --release --locked` and `cargo xtask verify examples`. The [external comparisons](compatibility.md#reproduce-the-comparisons) are optional. See [known warnings](mechanics-audit.md) when interpreting results.
+
+## Submit a pull request
+
+Work on a branch in your fork and target `main`. Explain what changes for a user and how you verified it. Extend a nearby test when it covers the same case. For new fixtures, record the source and redistribution terms. Keep generated exports out of the diff.
+
+Keep comments specific to the work and respectful. Maintainers merge through pull requests after the checks pass and review threads are resolved. Contributions to ACL use the [MIT license](../LICENSE). Third-party files keep their own terms.
