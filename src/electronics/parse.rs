@@ -23,12 +23,12 @@ impl Reader<'_> {
         args.validate(count, keys)?;
         Ok(args)
     }
-    fn component(&mut self, line: usize) -> Result<Component> {
+    fn component(&mut self, location: Location) -> Result<Component> {
         let a = self.call("package", 1..=1, &["at", "size"])?;
         let value = a.pos[0].text()?;
         if value.is_empty() || value.len() > 128 || value.chars().any(char::is_control) {
             return Err(at(
-                line,
+                location,
                 "expected a printable package value of 1 to 128 bytes",
             ));
         }
@@ -38,7 +38,7 @@ impl Reader<'_> {
             size_mm: size(a.get("size")?)?,
             pins: BTreeMap::new(),
             ports: BTreeMap::new(),
-            line,
+            location,
         };
         self.p.need("{")?;
         let mut numbers = std::collections::BTreeSet::new();
@@ -52,24 +52,12 @@ impl Reader<'_> {
             if component.pins.contains_key(&name) || component.ports.contains_key(&name) {
                 return Err(start.error(format!("duplicate package member '{name}'")));
             }
+            let locate = |e: Diagnostic| e.at_statement(start.line, start.column);
             if port {
-                let a = self.call("opening", 0..=0, &["at", "size"])?;
-                component.ports.insert(
-                    name,
-                    Port {
-                        line: start.line,
-                        offset_mm: coords(a.get("at")?)?,
-                        size_mm: size(a.get("size")?)?,
-                    },
-                );
+                let opening = self.opening(start.into()).map_err(locate)?;
+                component.ports.insert(name, opening);
             } else {
-                let pad = self.pad(start.line).map_err(|mut e| {
-                    if e.line == 1 {
-                        e.line = start.line;
-                        e.column = start.column;
-                    }
-                    e
-                })?;
+                let pad = self.pad(start.into()).map_err(locate)?;
                 if !numbers.insert(pad.number) {
                     return Err(start.error(format!("duplicate pad number {}", pad.number)));
                 }
@@ -77,11 +65,19 @@ impl Reader<'_> {
             }
         }
         if component.pins.is_empty() {
-            return Err(at(line, "a package needs at least one pad"));
+            return Err(at(location, "a package needs at least one pad"));
         }
         Ok(component)
     }
-    fn pad(&mut self, line: usize) -> Result<Pad> {
+    fn opening(&mut self, location: Location) -> Result<Port> {
+        let a = self.call("opening", 0..=0, &["at", "size"])?;
+        Ok(Port {
+            location,
+            offset_mm: coords(a.get("at")?)?,
+            size_mm: size(a.get("size")?)?,
+        })
+    }
+    fn pad(&mut self, location: Location) -> Result<Pad> {
         let a = self.call("pad", 1..=1, &["at", "d", "drill", "role", "voltage"])?;
         let role = match a.get("role")?.name()? {
             "power_out" => Role::PowerOut,
@@ -92,7 +88,7 @@ impl Reader<'_> {
             "passive" => Role::Passive,
             "nc" => Role::Nc,
             name => {
-                return Err(at(line, format!("unknown pad role '{name}'")).choices([
+                return Err(at(location, format!("unknown pad role '{name}'")).choices([
                     "power_out",
                     "power_in",
                     "input",
@@ -109,12 +105,12 @@ impl Reader<'_> {
             .transpose()?;
         if matches!(role, Role::PowerIn | Role::PowerOut) && voltage_v.is_none() {
             return Err(at(
-                line,
+                location,
                 "power pads require an explicit voltage in V or mV",
             ));
         }
         Ok(Pad {
-            line,
+            location,
             number: a.pos[0].count()?,
             offset_mm: coords(a.get("at")?)?,
             diameter_mm: a.get("d")?.positive()?,
@@ -143,11 +139,11 @@ fn size<const N: usize>(e: &Expr) -> Result<[f64; N]> {
     Ok(values)
 }
 
-fn net(line: usize, a: Args, components: &BTreeMap<String, Component>) -> Result<Net> {
+fn net(location: Location, a: Args, components: &BTreeMap<String, Component>) -> Result<Net> {
     let layer = match a.word("layer", "top")? {
         "top" => Layer::Top,
         "bottom" => Layer::Bottom,
-        _ => return Err(at(line, "unknown copper layer").choices(["top", "bottom"])),
+        _ => return Err(at(location, "unknown copper layer").choices(["top", "bottom"])),
     };
     let mut pins = Vec::new();
     let mut points = Vec::new();
@@ -159,25 +155,26 @@ fn net(line: usize, a: Args, components: &BTreeMap<String, Component>) -> Result
         let pin = expr.name()?;
         let (id, key) = pin
             .split_once('.')
-            .ok_or_else(|| at(line, "expected a pin such as U1.SDA"))?;
+            .ok_or_else(|| at(location, "expected a pin such as U1.SDA"))?;
         let part = components.get(id).ok_or_else(|| {
-            at(line, format!("unknown component '{id}'")).choices(components.keys())
+            at(location, format!("unknown component '{id}'")).choices(components.keys())
         })?;
         let pad = part.pins.get(key).ok_or_else(|| {
-            at(line, format!("unknown pin '{pin}'"))
+            at(location, format!("unknown pin '{pin}'"))
                 .choices(part.pins.keys().map(|k| format!("{id}.{k}")))
         })?;
         if layer == Layer::Bottom && pad.drill_mm.is_none() {
-            return Err(
-                at(line, format!("bottom track cannot reach top SMD pad {pin}"))
-                    .code(crate::ErrorCode::Layout),
-            );
+            return Err(at(
+                location,
+                format!("bottom track cannot reach top SMD pad {pin}"),
+            )
+            .code(crate::ErrorCode::Layout));
         }
         points.push(pad.center(part));
         pins.push(pin.to_string());
     }
     Ok(Net {
-        line,
+        location,
         pins,
         points_mm: points,
         width_mm: a.get("width")?.positive()?,
@@ -256,18 +253,18 @@ pub(super) fn parse(input: Input<'_>) -> Result<Board> {
                     let drill_mm = a.get("drill")?.positive()?;
                     for p in a.get("at")?.list()? {
                         holes.push(Hole {
-                            line: start.line,
+                            location: start.into(),
                             center_mm: coords(p)?,
                             drill_mm,
                         })
                     }
                 }
                 "component" => {
-                    components.insert(id.clone(), reader.component(start.line)?);
+                    components.insert(id.clone(), reader.component(start.into())?);
                 }
                 "net" => {
                     let a = reader.call("connect", 2..=1024, &["width", "layer"])?;
-                    pending.push((id.clone(), start.line, a));
+                    pending.push((id.clone(), start, a));
                 }
                 _ => {
                     return Err(start
@@ -277,13 +274,7 @@ pub(super) fn parse(input: Input<'_>) -> Result<Board> {
             }
             Ok(())
         };
-        read().map_err(|mut e| {
-            if e.line == 1 && e.column == 1 {
-                e.line = start.line;
-                e.column = start.column;
-            }
-            e
-        })?;
+        read().map_err(|e| e.at_statement(start.line, start.column))?;
     }
     reader.p.need("")?;
     for key in input.overrides.keys() {
@@ -293,13 +284,9 @@ pub(super) fn parse(input: Input<'_>) -> Result<Board> {
                 .choices(parameters.iter().map(|p| &p.name)));
         }
     }
-    for (id, line, a) in pending {
-        let route = net(line, a, &components).map_err(|mut e| {
-            if e.line == 1 {
-                e.line = line;
-            }
-            e
-        })?;
+    for (id, start, a) in pending {
+        let route = net(start.into(), a, &components)
+            .map_err(|e| e.at_statement(start.line, start.column))?;
         nets.insert(id, route);
     }
     let outline = outline.ok_or_else(|| Diagnostic::new("missing board outline"))?;

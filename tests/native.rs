@@ -66,6 +66,7 @@ fn variable_dimensions_and_units_propagate_across_files() {
     fs::write(d.path().join("tile.acl"), src).unwrap();
     let path = d.path().join("test.acl");
     let main = r#"acl 1 part "Holder" {
+        use stock=part("tile.acl")
         use tile=part("tile.acl",edge:3 cm)
         let border=formula(x,is:rect(x,x))
         sketch plan on xy { square=border(tile.diagonal) }
@@ -74,6 +75,13 @@ fn variable_dimensions_and_units_propagate_across_files() {
     fs::write(&path, main).unwrap();
     let m = compile_file(&path, &Overrides::new(), None).unwrap();
     close(m.solid.volume_mm3(), 5400.);
+    fs::write(
+        &path,
+        main.replace("part(\"tile.acl\",edge:3 cm)", "assembly(\"tile.acl\")"),
+    )
+    .unwrap();
+    let err = compile_file(&path, &Overrides::new(), None).unwrap_err();
+    assert_eq!(err.code, ardor_cad::ErrorCode::ImportFailed);
     for invalid in ["3 mm", "3 deg", "5 cm"] {
         fs::write(&path, main.replace("3 cm", invalid)).unwrap();
         assert!(compile_file(&path, &Overrides::new(), None).is_err());
@@ -201,20 +209,6 @@ fn advanced_profiles_reject_unknown_options_and_unbounded_expansions() {
         );
     }
     assert!(compile(&s.replace("rect(x,x)", "f(x)"), &Overrides::new()).is_err());
-}
-
-#[test]
-fn rejected_assembly_check_identifies_its_source_line() {
-    let file = std::path::Path::new("examples/pcb-fit/main.acl");
-    let e = compile_file(file, &Overrides::from([("lid_height".into(), 3.2)]), None).unwrap_err();
-    let line = fs::read_to_string(file)
-        .unwrap()
-        .lines()
-        .position(|l| l.contains("check clearance"))
-        .unwrap()
-        + 1;
-    assert_eq!((e.line, e.column), (line, 3));
-    assert!(e.message.contains("0.2000 mm"));
 }
 
 #[test]

@@ -90,7 +90,17 @@ fn a_failed_check_never_writes_a_board_and_sweep_suggests_a_replayable_point() {
     let result = run("sweep").output().unwrap();
     assert!(!result.status.success());
     let report: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
-    let trial = &report["error"]["trials"][1];
+    let error = &report["error"];
+    assert_eq!(error["code"], "sweep_failed");
+    assert_eq!(error["failed"], 1);
+    let trial = error["trials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|trial| trial["ok"] == false)
+        .unwrap();
+    assert_eq!(trial["error"]["code"], "layout");
+    assert_eq!(trial["error"]["file"], input.to_str().unwrap());
     assert_eq!(trial["parameter"], "shift");
     assert_eq!(trial["value"], 20.0);
     let value = trial["verified_value"].as_f64().unwrap();

@@ -1,21 +1,13 @@
 //! Bounded, side-effect-free checks for callers editing a design.
-use ardor_cad::{Design, Diagnostic, Overrides, compile_design_file};
+use ardor_cad::{Overrides, compile_design_file};
 use serde_json::{Value, json};
 use std::path::Path;
-
-pub fn located(file: &str, mut e: Diagnostic) -> Value {
-    e.file.get_or_insert_with(|| file.into());
-    json!(e)
-}
-
-fn evaluate(file: &str, settings: &Overrides) -> Result<Design, Value> {
-    compile_design_file(Path::new(file), settings, None).map_err(|e| located(file, e))
-}
 
 /// Try one dimension at a time. A successful candidate is evidence only
 /// for that point. Shape validity need not be monotone over the interval.
 pub fn sweep(file: &str, as_json: bool) -> Result<(), Value> {
-    let model = evaluate(file, &Overrides::new())?;
+    let evaluate = |settings: &Overrides| compile_design_file(Path::new(file), settings, None);
+    let model = evaluate(&Overrides::new()).map_err(|e| json!(e))?;
     let mut trials = Vec::new();
     let mut failures = 0;
     if model
@@ -31,11 +23,11 @@ pub fn sweep(file: &str, as_json: bool) -> Result<(), Value> {
     }
     for p in model.parameters() {
         let Some([min, max]) = p.range else { continue };
-        for bound in std::iter::once(min).chain((min != max).then_some(max)) {
+        for bound in [min, max] {
             if bound == p.value {
                 continue;
             }
-            let build = |v| evaluate(file, &Overrides::from([(p.name.clone(), v)]));
+            let build = |v| evaluate(&Overrides::from([(p.name.clone(), v)]));
             let mut test =
                 json!({"parameter":p.name,"default":p.value,"value":bound,"kind":p.kind,"ok":true});
             if let Err(problem) = build(bound) {
@@ -61,16 +53,16 @@ pub fn sweep(file: &str, as_json: bool) -> Result<(), Value> {
                 if !as_json {
                     eprintln!(
                         "{}:{}:{}: {}={bound} failed. Verified {}={good}. {}",
-                        problem["file"].as_str().unwrap_or(file),
-                        problem["line"],
-                        problem["column"],
+                        problem.file.as_deref().unwrap_or(Path::new(file)).display(),
+                        problem.line,
+                        problem.column,
                         p.name,
                         p.name,
-                        problem["message"].as_str().unwrap_or_default()
+                        problem.message
                     );
                 }
                 test["ok"] = json!(false);
-                test["error"] = problem;
+                test["error"] = json!(problem);
                 test["verified_value"] = json!(good);
             }
             trials.push(test);

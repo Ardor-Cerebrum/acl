@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 mod agent;
-use ardor_cad::{Design, Overrides, compile_design, compile_design_file};
+use ardor_cad::{Design, Diagnostic, Overrides, compile_design, compile_design_file};
 use serde_json::{Value, json};
 use std::env;
 use std::fs::OpenOptions;
@@ -124,6 +124,10 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     if command == "build" && output.is_none() {
         return Err(error("build requires -o FILE"));
     }
+    let located = |mut error: Diagnostic| {
+        error.file.get_or_insert_with(|| input.into());
+        json!(error)
+    };
     let design = if input == "-" {
         if pose.is_some() {
             return Err(error("pose requires a project file"));
@@ -137,7 +141,7 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     } else {
         compile_design_file(Path::new(input), &overrides, pose)
     }
-    .map_err(|e| agent::located(input, e))?;
+    .map_err(located)?;
     let ext = output
         .as_ref()
         .and_then(|p| Path::new(p).extension())
@@ -146,23 +150,16 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         .to_ascii_lowercase();
     let model = match design {
         Design::Mechanics(m) => m,
-        #[cfg(feature = "electronics")]
-        Design::Board(board) => {
-            #[cfg(feature = "brep")]
-            if matches!(ext.as_str(), "step" | "stp" | "stl") {
-                let mut m = board
-                    .mechanical_model()
-                    .map_err(|e| agent::located(input, e))?;
-                m.domain = ardor_cad::Domain::Electronics;
-                m.title = board.title;
-                m.parameters = board.parameters;
-                Box::new(m)
-            } else {
-                return board_output(board, output, &ext, as_json);
-            }
-            #[cfg(not(feature = "brep"))]
-            return board_output(board, output, &ext, as_json);
+        #[cfg(all(feature = "electronics", feature = "brep"))]
+        Design::Board(board) if matches!(ext.as_str(), "step" | "stp" | "stl") => {
+            let mut model = board.mechanical_model().map_err(located)?;
+            model.domain = ardor_cad::Domain::Electronics;
+            model.title = board.title;
+            model.parameters = board.parameters;
+            Box::new(model)
         }
+        #[cfg(feature = "electronics")]
+        Design::Board(board) => return board_output(board, output, &ext, as_json),
     };
     if strict && let Some(first) = model.details.diagnostics.iter().max_by_key(|w| w.severity) {
         return Err(

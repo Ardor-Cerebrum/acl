@@ -44,6 +44,15 @@ impl Diagnostic {
         }
     }
 
+    /// Fall back to the statement only when a child has no location of its own.
+    pub(crate) fn at_statement(mut self, line: usize, column: usize) -> Self {
+        if self.file.is_none() && (self.line, self.column) == (1, 1) {
+            self.line = line;
+            self.column = column;
+        }
+        self
+    }
+
     pub(crate) fn in_file(mut self, path: &Path) -> Self {
         if self.file.is_none() {
             self.file = Some(path.to_owned());

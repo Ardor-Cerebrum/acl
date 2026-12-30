@@ -4,7 +4,7 @@ The `src` tree matches [SpringRep commit cc3d43a](https://github.com/constantine
 
 The unmodified import in ACL commit `10fc6d01344cc5e26f644a5f418398ee3078e79d` contains Cargo.toml, build.rs, the README, both licenses, src and tests/fixtures. Upstream code is available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). Retain the fixture notices when copying the tests.
 
-The PR changes two source files relative to the [upstream base at 701a817](https://github.com/springcraft-ai/springrep/tree/701a81715b666a9ba2c40cef1ce7b8176f749517).
+This snapshot changes two source files relative to the [upstream base at 701a817](https://github.com/springcraft-ai/springrep/tree/701a81715b666a9ba2c40cef1ce7b8176f749517).
 
 - `src/blend.rs` handles a change of both tangent supports and the end of a concave taper beside a tangent cylinder.
 - `src/blend/rolling.rs` checks the contact against the trimmed arc and limits the extra fitting span to the trim's faces. The intersection fitter refines short extensions using the original knots and checks both endpoints.
@@ -19,6 +19,6 @@ cargo test --release --offline --manifest-path vendor/springrep/Cargo.toml --lib
 cargo test --release --locked
 ```
 
-With the PR checkout at `../springrep`, compare the complete source tree using `git diff --no-index vendor/springrep/src ../springrep/src`. Its integration tests live in [tests/blends.rs](https://github.com/constantinef/springrep/blob/cc3d43ace10e411b6bb01ba08a7e87c3965218bd/tests/blends.rs).
+With `../springrep` checked out at `cc3d43a`, compare the complete source tree using `git diff --no-index vendor/springrep/src ../springrep/src`. Its integration tests live in [tests/blends.rs](https://github.com/constantinef/springrep/blob/cc3d43ace10e411b6bb01ba08a7e87c3965218bd/tests/blends.rs).
 
 For updates, import the same paths from a pinned revision in a separate commit and compare the [file evidence](../../docs/compatibility.md) before switching the pin.

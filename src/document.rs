@@ -41,10 +41,38 @@ impl SourceHeader {
     }
 
     pub(crate) fn read(tokens: &[Token]) -> Result<Self, Diagnostic> {
-        let (domain, dialect, kind) = header(tokens)?;
+        let word = |i: usize| tokens.get(i).map_or("", |t| t.text);
+        match (word(0), word(1)) {
+            ("acl", "1") => {}
+            ("partdown", "2" | "3") if word(2) != "module" => {}
+            _ => return Err(tokens[0].error("expected acl 1, partdown 2 or partdown 3")),
+        }
+        let explicit = word(2) == "module";
+        let name = if explicit {
+            word(3)
+        } else {
+            Mechanics::INFO.name
+        };
+        let (domain, info) = match name {
+            n if n == Mechanics::INFO.name => (Domain::Mechanics, Mechanics::INFO),
+            #[cfg(feature = "electronics")]
+            n if n == Electronics::INFO.name => (Domain::Electronics, Electronics::INFO),
+            _ => {
+                return Err(tokens[if explicit { 3 } else { 2 }]
+                    .error(format!("unsupported ACL module '{name}'"))
+                    .choices(MODULES.iter().map(|m| m.name)));
+            }
+        };
+        let index = body_start(tokens) - 1;
+        let kind = word(index);
+        if !info.kinds.contains(&kind) {
+            return Err(tokens[index]
+                .error(format!("expected '{}'", info.kinds.join("' or '")))
+                .choices(info.kinds));
+        }
         Ok(Self {
             domain,
-            dialect,
+            dialect: format!("{} {}", word(0), word(1)),
             assembly: kind == "assembly",
         })
     }
@@ -71,8 +99,7 @@ pub(crate) trait Module {
 pub(crate) struct Input<'a> {
     pub source: &'a str,
     pub tokens: &'a [Token<'a>],
-    pub dialect: String,
-    pub kind: &'a str,
+    pub header: SourceHeader,
     pub path: Option<&'a Path>,
     pub overrides: &'a Overrides,
     pub pose: Option<&'a str>,
@@ -80,39 +107,6 @@ pub(crate) struct Input<'a> {
 
 pub(crate) fn body_start(tokens: &[Token]) -> usize {
     if tokens[2].text == "module" { 5 } else { 3 }
-}
-
-fn header<'a>(tokens: &'a [Token<'a>]) -> Result<(Domain, String, &'a str), Diagnostic> {
-    let word = |i: usize| tokens.get(i).map_or("", |t| t.text);
-    match (word(0), word(1)) {
-        ("acl", "1") => {}
-        ("partdown", "2" | "3") if word(2) != "module" => {}
-        _ => return Err(tokens[0].error("expected acl 1, partdown 2 or partdown 3")),
-    }
-    let explicit = word(2) == "module";
-    let name = if explicit {
-        word(3)
-    } else {
-        Mechanics::INFO.name
-    };
-    let (domain, info) = match name {
-        n if n == Mechanics::INFO.name => (Domain::Mechanics, Mechanics::INFO),
-        #[cfg(feature = "electronics")]
-        n if n == Electronics::INFO.name => (Domain::Electronics, Electronics::INFO),
-        _ => {
-            return Err(tokens[if explicit { 3 } else { 2 }]
-                .error(format!("unsupported ACL module '{name}'"))
-                .choices(MODULES.iter().map(|m| m.name)));
-        }
-    };
-    let index = body_start(tokens) - 1;
-    let kind = word(index);
-    if !info.kinds.contains(&kind) {
-        return Err(tokens[index]
-            .error(format!("expected '{}'", info.kinds.join("' or '")))
-            .choices(info.kinds));
-    }
-    Ok((domain, format!("{} {}", word(0), word(1)), kind))
 }
 
 pub(crate) fn read(path: &Path) -> Result<String, Diagnostic> {
@@ -138,20 +132,19 @@ pub(crate) fn compile(
     pose: Option<&str>,
 ) -> Result<Design, Diagnostic> {
     let tokens = lex(source)?;
-    let (domain, dialect, kind) = header(&tokens)?;
+    let header = SourceHeader::read(&tokens)?;
     if overrides.values().any(|n| !n.is_finite()) {
         return Err(Diagnostic::new("expected finite overrides"));
     }
     let input = Input {
         source,
         tokens: &tokens,
-        dialect,
-        kind,
+        header,
         path,
         overrides,
         pose,
     };
-    match domain {
+    match input.header.domain {
         Domain::Mechanics => Mechanics::compile(input)
             .map(Box::new)
             .map(Design::Mechanics),

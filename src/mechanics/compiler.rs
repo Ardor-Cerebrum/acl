@@ -419,13 +419,7 @@ fn evaluate(
             }
             Ok(())
         };
-        process().map_err(|mut e| {
-            if e.file.is_none() && (e.line, e.column) == (1, 1) {
-                e.line = stmt.line;
-                e.column = stmt.column;
-            }
-            e
-        })?;
+        process().map_err(|e| e.at_statement(stmt.line, stmt.column))?;
         for w in &mut d.details.diagnostics[start..] {
             w.locate(path, stmt.line, stmt.column);
         }

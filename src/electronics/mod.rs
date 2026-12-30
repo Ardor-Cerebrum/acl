@@ -51,7 +51,8 @@ struct Outline {
 
 #[derive(Debug, Serialize)]
 struct Hole {
-    line: usize,
+    #[serde(flatten)]
+    location: Location,
     center_mm: Point,
     drill_mm: f64,
 }
@@ -63,12 +64,14 @@ struct Component {
     size_mm: [f64; 3],
     pins: BTreeMap<String, Pad>,
     ports: BTreeMap<String, Port>,
-    line: usize,
+    #[serde(flatten)]
+    location: Location,
 }
 
 #[derive(Debug, Serialize)]
 struct Port {
-    line: usize,
+    #[serde(flatten)]
+    location: Location,
     offset_mm: [f64; 3],
     size_mm: Point,
 }
@@ -81,7 +84,8 @@ struct Pad {
     drill_mm: Option<f64>,
     role: Role,
     voltage_v: Option<f64>,
-    line: usize,
+    #[serde(flatten)]
+    location: Location,
 }
 impl Pad {
     fn center(&self, part: &Component) -> Point {
@@ -106,7 +110,8 @@ struct Net {
     points_mm: Vec<Point>,
     width_mm: f64,
     layer: Layer,
-    line: usize,
+    #[serde(flatten)]
+    location: Location,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -116,9 +121,23 @@ enum Layer {
     Bottom,
 }
 
-fn at(line: usize, message: impl ToString) -> Diagnostic {
-    Diagnostic {
-        line,
-        ..Diagnostic::new(message)
+#[derive(Clone, Copy, Debug, Serialize)]
+struct Location {
+    line: usize,
+    // Board JSON exposes the line. Diagnostics also need the precise column.
+    #[serde(skip)]
+    column: usize,
+}
+
+impl From<crate::lexer::Token<'_>> for Location {
+    fn from(token: crate::lexer::Token<'_>) -> Self {
+        Self {
+            line: token.line,
+            column: token.column,
+        }
     }
+}
+
+fn at(location: Location, message: impl ToString) -> Diagnostic {
+    Diagnostic::new(message).at_statement(location.line, location.column)
 }

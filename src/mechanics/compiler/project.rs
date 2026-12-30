@@ -15,7 +15,7 @@ pub(super) struct Project {
     root: Option<PathBuf>,
     files: BTreeMap<String, Source>,
     pending: BTreeSet<String>,
-    defaults: BTreeMap<String, Rc<Design>>,
+    defaults: BTreeMap<String, (&'static str, Rc<Design>)>,
     total: usize,
     builds: usize,
 }
@@ -129,6 +129,18 @@ impl Project {
     }
 
     fn load_source(&mut self, name: &str, kind: &str, vars: &Scope) -> Result<Rc<Design>> {
+        let wrong_kind = || {
+            Diagnostic::new(format!("wrong design type for '{name}'"))
+                .code(crate::ErrorCode::ImportFailed)
+        };
+        if vars.is_empty()
+            && let Some((cached_kind, design)) = self.defaults.get(name)
+        {
+            if *cached_kind != kind {
+                return Err(wrong_kind());
+            }
+            return Ok(design.clone());
+        }
         let Source { path, bytes } = self
             .file(name)
             .map_err(|e| e.code(crate::ErrorCode::ImportFailed))?;
@@ -138,14 +150,11 @@ impl Project {
             .map_err(here)?;
         let tokens = crate::lexer::lex(source).map_err(here)?;
         let header = SourceHeader::read(&tokens).map_err(here)?;
-        if header.kind() != kind {
-            return Err(Diagnostic::new(format!("wrong design type for '{name}'"))
-                .code(crate::ErrorCode::ImportFailed));
+        let source_kind = header.kind();
+        if source_kind != kind {
+            return Err(wrong_kind());
         }
         let default_instance = vars.is_empty();
-        if default_instance && let Some(d) = self.defaults.get(name) {
-            return Ok(d.clone());
-        }
         self.builds += 1;
         if self.builds > 512 {
             return Err(Diagnostic::new("too many component evaluations"));
@@ -158,18 +167,23 @@ impl Project {
         let envelope;
         #[cfg(feature = "electronics")]
         let (tokens, header, vars) = if kind == "board" {
+            use crate::{document::Module, electronics::Electronics};
             let settings = vars
                 .iter()
                 .map(|(k, v)| Ok((k.clone(), v.mm()?)))
                 .collect::<Result<crate::Overrides>>()?;
-            let crate::Design::Board(board) =
-                crate::compile_design(source, &settings).map_err(here)?
-            else {
-                return Err(Diagnostic::new("expected an electronics board"));
-            };
+            let board = Electronics::compile(document::Input {
+                source,
+                tokens: &tokens,
+                header,
+                path: Some(&path),
+                overrides: &settings,
+                pose: None,
+            })
+            .map_err(here)?;
             envelope = board.envelope();
-            let body = crate::lexer::lex(&envelope)?;
-            let h = SourceHeader::read(&body)?;
+            let body = crate::lexer::lex(&envelope).map_err(here)?;
+            let h = SourceHeader::read(&body).map_err(here)?;
             (body, h, &empty)
         } else {
             (tokens, header, vars)
@@ -179,7 +193,8 @@ impl Project {
             .map_err(here)?;
         let child = Rc::new(child);
         if default_instance {
-            self.defaults.insert(name.into(), child.clone());
+            self.defaults
+                .insert(name.into(), (source_kind, child.clone()));
         }
         Ok(child)
     }

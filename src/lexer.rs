@@ -8,12 +8,8 @@ pub(crate) struct Token<'a> {
 }
 
 impl Token<'_> {
-    pub fn error(self, message: impl Into<String>) -> Diagnostic {
-        Diagnostic {
-            line: self.line,
-            column: self.column,
-            ..Diagnostic::new(message.into())
-        }
+    pub fn error(self, message: impl ToString) -> Diagnostic {
+        Diagnostic::new(message).at_statement(self.line, self.column)
     }
 }
 

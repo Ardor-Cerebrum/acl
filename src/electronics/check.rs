@@ -11,14 +11,17 @@ fn electrical(board: &Board) -> Result<BTreeMap<&str, &str>> {
             let (part, key) = pin.split_once('.').unwrap();
             let pad = &board.components[part].pins[key];
             if let Some(old) = assigned.insert(pin.as_str(), name.as_str()) {
-                return Err(at(net.line, format!("pin {pin} already belongs to {old}")));
+                return Err(at(
+                    net.location,
+                    format!("pin {pin} already belongs to {old}"),
+                ));
             }
             match pad.role {
-                Role::Nc => return Err(at(net.line, format!("pin {pin} is marked nc"))),
+                Role::Nc => return Err(at(net.location, format!("pin {pin} is marked nc"))),
                 Role::PowerOut | Role::Output => {
                     if let Some(old) = driver.replace(pin) {
                         return Err(at(
-                            net.line,
+                            net.location,
                             format!("conflicting drivers {old} and {pin} on {name}"),
                         ));
                     }
@@ -34,7 +37,7 @@ fn electrical(board: &Board) -> Result<BTreeMap<&str, &str>> {
                     && (v - expected).abs() > 1e-9
                 {
                     return Err(at(
-                        net.line,
+                        net.location,
                         format!(
                             "voltage conflict on {name}, {other} is {expected} V and {pin} is {v} V"
                         ),
@@ -44,10 +47,13 @@ fn electrical(board: &Board) -> Result<BTreeMap<&str, &str>> {
             }
         }
         if power_in && !power_out {
-            return Err(at(net.line, format!("net {name} requires a power_out pad")));
+            return Err(at(
+                net.location,
+                format!("net {name} requires a power_out pad"),
+            ));
         }
         if input && driver.is_none() && !bidirectional {
-            return Err(at(net.line, format!("net {name} has no driver")));
+            return Err(at(net.location, format!("net {name} has no driver")));
         }
     }
     Ok(assigned)
@@ -61,7 +67,7 @@ struct Stroke {
     layer: Option<Layer>,
     net: Option<String>,
     label: String,
-    line: usize,
+    location: Location,
 }
 
 fn distance(p: Point, a: Point, b: Point) -> f64 {
@@ -111,7 +117,7 @@ pub(super) fn validate(b: &Board) -> Result<()> {
             part.center_mm[i].abs() + part.size_mm[i] / 2. > outline.size_mm[i] / 2. + 1e-9
         }) {
             return Err(at(
-                part.line,
+                part.location,
                 format!("package {id} extends beyond the board"),
             ));
         }
@@ -120,7 +126,7 @@ pub(super) fn validate(b: &Board) -> Result<()> {
             let [width, depth, height] = part.size_mm;
             if x.abs() > width / 2. || y.abs() > depth / 2. || !(0.0..=height).contains(&z) {
                 return Err(at(
-                    opening.line,
+                    opening.location,
                     format!("port {id}.{port} has its center outside the package"),
                 ));
             }
@@ -129,7 +135,7 @@ pub(super) fn validate(b: &Board) -> Result<()> {
             if (0..2).all(|i| {
                 (part.center_mm[i] - x.center_mm[i]).abs() < (part.size_mm[i] + x.size_mm[i]) / 2.
             }) {
-                return Err(at(part.line, format!("package {id} overlaps {other}")));
+                return Err(at(part.location, format!("package {id} overlaps {other}")));
             }
         }
         for (key, pin) in &part.pins {
@@ -137,14 +143,14 @@ pub(super) fn validate(b: &Board) -> Result<()> {
             let net = assigned.get(label.as_str()).map(|n| n.to_string());
             if pin.role != Role::Nc && net.is_none() {
                 return Err(at(
-                    pin.line,
+                    pin.location,
                     format!("unconnected pin {label}, connect it or explicitly mark it nc"),
                 )
                 .code(crate::ErrorCode::Electrical));
             }
             if pin.drill_mm.is_some_and(|d| d >= pin.diameter_mm) {
                 return Err(at(
-                    pin.line,
+                    pin.location,
                     format!("drill removes the annular ring of {label}"),
                 ));
             }
@@ -156,7 +162,7 @@ pub(super) fn validate(b: &Board) -> Result<()> {
                 layer: pin.drill_mm.is_none().then_some(Layer::Top),
                 net,
                 label,
-                line: pin.line,
+                location: pin.location,
             });
         }
     }
@@ -167,7 +173,7 @@ pub(super) fn validate(b: &Board) -> Result<()> {
             };
             if delta(0).hypot(delta(1)) < h.drill_mm / 2. {
                 return Err(at(
-                    h.line,
+                    h.location,
                     format!("mounting hole {} intersects {id}", i + 1),
                 ));
             }
@@ -179,13 +185,13 @@ pub(super) fn validate(b: &Board) -> Result<()> {
             layer: None,
             net: None,
             label: format!("mount {}", i + 1),
-            line: h.line,
+            location: h.location,
         });
     }
     for (name, n) in &b.nets {
         if n.width_mm < outline.min_track_mm {
             return Err(at(
-                n.line,
+                n.location,
                 format!(
                     "{name} is {} mm wide, minimum is {} mm",
                     n.width_mm, outline.min_track_mm
@@ -194,7 +200,7 @@ pub(super) fn validate(b: &Board) -> Result<()> {
         }
         for pair in n.points_mm.windows(2) {
             if pair[0] == pair[1] {
-                return Err(at(n.line, format!("zero-length track on {name}")));
+                return Err(at(n.location, format!("zero-length track on {name}")));
             }
             strokes.push(Stroke {
                 from: pair[0],
@@ -203,7 +209,7 @@ pub(super) fn validate(b: &Board) -> Result<()> {
                 layer: Some(n.layer),
                 net: Some(name.clone()),
                 label: name.clone(),
-                line: n.line,
+                location: n.location,
             });
         }
     }
@@ -218,7 +224,7 @@ fn check_clearance(outline: &Outline, strokes: &[Stroke]) -> Result<()> {
                 outline.size_mm[axis] / 2. - a.from[axis].abs().max(a.to[axis].abs()) - a.r;
             if margin < clearance - 1e-9 {
                 return Err(at(
-                    a.line,
+                    a.location,
                     format!(
                         "{} edge clearance {margin:.6} mm is below {clearance} mm",
                         a.label
@@ -237,7 +243,7 @@ fn check_clearance(outline: &Outline, strokes: &[Stroke]) -> Result<()> {
             let margin = gap(a, other);
             if margin < clearance - 1e-9 {
                 return Err(at(
-                    a.line,
+                    a.location,
                     format!(
                         "clearance between {} and {} is {margin:.6} mm, minimum is {clearance} mm",
                         a.label, other.label

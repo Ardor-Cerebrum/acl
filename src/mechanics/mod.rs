@@ -90,27 +90,21 @@ impl Module for Mechanics {
         let Input {
             source,
             tokens,
-            dialect,
-            kind,
+            header,
             path,
             overrides,
             pose,
         } = input;
-        if pose.is_some() && kind != "assembly" {
+        if pose.is_some() && !header.assembly {
             return Err(Diagnostic::new("pose requires an assembly"));
         }
         #[cfg(not(feature = "brep"))]
         {
-            let _ = (source, path, dialect);
+            let _ = (source, path);
             parser::compile(tokens, overrides)
         }
         #[cfg(feature = "brep")]
         {
-            let header = crate::SourceHeader {
-                domain: crate::Domain::Mechanics,
-                dialect,
-                assembly: kind == "assembly",
-            };
             if !header.assembly {
                 // Keep the original exact prism writer and diagnostics for its grammar.
                 match parser::compile(tokens, overrides) {

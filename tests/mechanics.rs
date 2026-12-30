@@ -82,6 +82,10 @@ fn assembly_uses_dimensions_and_rechecks_named_poses() {
     assert!(rest.details.checks.iter().all(|c| c["passed"] == true));
     close(rest.solid.size_mm()[2], 12.);
     let raised = at(Some("raised")).unwrap();
+    assert_eq!(raised.details.poses, ["raised"]);
+    assert_eq!(raised.details.metadata["components"][0]["file"], "body.acl");
+    assert_eq!(raised.details.metadata["joints"][1]["travel_mm"], 20.);
+    close(raised.details.frames["slider.origin"].origin_mm[2], 27.);
     close(raised.solid.size_mm()[2], 32.);
     close(raised.solid.volume_mm3(), rest.solid.volume_mm3());
     assert_ne!(rest.step(), raised.step());
@@ -168,16 +172,6 @@ fn imports_cannot_escape_or_loop() {
         let err = compile_file(&entry, &Overrides::new(), None).unwrap_err();
         assert!(err.message.contains("regular sibling"), "{err}");
     }
-}
-
-#[test]
-fn native_acl_modules_keep_the_original_names_and_pose_units() {
-    let model = compile_file(Path::new(SLIDER), &Overrides::new(), Some("raised")).unwrap();
-    assert_eq!(model.details.poses, ["raised"]);
-    let data = model.details.metadata;
-    assert_eq!(data["components"][0]["file"], "body.acl");
-    assert_eq!(data["joints"][1]["travel_mm"], 20.);
-    close(model.details.frames["slider.origin"].origin_mm[2], 27.);
 }
 
 #[test]
@@ -391,7 +385,11 @@ fn board_and_chip_envelope_enforce_lid_clearance() {
         [7., 1., 1.6]
     );
     close(assembly.details.checks[0]["measured"].as_f64().unwrap(), 1.);
-    assert!(at(3.2, None).unwrap_err().message.contains("clearance"));
+    let blocked = at(3.2, None).unwrap_err();
+    assert_eq!((blocked.line, blocked.column), (13, 3));
+    assert_eq!(blocked.file.as_deref(), Some(path));
+    assert!(blocked.message.contains("clearance"));
+    assert!(blocked.message.contains("0.2000 mm"));
     let open = at(3.2, Some("open")).unwrap();
     close(open.details.checks[0]["measured"].as_f64().unwrap(), 15.2);
 }
