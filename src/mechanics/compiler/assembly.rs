@@ -3,13 +3,14 @@
 mod motion;
 use super::{Args, Component, Details, Diagnostic, Expr, Frame, Geometry, Result, Unit, json};
 use crate::{Warning, WarningCode};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(super) struct Plan {
     pub source: Option<std::path::PathBuf>,
     pub order: Vec<String>,
-    pub joints: Vec<(String, Expr)>,
+    pub joints: Vec<Joint>,
     pub poses: BTreeMap<String, (usize, usize, Args)>,
     pub fits: Vec<(String, Expr)>,
     pub checks: Vec<(usize, usize, Expr)>,
@@ -50,109 +51,132 @@ impl Coordinate {
     }
 }
 
-fn coordinates(joints: &[(String, Expr)], pose: &Args) -> Result<BTreeMap<String, Coordinate>> {
+pub(super) struct Joint {
+    pub name: String,
+    pub expr: Expr,
+    pub line: usize,
+    pub column: usize,
+}
+
+impl Joint {
+    // A follower must wait for its leader, which may be declared later.
+    fn coordinate(
+        &self,
+        values: &BTreeMap<String, Coordinate>,
+        drive: Option<&Expr>,
+    ) -> Result<Option<Coordinate>> {
+        let (kind, a) = self.expr.call()?;
+        a.validate(
+            2..=2,
+            &[
+                "same_way", "limit", "at", "follows", "ratio", "offset", "angle", "gap",
+                "offset_a", "motor", "per_turn",
+            ],
+        )?;
+        let u = match kind {
+            "fixed" => None,
+            "prismatic" => Some(Unit::Length),
+            "revolute" => Some(Unit::Angle),
+            _ => return Err(Diagnostic::new(format!("unsupported joint '{kind}'"))),
+        };
+        let mut c = Coordinate {
+            motion: u,
+            angle: a
+                .opt("angle")
+                .map(|v| v.value(Unit::Angle))
+                .transpose()?
+                .unwrap_or(0.),
+            travel: a.length("gap", 0.)?,
+            position: 0.,
+            rest: 0.,
+        };
+        if let Some(u) = u {
+            let (position, rest) = if let Some(f) = a.opt("follows") {
+                if drive.is_some() {
+                    return Err(Diagnostic::new("a pose can only drive independent joints"));
+                }
+                let Some(other) = values.get(f.name()?) else {
+                    return Ok(None);
+                };
+                other.follower(u, a)?
+            } else {
+                if a.opt("ratio").is_some()
+                    || a.opt("offset").is_some()
+                    || a.opt("per_turn").is_some()
+                {
+                    return Err(Diagnostic::new(
+                        "ratio, per_turn and offset require follows",
+                    ));
+                }
+                let rest = a.opt("at").map(|v| v.value(u)).transpose()?.unwrap_or(0.);
+                let position = drive.map(|v| v.value(u)).transpose()?.unwrap_or(rest);
+                (position, rest)
+            };
+            c.position = position;
+            c.rest = rest;
+            if let Some(limits) = a.opt("limit") {
+                let [lo, hi] = limits.range(u)?;
+                if position < lo || position > hi {
+                    return Err(Diagnostic::new(format!(
+                        "joint '{}' outside limit {lo}..{hi}, got {position}",
+                        self.name
+                    )));
+                }
+            }
+            if u == Unit::Angle {
+                c.angle += position
+            } else {
+                c.travel += position
+            }
+        } else if ["limit", "at", "follows", "ratio", "offset", "per_turn"]
+            .iter()
+            .any(|k| a.opt(k).is_some())
+        {
+            return Err(Diagnostic::new("fixed joint cannot move"));
+        }
+        if !c.angle.is_finite() || !c.travel.is_finite() {
+            return Err(Diagnostic::new("non-finite joint coordinate"));
+        }
+        Ok(Some(c))
+    }
+}
+
+fn coordinates(joints: &[Joint], pose: &Args) -> Result<BTreeMap<String, Coordinate>> {
     if !pose.pos.is_empty() {
         return Err(Diagnostic::new("expected joint: value in pose"));
     }
-    let mut values = BTreeMap::<String, Coordinate>::new();
-    let mut driven = pose.named.clone();
+    let mut values = BTreeMap::new();
     while values.len() < joints.len() {
         let before = values.len();
-        for (id, e) in joints {
-            if values.contains_key(id) {
+        for joint in joints {
+            if values.contains_key(&joint.name) {
                 continue;
             }
-            let (kind, a) = e.call()?;
-            a.validate(
-                2..=2,
-                &[
-                    "same_way", "limit", "at", "follows", "ratio", "offset", "angle", "gap",
-                    "offset_a", "motor", "per_turn",
-                ],
-            )?;
-            let u = match kind {
-                "fixed" => None,
-                "prismatic" => Some(Unit::Length),
-                "revolute" => Some(Unit::Angle),
-                _ => return Err(Diagnostic::new(format!("unsupported joint '{kind}'"))),
-            };
-            let mut c = Coordinate {
-                motion: u,
-                angle: a
-                    .opt("angle")
-                    .map(|v| v.value(Unit::Angle))
-                    .transpose()?
-                    .unwrap_or(0.),
-                travel: a.length("gap", 0.)?,
-                position: 0.,
-                rest: 0.,
-            };
-            if let Some(u) = u {
-                let (position, rest) = if let Some(f) = a.opt("follows") {
-                    if driven.contains_key(id) {
-                        return Err(Diagnostic::new("a pose can only drive independent joints"));
-                    }
-                    let Some(other) = values.get(f.name()?) else {
-                        continue;
-                    };
-                    other.follower(u, a)?
-                } else {
-                    if a.opt("ratio").is_some()
-                        || a.opt("offset").is_some()
-                        || a.opt("per_turn").is_some()
-                    {
-                        return Err(Diagnostic::new(
-                            "ratio, per_turn and offset require follows",
-                        ));
-                    }
-                    let rest = a.opt("at").map(|v| v.value(u)).transpose()?.unwrap_or(0.);
-                    let position = driven
-                        .remove(id)
-                        .as_ref()
-                        .map(|v| v.value(u))
-                        .transpose()?
-                        .unwrap_or(rest);
-                    (position, rest)
-                };
-                c.position = position;
-                c.rest = rest;
-                if let Some(limits) = a.opt("limit") {
-                    let [lo, hi] = limits.range(u)?;
-                    if position < lo || position > hi {
-                        return Err(Diagnostic::new(format!(
-                            "joint '{id}' outside limit {lo}..{hi}, got {position}"
-                        )));
-                    }
-                }
-                if u == Unit::Angle {
-                    c.angle += position
-                } else {
-                    c.travel += position
-                }
-            } else if ["limit", "at", "follows", "ratio", "offset", "per_turn"]
-                .iter()
-                .any(|k| a.opt(k).is_some())
-            {
-                return Err(Diagnostic::new("fixed joint cannot move"));
+            let coordinate = joint
+                .coordinate(&values, pose.named.get(&joint.name))
+                .map_err(|e| e.at_statement(joint.line, joint.column))?;
+            if let Some(c) = coordinate {
+                values.insert(joint.name.clone(), c);
             }
-            if !c.angle.is_finite() || !c.travel.is_finite() {
-                return Err(Diagnostic::new("non-finite joint coordinate"));
-            }
-            values.insert(id.clone(), c);
         }
         if values.len() == before {
             return Err(Diagnostic::new("unknown leader or cyclic joint followers"));
         }
     }
-    if let Some(id) = driven.keys().next() {
-        let drivers = joints.iter().filter_map(|(key, expr)| {
-            let (kind, args) = expr.call().ok()?;
-            (kind != "fixed" && args.opt("follows").is_none()).then_some(key)
+    for id in pose.named.keys() {
+        if values.get(id).is_some_and(|c| c.motion.is_some()) {
+            continue;
+        }
+        let drivers = joints.iter().filter_map(|joint| {
+            let (kind, args) = joint.expr.call().ok()?;
+            (kind != "fixed" && args.opt("follows").is_none()).then_some(&joint.name)
         });
-        return Err(
-            Diagnostic::new(format!("pose references unknown or fixed joint '{id}'"))
-                .choices(drivers),
-        );
+        let mut error = Diagnostic::new(format!("pose references unknown or fixed joint '{id}'"))
+            .choices(drivers);
+        if let Some(joint) = joints.iter().find(|joint| &joint.name == id) {
+            error = error.at_statement(joint.line, joint.column);
+        }
+        return Err(error);
     }
     Ok(values)
 }
@@ -254,50 +278,71 @@ fn collisions(placed: &BTreeMap<String, Geometry>, threads: &Threads) -> Result<
 pub(super) struct Mechanism {
     plan: Plan,
     components: BTreeMap<String, Component>,
-    frames: BTreeMap<String, Frame>,
+    // Use the same instance paths for placement, reported joints and pose edits.
+    instance_owners: BTreeMap<String, String>,
+    // Only declarations and inherited notices belong here. Each placement
+    // produces its own world frames, check results and pose-specific notices.
+    base: Details,
 }
 impl Mechanism {
-    pub fn new(
-        plan: Plan,
-        components: BTreeMap<String, Component>,
-        frames: BTreeMap<String, Frame>,
-    ) -> Self {
-        Self {
+    pub fn new(plan: Plan, components: BTreeMap<String, Component>, base: Details) -> Result<Self> {
+        let mut instance_owners = BTreeMap::new();
+        for (id, component) in &components {
+            if instance_owners.len() + component.copies > 1024 {
+                return Err(Diagnostic::new("too many assembly instances"));
+            }
+            for ix in 0..component.copies {
+                let path = if component.copies == 1 {
+                    id.clone()
+                } else {
+                    format!("{id}[{ix}]")
+                };
+                instance_owners.insert(path, id.clone());
+            }
+        }
+        Ok(Self {
             plan,
             components,
-            frames,
-        }
+            instance_owners,
+            base,
+        })
     }
-    pub fn build(&self, pose: Option<&str>, details: &mut Details) -> Result<Geometry> {
-        let defaults = Args::default();
-        let active = match pose {
-            Some(n) => self
-                .plan
-                .poses
-                .get(n)
-                .map(|(_, _, args)| args)
-                .ok_or_else(|| {
-                    Diagnostic::new(format!("unknown pose '{n}'")).choices(self.plan.poses.keys())
-                })?,
-            None => &defaults,
+    pub fn pose_args(&self, pose: Option<&str>) -> Result<Args> {
+        let Some(name) = pose else {
+            return Ok(Args::default());
         };
+        self.plan
+            .poses
+            .get(name)
+            .map(|(_, _, args)| args.clone())
+            .ok_or_else(|| {
+                Diagnostic::new(format!("unknown pose '{name}'")).choices(self.plan.poses.keys())
+            })
+    }
+    pub fn build(&self, pose: Option<&str>) -> Result<(Geometry, Details)> {
+        let active = self.pose_args(pose)?;
         for (line, column, values) in self.plan.poses.values() {
             if let Err(mut err) = self.validate(values) {
                 // A broken default joint is independent of any named pose.
-                self.validate(&defaults)?;
+                self.validate(&Args::default())?;
                 err.line = *line;
                 err.column = *column;
                 return Err(err);
             }
         }
-        self.plan.place_pose(&self.components, active, details)
+        self.solve(&active, pose)
     }
-    fn child(&self, id: &str) -> Result<&Self> {
-        self.components
-            .get(id)
-            .filter(|c| c.copies == 1)
-            .and_then(|c| c.design.mechanism.as_ref())
-            .ok_or_else(|| Diagnostic::new(format!("expected one subassembly '{id}'")))
+    pub fn solve(&self, active: &Args, pose: Option<&str>) -> Result<(Geometry, Details)> {
+        let mut details = self.base.clone();
+        details.pose = pose.map(str::to_owned);
+        let geometry = self.place_pose(active, &mut details)?;
+        Ok((geometry, details))
+    }
+    fn child(&self, path: &str) -> Result<&Self> {
+        self.instance_owners
+            .get(path)
+            .and_then(|id| self.components[id].design.mechanism.as_ref())
+            .ok_or_else(|| Diagnostic::new(format!("expected one subassembly '{path}'")))
     }
     fn validate(&self, args: &Args) -> Result<()> {
         let (own, children) = split_pose(args);
@@ -324,15 +369,36 @@ fn split_pose(args: &Args) -> (Args, BTreeMap<String, Args>) {
     }
     (own, children)
 }
-impl Plan {
-    fn place_pose(
-        &self,
-        components: &BTreeMap<String, Component>,
-        pose: &Args,
-        details: &mut Details,
-    ) -> Result<Geometry> {
+
+// Qualify each instance separately. Several instances can share a cached design.
+fn include_instance(path: &str, child: &Details, checks: &mut Vec<Value>, joints: &mut Vec<Value>) {
+    for mut check in child.checks.iter().cloned() {
+        let instance = match check["instance"].as_str() {
+            Some(inner) => format!("{path}.{inner}"),
+            None => path.to_owned(),
+        };
+        check["instance"] = instance.into();
+        checks.push(check);
+    }
+    if let Some(inner) = child.metadata["joints"].as_array() {
+        for mut joint in inner.iter().cloned() {
+            for key in ["name", "parent", "child", "motor"] {
+                if let Some(local) = joint[key].as_str() {
+                    joint[key] = format!("{path}.{local}").into();
+                }
+            }
+            joints.push(joint);
+        }
+    }
+}
+
+impl Mechanism {
+    fn place_pose(&self, pose: &Args, details: &mut Details) -> Result<Geometry> {
+        let Self {
+            plan, components, ..
+        } = self;
         let (active, children) = split_pose(pose);
-        let values = coordinates(&self.joints, &active)?;
+        let values = coordinates(&plan.joints, &active)?;
         let mut posed = BTreeMap::new();
         for (id, c) in components {
             if let Some(plane) = &c.mirror {
@@ -341,6 +407,7 @@ impl Plan {
                     details: Details {
                         frames: c.design.details.frames.clone(),
                         frame_sets: c.design.details.frame_sets.clone(),
+                        checks: c.design.details.checks.clone(),
                         ..Details::default()
                     },
                     ..super::Design::default()
@@ -350,24 +417,23 @@ impl Plan {
             }
         }
         for (id, args) in children {
-            let m = components
-                .get(&id)
-                .and_then(|c| c.design.mechanism.as_ref())
-                .ok_or_else(|| Diagnostic::new("missing subassembly"))?;
-            let mut child = super::Design::default();
-            child.details.assembly = true;
-            child.details.frames = m.frames.clone();
-            child.geometry = m
-                .plan
-                .place_pose(&m.components, &args, &mut child.details)
-                .map_err(|e| match &m.plan.source {
+            let m = self.child(&id)?;
+            let (geometry, child_details) =
+                m.solve(&args, None).map_err(|e| match &m.plan.source {
                     Some(file) => e.in_file(file),
                     None => e,
                 })?;
             details
                 .diagnostics
-                .extend(child.details.diagnostics.iter().cloned());
-            posed.insert(id, child);
+                .extend(child_details.diagnostics.iter().cloned());
+            posed.insert(
+                id,
+                super::Design {
+                    geometry,
+                    details: child_details,
+                    ..Default::default()
+                },
+            );
         }
         if details
             .frames
@@ -376,29 +442,26 @@ impl Plan {
         {
             return Err(Diagnostic::new("world is reserved"));
         }
-        let mut instances = BTreeMap::new();
         let mut parts = Vec::new();
-        for id in &self.order {
+        for id in &plan.order {
             let c = &components[id];
             let d = posed.get(id).unwrap_or(&c.design);
             parts.push(json!({"id":id,"file":c.file,"copies":c.copies,"mirror":c.mirror,"nested":d.details.assembly,"frames":d.details.frames.keys().collect::<Vec<_>>() }));
-            if instances.len() + c.copies > 1024 {
-                return Err(Diagnostic::new("too many assembly instances"));
-            }
-            for ix in 0..c.copies {
-                let name = if c.copies == 1 {
-                    id.clone()
-                } else {
-                    format!("{id}[{ix}]")
-                };
-                instances.insert(name, d);
-            }
+        }
+        let mut instances = BTreeMap::new();
+        for (path, id) in &self.instance_owners {
+            // A pose belongs to one copy. A mirror applies to the entire group.
+            let design = posed
+                .get(path)
+                .or_else(|| posed.get(id))
+                .unwrap_or(&components[id].design);
+            instances.insert(path.clone(), design);
         }
         // A group of hole axes drives the corresponding copies in drilling order.
         // Retain a single independent joint coordinate for the entire group.
         let mut bindings = Vec::new();
-        for (joint, e) in &self.joints {
-            let (_, a) = e.call()?;
+        for joint in &plan.joints {
+            let (_, a) = joint.expr.call()?;
             let left = a.pos[0].name()?;
             let right = a.pos[1].name()?;
             let (child, frame) = right
@@ -432,7 +495,7 @@ impl Plan {
                 }
             }
             for ix in 0..n {
-                let mut bind = e.clone();
+                let mut bind = joint.expr.clone();
                 let Expr::Call(_, opts) = &mut bind else {
                     unreachable!()
                 };
@@ -448,7 +511,7 @@ impl Plan {
                         opts.named.insert("offset_a".into(), (*v).clone());
                     }
                 }
-                bindings.push((joint.clone(), bind));
+                bindings.push((joint.name.clone(), bind));
             }
         }
         let mut joints = Vec::new();
@@ -485,7 +548,7 @@ impl Plan {
         )?;
         let mut relationships = BTreeMap::new();
         let mut threads = Threads::new();
-        for (name, e) in &self.fits {
+        for (name, e) in &plan.fits {
             let (kind, a) = e.call()?;
             a.validate(
                 2..=2,
@@ -541,9 +604,7 @@ impl Plan {
             };
             relationships.insert(name, data);
         }
-        details.metadata =
-            json!({"components":parts,"joints":joints,"relationships":relationships});
-        for (line, column, e) in &self.checks {
+        for (line, column, e) in &plan.checks {
             let start = details.diagnostics.len();
             let mut check = || -> Result<()> {
                 if let Expr::Binary(op, test, limit) = e
@@ -602,14 +663,14 @@ impl Plan {
                         }
                         for driver in drivers {
                             let name = driver.name()?;
-                            let joint =
-                                self.joints
-                                    .iter()
-                                    .find(|(id, _)| id == name)
-                                    .ok_or_else(|| {
-                                        Diagnostic::new(format!("unknown sweep joint '{name}'"))
-                                    })?;
-                            let (_, args) = joint.1.call()?;
+                            let joint = plan
+                                .joints
+                                .iter()
+                                .find(|joint| joint.name == name)
+                                .ok_or_else(|| {
+                                    Diagnostic::new(format!("unknown sweep joint '{name}'"))
+                                })?;
+                            let (_, args) = joint.expr.call()?;
                             let u = values[name]
                                 .motion
                                 .ok_or_else(|| Diagnostic::new("cannot sweep a fixed joint"))?;
@@ -631,7 +692,7 @@ impl Plan {
                                     low + (high - low) * (i as f64 / 20.)
                                 };
                                 at.named.insert(name.to_owned(), Expr::Num(q, u));
-                                let sampled = coordinates(&self.joints, &at)?;
+                                let sampled = coordinates(&plan.joints, &at)?;
                                 let sample = place(
                                     &instances,
                                     &children,
@@ -656,7 +717,7 @@ impl Plan {
                     }
                     if continuous {
                         let path = motion::Path {
-                            plan: self,
+                            plan,
                             instances: &instances,
                             children: &children,
                             bindings: &bindings,
@@ -686,9 +747,15 @@ impl Plan {
                 err.code(crate::ErrorCode::CheckFailed)
             })?;
             for w in &mut details.diagnostics[start..] {
-                w.locate(self.source.as_deref(), *line, *column);
+                w.locate(plan.source.as_deref(), *line, *column);
             }
         }
+        // Keep the local records first and use the child state from this pose.
+        for (path, design) in &instances {
+            include_instance(path, &design.details, &mut details.checks, &mut joints);
+        }
+        details.metadata =
+            json!({"components":parts,"joints":joints,"relationships":relationships});
         Geometry::assembly(placed)
     }
 }

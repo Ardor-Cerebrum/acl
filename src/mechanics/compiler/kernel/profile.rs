@@ -155,6 +155,10 @@ fn slot(a: &Args) -> Result<Region> {
         .transpose()?
         .unwrap_or(r * 2.)
         / 2.;
+    tapered_slot(p, q, r, s)
+}
+
+fn tapered_slot(p: Vec2, q: Vec2, r: f64, s: f64) -> Result<Region> {
     let d = p.dist(q);
     if d <= (r - s).abs() {
         return Err(Diagnostic::new("slot ends must have distinct tangents"));
@@ -214,10 +218,22 @@ fn arc(p: Vec2, q: Vec2, b: &Args) -> Result<(Vec2, f64, f64)> {
     let r = q.dist(c);
     Ok((c, r, sign))
 }
-fn arc_stroke(a: &Args) -> Result<Region> {
+fn path_stroke(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
     a.validate(2..=128, &["width"])?;
     let half = a.get("width")?.positive()? / 2.;
     let mut start = point(&a.pos[0])?;
+    if let [_, Expr::Call(name, args)] = a.pos.as_slice()
+        && name == "spline"
+    {
+        let curve = spline_run(start, None, args, warnings)?;
+        let mut chords = Vec::new();
+        flatten_spline(&curve, &mut chords, warnings)?;
+        let strips = chords
+            .iter()
+            .map(|chord| tapered_slot(chord.segment.start(), chord.segment.end(), half, half))
+            .collect::<Result<Vec<_>>>()?;
+        return combine(strips);
+    }
     let mut out = Region::default();
     for (i, element) in a.pos[1..].iter().enumerate() {
         let ("arc", arg) = element.call()? else {
@@ -745,7 +761,7 @@ impl SketchBuilder {
                 let angle = a.opt("turn").map(Expr::angle).transpose()?.unwrap_or(0.);
                 Ok(map(region, |p| turn(p, Vec2::ZERO, angle), false))
             }
-            "stroke" if a.pos.len() > 1 => arc_stroke(a),
+            "stroke" if a.pos.len() > 1 => path_stroke(a, w),
             "stroke" => polygon(outlines::stroke(a, w)?, None),
             _ => Err(Diagnostic::new(format!("unsupported profile '{k}'"))),
         }

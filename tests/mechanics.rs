@@ -1,5 +1,7 @@
 #![cfg(feature = "brep")]
-use ardor_cad::{Domain, Overrides, SourceHeader, compile, compile_file};
+use ardor_cad::{
+    Domain, Overrides, SourceHeader, WarningCode, compile, compile_file, mechanics::AssemblySession,
+};
 use std::{f64::consts::PI, fs, path::Path};
 
 const SLIDER: &str = "examples/slider/main.asm";
@@ -90,6 +92,33 @@ fn assembly_uses_dimensions_and_rechecks_named_poses() {
     close(raised.solid.volume_mm3(), rest.solid.volume_mm3());
     assert_ne!(rest.step(), raised.step());
     assert_eq!(at(Some("nowhere")).unwrap_err().choices, ["raised"]);
+    let mut session = AssemblySession::open(Path::new(SLIDER), &Overrides::new(), None).unwrap();
+    let state = session.set_pose(Some("raised")).unwrap();
+    assert_eq!(state.size_mm, raised.solid.size_mm());
+    assert_eq!(state.solids, 2);
+    assert_eq!(state.details.pose.as_deref(), Some("raised"));
+    assert_eq!(state.details.checks, raised.details.checks);
+    assert_eq!(state.details.dependencies, raised.details.dependencies);
+    assert_eq!(session.step().unwrap(), raised.step());
+    assert_eq!(session.stl().unwrap(), raised.stl().unwrap());
+
+    let lift = |v| Overrides::from([("lift".into(), v)]);
+    let state = session.set_joints(&lift(4.5)).unwrap();
+    assert_eq!(state.details.pose, None);
+    close(state.details.frames["slider.origin"].origin_mm[2], 11.5);
+    close(state.details.checks[0]["measured"].as_f64().unwrap(), 5.5);
+    close(state.volume_mm3, rest.solid.volume_mm3());
+    for bad in [31., f64::NAN, f64::INFINITY] {
+        let err = session.set_joints(&lift(bad)).unwrap_err();
+        assert_eq!((err.line, err.column), (9, 3), "{err}");
+    }
+    assert_eq!(
+        session.set_pose(Some("nowhere")).unwrap_err().choices,
+        ["raised"]
+    );
+    close(session.state().size_mm[2], 16.5);
+    session.set_pose(None).unwrap();
+    assert_eq!(session.step().unwrap(), rest.step());
     assert!(
         compile_file(
             Path::new("examples/slider/body.acl"),
@@ -98,6 +127,61 @@ fn assembly_uses_dimensions_and_rechecks_named_poses() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn copies_accept_their_reported_joint_paths_independently() {
+    let dir = tempfile::tempdir().unwrap();
+    for file in ["body.acl", "shuttle.part", "main.asm"] {
+        fs::copy(
+            Path::new("examples/slider").join(file),
+            dir.path().join(file),
+        )
+        .unwrap();
+    }
+    let path = dir.path().join("pair.asm");
+    fs::write(
+        &path,
+        r#"acl 1 assembly "Pair" {
+        use pair = assembly("main.asm", copies: 2)
+        frame end = place(xy, at: [100,0])
+        joint mount = fixed(end, pair[1].world, same_way: true)
+        pose raised = [pair[1].lift: 4.5 mm]
+    }"#,
+    )
+    .unwrap();
+    let mut session = AssemblySession::open(&path, &Overrides::new(), Some("raised")).unwrap();
+    let drives: Vec<_> = session.state().details.metadata["joints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|j| j["kind"] == "prismatic")
+        .map(|j| j["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(drives, ["pair[0].lift", "pair[1].lift"]);
+    let edit = Overrides::from([(drives[0].into(), 2.)]);
+    let state = session.set_joints(&edit).unwrap();
+    assert_eq!(
+        state.details.frames["pair[0].slider.origin"].origin_mm,
+        [0., 0., 9.]
+    );
+    assert_eq!(
+        state.details.frames["pair[1].slider.origin"].origin_mm,
+        [100., 0., 11.5]
+    );
+    assert_eq!(state.details.checks.len(), 4);
+    assert_eq!(state.details.checks[0]["instance"], "pair[0]");
+    assert_eq!(state.details.checks[2]["instance"], "pair[1]");
+    assert_eq!(state.details.checks[0]["measured"], 3.);
+    assert_eq!(state.details.checks[2]["measured"], 5.5);
+
+    for invalid in ["pair.lift", "pair[2].lift", "pair[01].lift"] {
+        let edit = Overrides::from([("pair[0].lift".into(), 6.), (invalid.into(), 1.)]);
+        assert!(session.set_joints(&edit).is_err());
+        assert_eq!(session.state().details.checks[0]["measured"], 3.);
+    }
+    let rest = session.set_pose(None).unwrap();
+    assert_eq!(rest.details.checks[2]["measured"], 1.);
 }
 
 #[test]
@@ -116,6 +200,11 @@ fn failed_design_checks_block_export() {
     assert!(diagnostic.message.contains("clearance"), "{diagnostic}");
     assert_eq!(diagnostic.code, ardor_cad::ErrorCode::CheckFailed);
     compile_file(&entry, &Overrides::new(), Some("raised")).unwrap();
+    let mut session = AssemblySession::open(&entry, &Overrides::new(), Some("raised")).unwrap();
+    let err = session.set_pose(None).unwrap_err();
+    assert_eq!(err, diagnostic);
+    assert_eq!(session.state().details.pose.as_deref(), Some("raised"));
+    close(session.state().size_mm[2], 32.);
 
     let source = include_str!("../examples/slider/main.asm");
     fs::write(&entry, source.replace("lift: 20 mm", "lift: 50 mm")).unwrap();
@@ -126,6 +215,12 @@ fn failed_design_checks_block_export() {
     let joint = compile_file(&entry, &Overrides::new(), None).unwrap_err();
     assert_eq!(joint.line, 10);
     assert_eq!(joint.choices, ["lift"]);
+    // The files on disk now contain invalid input. Changing a drive still
+    // solves the original checked assembly until the client reopens it.
+    let state = session
+        .set_joints(&Overrides::from([("lift".into(), 5.)]))
+        .unwrap();
+    close(state.size_mm[2], 17.);
 }
 
 #[test]
@@ -140,10 +235,54 @@ fn cross_version_imports_load_original_text_and_check_units() {
     let m = compile_file(&entry, &Overrides::new(), None).unwrap();
     close(m.solid.volume_mm3(), 30. * 12. * 4.);
     assert_eq!(m.dialect, "partdown 2");
-    assert_eq!(fs::read_to_string(pad).unwrap(), src);
+    assert_eq!(fs::read_to_string(&pad).unwrap(), src);
     assert!(compile(main, &Overrides::new()).is_err());
     fs::write(&entry, main.replace("3 cm", "30 deg")).unwrap();
     assert!(compile_file(&entry, &Overrides::new(), None).is_err());
+
+    let legacy = src
+        .replace("partdown 3", "partdown 2")
+        .replace("param width =", "param width: length =")
+        .replace("sketch plan", "let offsets = [2.5] sketch plan");
+    fs::write(pad, legacy).unwrap();
+    let parent = main.replace("body =", "let edge = slab.width + slab.offsets[0] body =");
+    for dialect in ["acl 1", "partdown 3"] {
+        fs::write(&entry, parent.replace("partdown 2", dialect)).unwrap();
+        let err = compile_file(&entry, &Overrides::new(), None).unwrap_err();
+        assert!(err.message.contains("incompatible units"), "{err}");
+    }
+}
+
+#[test]
+fn partdown_2_length_offsets_preserve_typed_units_and_route_labels() {
+    let source = r#"partdown 2 part "Bracket" {
+        made by machine
+        or made by forge then machine as "Hot forging"
+        param h: length = 2 cm
+        let tail = h - 6.1
+        sketch s on xy { p = rect(40 - h, tail) }
+        b = extrude(s, 2)
+        frame seat = place(origin: [0, 0, h + 1.524 / tan(60 deg)], z: [0, 0, 1])
+    }"#;
+    let m = compile(source, &Overrides::new()).unwrap();
+    close(m.solid.volume_mm3(), 20. * 13.9 * 2.);
+    close(
+        m.details.frames["seat"].origin_mm[2],
+        20. + 1.524 / 3_f64.sqrt(),
+    );
+    let route = &m.details.metadata["routes"][1];
+    assert_eq!(route["label"], "Hot forging");
+    assert_eq!(route["steps"][1]["operation"], "machine");
+    let plain = source.replace(r#" as "Hot forging""#, "");
+    for invalid in [
+        plain.replace("partdown 2", "acl 1"),
+        plain.replace("partdown 2", "partdown 3"),
+        plain.replace("6.1", "6.1 deg"),
+        plain.replace("6.1", "h / h"),
+    ] {
+        let err = compile(&invalid, &Overrides::new()).unwrap_err();
+        assert!(err.message.contains("incompatible units"), "{err}");
+    }
 }
 
 #[test]
@@ -343,7 +482,7 @@ fn overlapping_fastener_seats_do_not_relax_pilot_checks() {
 }
 
 #[test]
-fn open_stroke_has_flat_ends_and_mitered_corners() {
+fn strokes_use_flat_miters_for_polylines_and_round_caps_for_splines() {
     let src = r#"partdown 3 part "Bend" {
         let line1 = [[0,0],[10 mm,0],[10 mm,6 mm]]
         sketch s on xy { outline = stroke(line1, width: 2 mm) }
@@ -353,6 +492,16 @@ fn open_stroke_has_flat_ends_and_mitered_corners() {
     close(m.solid.volume_mm3(), 16. * 2. * 3.);
     assert_eq!(m.solid.size_mm(), [11., 7., 3.]);
     assert!(m.details.warnings.is_empty());
+
+    let spline = src.replace(
+        "stroke(line1,",
+        "stroke([0,0], spline([[3,0],[7,0],[10,0]]),",
+    );
+    let m = compile(&spline, &Overrides::new()).unwrap();
+    close(m.solid.volume_mm3(), (20. + PI) * 3.);
+    assert_eq!(m.details.diagnostics[0].code, WarningCode::SplineChords);
+    let repeated = spline.replace("[7,0]", "[3,0]");
+    assert!(compile(&repeated, &Overrides::new()).is_err());
 }
 
 #[test]

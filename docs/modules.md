@@ -28,6 +28,37 @@ cargo build --release --locked --no-default-features --target-dir target/simple
 - [Electronics](../src/electronics/) resolves components and nets, validates the circuit and planar layout, and serializes checked boards. The [electronics tests](../tests/electronics.rs) run independently with `cargo test --locked --no-default-features --features electronics --test electronics`.
 - The [CLI](../src/main.rs) handles input, output protection, strict mode and JSON. The [parameter sweep](../src/agent.rs) uses the same file compiler with one override at a time.
 
+## Move an assembly from Rust
+
+With `brep` enabled, `AssemblySession` keeps the loaded part definitions and joint graph in memory. Run this example from the repository root.
+
+```rust
+use ardor_cad::{Overrides, mechanics::AssemblySession};
+use std::path::Path;
+
+fn main() -> Result<(), ardor_cad::Diagnostic> {
+    let path = Path::new("examples/slider/main.asm");
+    let mut session = AssemblySession::open(path, &Overrides::new(), None)?;
+    session.set_pose(Some("raised"))?;
+    let state = session.set_joints(&Overrides::from([("lift".into(), 4.5)]))?;
+    println!("{:?}", state.details.frames["slider.origin"].origin_mm);
+    let step = session.step()?;
+    assert!(!step.is_empty());
+    session.set_pose(None)?;
+    Ok(())
+}
+```
+
+Use millimetres for prismatic joints and degrees for revolute joints. A batch can address nested drives such as `right.rise`. It preserves other drive values. Selecting a named pose replaces all drives, and `None` restores rest. A rejected update leaves the last accepted pose available through `state()`.
+
+The session and `acl info --json` report local results first. In `details.checks`, a nested result carries the component path in `instance` (for example, `right.carriage`). Its check expression and measurements belong to that instance. An empty list means no checks were reported. In `details.metadata.joints`, names, frame references and motor references include the instance path. Use the full name of an independent drive, such as `right.carriage.lift`, in `set_joints`.
+
+For a child with a drive named `lift`, `use pair = assembly("main.asm", copies: 2)` creates two independent drives, `pair[0].lift` and `pair[1].lift`. Use the zero-based index in both named poses and interactive edits. A single instance uses `pair.lift`.
+
+An out-of-range edit points to the joint declaration in its source file. An invalid named pose in the source points to the pose declaration. For nested errors, `import_chain` lists the files leading to the failing component.
+
+Each move recomputes placement, measurements and declared checks. Inspect `state().details.diagnostics` before export. STEP and STL are generated on request. Reopen the session to pick up source edits or different dimensional overrides.
+
 ## Crossing the boundary
 
 The [project loader](../src/mechanics/compiler/project.rs) resolves sibling files, detects cycles and caches default instances. Each sibling owns its header. A mechanical project can bind a validated board with `use pcb = board("carrier.acl", shift: shift)`. With `brep`, the board supplies an envelope, mounting holes, a frame and dimensions for connector openings. The [carrier and tray example](../examples/xiao/) demonstrates this interface. A wiring error blocks assembly construction. A successful fit check covers only the modelled geometry. See [board limitations](electronics.md).

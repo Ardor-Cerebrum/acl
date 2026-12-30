@@ -125,17 +125,25 @@ pub(crate) fn read(path: &Path) -> Result<String, Diagnostic> {
     Ok(text)
 }
 
+pub(crate) fn parse<'a>(
+    source: &'a str,
+    overrides: &Overrides,
+) -> Result<(Vec<Token<'a>>, SourceHeader), Diagnostic> {
+    let tokens = lex(source)?;
+    let header = SourceHeader::read(&tokens)?;
+    if overrides.values().any(|n| !n.is_finite()) {
+        return Err(Diagnostic::new("expected finite overrides"));
+    }
+    Ok((tokens, header))
+}
+
 pub(crate) fn compile(
     source: &str,
     path: Option<&Path>,
     overrides: &Overrides,
     pose: Option<&str>,
 ) -> Result<Design, Diagnostic> {
-    let tokens = lex(source)?;
-    let header = SourceHeader::read(&tokens)?;
-    if overrides.values().any(|n| !n.is_finite()) {
-        return Err(Diagnostic::new("expected finite overrides"));
-    }
+    let (tokens, header) = parse(source, overrides)?;
     let input = Input {
         source,
         tokens: &tokens,

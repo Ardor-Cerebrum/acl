@@ -1,5 +1,4 @@
 use super::*;
-use crate::document::body_start;
 use crate::language::{Args, Expr, Parser, Unit, eval};
 
 struct Reader<'a> {
@@ -184,7 +183,7 @@ fn net(location: Location, a: Args, components: &BTreeMap<String, Component>) ->
 
 pub(super) fn parse(input: Input<'_>) -> Result<Board> {
     let mut reader = Reader {
-        p: Parser::new(input.tokens, body_start(input.tokens)),
+        p: Parser::new(input.tokens, &input.header),
         scope: eval::Scope::new(),
         budget: 500_000,
     };

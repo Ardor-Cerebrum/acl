@@ -11,9 +11,9 @@ use std::collections::BTreeMap;
 #[cfg(feature = "brep")]
 mod compiler;
 #[cfg(feature = "brep")]
-pub use compiler::Brep;
-#[cfg(feature = "brep")]
 pub(crate) use compiler::build;
+#[cfg(feature = "brep")]
+pub use compiler::{AssemblySession, AssemblyState, Brep};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Frame {
@@ -21,7 +21,7 @@ pub struct Frame {
     pub x: [f64; 3],
     pub z: [f64; 3],
 }
-#[derive(Debug, Serialize, Default)]
+#[derive(Clone, Debug, Serialize, Default)]
 pub struct Details {
     pub assembly: bool,
     pub frames: BTreeMap<String, Frame>,
