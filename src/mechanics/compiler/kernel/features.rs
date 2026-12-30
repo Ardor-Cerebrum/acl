@@ -31,7 +31,7 @@ fn caps(p: Plane, h: f64) -> Result<(Plane, Plane)> {
     Ok((cap(p.origin, -z)?, cap(p.origin + p.z * h, z)?))
 }
 impl Part {
-    pub(in crate::mechanics::compiler) fn import(&mut self, id: &str, g: Geometry) -> Result<()> {
+    pub(super) fn import(&mut self, id: &str, g: Geometry, cut: bool) -> Result<()> {
         self.revolution = None;
         // Imported names belong to another document. Bind surviving faces to the
         // local import before a boolean can mix them with same-named local features.
@@ -44,7 +44,7 @@ impl Part {
         for face in unnamed {
             stock.set_face_names(face, [FaceName::new(id, "surface")].into());
         }
-        self.apply(id, stock, false, None)
+        self.apply(id, stock, cut, None)
     }
     pub(super) fn apply(
         &mut self,
@@ -111,13 +111,39 @@ impl Part {
             Diagnostic::new(format!("unknown sketch '{name}'")).choices(self.sketches.keys())
         })
     }
-    fn linear(&mut self, id: &str, s: Sketch, h: f64, cut: bool) -> Result<()> {
+    fn extruded(id: &str, s: &Sketch, h: f64) -> Result<Brep> {
         let shapes = s
             .profiles
             .iter()
             .map(|p| sweep::extrude(p, &s.plane, h, id))
             .collect::<springrep::Result<Vec<_>>>()?;
-        self.apply(id, stack(shapes)?, cut, Some((s, h, cut)))
+        stack(shapes)
+    }
+    fn linear(&mut self, id: &str, s: Sketch, h: f64, cut: bool) -> Result<()> {
+        self.apply(id, Self::extruded(id, &s, h)?, cut, Some((s, h, cut)))
+    }
+    fn spin(&mut self, id: &str, a: &Args) -> Result<()> {
+        // The original feature is already in the body and counts as copy zero.
+        let rotations = self.rotations(a)?.skip(1);
+        let (s, h, cut) = self
+            .features
+            .get(a.pos[0].name()?)
+            .and_then(|f| f.tool.as_ref())
+            .ok_or_else(|| Diagnostic::new("spin expects an extrusion or a linear cut"))?;
+        let source = Self::extruded(id, s, *h)?;
+        if source.face_ids().count() * rotations.len() > 16384 {
+            return Err(Diagnostic::new("too many pattern faces"));
+        }
+        let mut copies = rotations.map(|t| {
+            let mut copy = source.clone();
+            copy.transform(&t);
+            copy
+        });
+        let first = copies
+            .next()
+            .ok_or_else(|| Diagnostic::new("spin needs at least two instances"))?;
+        let pattern = copies.try_fold(first, |body, next| boolean::union(&body, &next))?;
+        self.apply(id, pattern, *cut, None)
     }
     pub(in crate::mechanics::compiler) fn feature(
         &mut self,
@@ -132,38 +158,53 @@ impl Part {
         }
         result
     }
+    fn trim(&mut self, id: &str, plane: Plane, positive: bool, require_split: bool) -> Result<()> {
+        let (above, below) = boolean::split(self.body()?, plane.origin, plane.z)?;
+        if require_split
+            && (above.solid_ids().next().is_none() || below.solid_ids().next().is_none())
+        {
+            return Err(Diagnostic::new("split plane must pass through the solid"));
+        }
+        let mut kept = if positive { above } else { below };
+        if kept.solid_ids().next().is_none() {
+            return Err(Diagnostic::new("plane cut removed the entire part"));
+        }
+        kept.rename_faces(|n| {
+            let mut f = n.clone();
+            if f.feature == "half" && !self.features.contains_key("half") {
+                f.feature = id.to_owned()
+            }
+            [f]
+        });
+        self.features.insert(
+            id.into(),
+            Feature {
+                bounds: measure::bbox(&kept),
+                caps: None,
+                tool: None,
+            },
+        );
+        self.solid = Some(kept);
+        Ok(())
+    }
     fn apply_feature(&mut self, id: &str, k: &str, a: &Args, d: &mut Details) -> Result<()> {
         match k {
             "split" => {
                 a.validate(0..=0, &["by", "half"])?;
-                let plane = self.plane(a.get("by")?)?;
                 let positive = match a.get("half")?.scalar()? {
                     0. => false,
                     1. => true,
                     _ => return Err(Diagnostic::new("expected half 0 or 1")),
                 };
-                let (above, below) = boolean::split(self.body()?, plane.origin, plane.z)?;
-                if above.solid_ids().next().is_none() || below.solid_ids().next().is_none() {
-                    return Err(Diagnostic::new("split plane must pass through the solid"));
-                }
-                let mut kept = if positive { above } else { below };
-                kept.rename_faces(|n| {
-                    let mut f = n.clone();
-                    if f.feature == "half" && !self.features.contains_key("half") {
-                        f.feature = id.to_owned()
-                    }
-                    [f]
-                });
-                self.features.insert(
-                    id.into(),
-                    Feature {
-                        bounds: measure::bbox(&kept),
-                        caps: None,
-                        tool: None,
-                    },
-                );
-                self.solid = Some(kept);
-                Ok(())
+                self.trim(id, self.plane(a.get("by")?)?, positive, true)
+            }
+            "cut" if a.opt("below").is_some() => {
+                a.validate(0..=0, &["below"])?;
+                self.trim(id, self.plane(a.get("below")?)?, true, false)
+            }
+            "cut" if a.opt("above").is_some() => {
+                a.validate(0..=0, &["above"])?;
+                self.trim(id, self.plane(a.get("above")?)?, false, false)
             }
             "skin" => self.apply(
                 id,
@@ -171,6 +212,15 @@ impl Part {
                 false,
                 None,
             ),
+            "cut" if a.opt("sew").is_some() => {
+                a.validate(0..=0, &["sew"])?;
+                let tool = super::surface::sewn_tool(id, a.get("sew")?)?;
+                d.diagnostics.push(Warning::new(
+                    WarningCode::GridInterpolation,
+                    "Ruled cutter uses interpolated sample rails with planar ends.",
+                ));
+                self.apply(id, tool, true, None)
+            }
             "cut" if a.opt("skin").is_some() => self.apply(
                 id,
                 super::surface::skin(id, a, true, &mut d.diagnostics)?,
@@ -243,7 +293,7 @@ impl Part {
                 let mut sketch = self.get_sketch(&a.pos[0])?.clone();
                 if let Some(path) = a.opt("along") {
                     a.validate(1..=1, &["along"])?;
-                    let shape = paths::screw(id, &sketch, path)?;
+                    let shape = self.screw(id, &sketch, path)?;
                     return self.apply(id, shape, true, None);
                 }
                 if remove && a.opt("depth").is_none() {
@@ -281,6 +331,7 @@ impl Part {
             "flange" => self.flange(id, a, d),
             "unfold" => self.unfold(id, a),
             "revolve" => self.revolve(id, a, false),
+            "spin" => self.spin(id, a),
             "loft" => {
                 a.validate(1..=1, &["ruled"])?;
                 self.apply(id, self.loft(id, &a.pos[0], a.flag("ruled")?)?, false, None)
@@ -710,6 +761,7 @@ impl Part {
         if terms.len() > 2 || (terms.is_empty() && a.opt("near").is_none() && convex.is_none()) {
             return Err(Diagnostic::new("invalid edge selector"));
         }
+        let circular = matches!(terms.get(1), Some(Expr::Name(n)) if n == "circular");
         for ed in b.edge_ids() {
             let edge = b.edge(ed);
             if edge.is_degenerate() {
@@ -739,6 +791,10 @@ impl Part {
             let ok = match terms.len() {
                 0 => true,
                 1 => on(l, 0)? != on(r, 0)?,
+                _ if circular => {
+                    matches!(edge.curve, Some(springrep::geom::Curve::Circle(_)))
+                        && (on(l, 0)? || on(r, 0)?)
+                }
                 _ => (on(l, 0)? && on(r, 1)?) || (on(l, 1)? && on(r, 0)?),
             };
             if ok {

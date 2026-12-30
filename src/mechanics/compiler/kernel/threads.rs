@@ -45,24 +45,42 @@ pub(super) fn tolerance(major: f64, pitch: f64, class: Option<&str>, inside: boo
     Ok(if inside { 0. } else { deviation })
 }
 
+struct ThreadStock {
+    axis: Plane,
+    height: f64,
+    radius: f64,
+    inside: bool,
+}
+
 impl Part {
     pub(super) fn thread(&mut self, id: &str, a: &Args, details: &mut Details) -> Result<()> {
+        let custom = a.opt("depth").is_some();
         a.validate(
             1..=1,
-            &["from", "pitch", "length", "hand", "class", "runout"],
+            if custom {
+                &["from", "pitch", "length", "hand", "depth"]
+            } else {
+                &["from", "pitch", "length", "hand", "class", "runout"]
+            },
         )?;
-        let stock = a.pos[0]
+        let (stock, face) = a.pos[0]
             .name()?
-            .strip_suffix(".sides")
-            .ok_or_else(|| Diagnostic::new("expected cylinder.sides"))?;
+            .split_once('.')
+            .ok_or_else(|| Diagnostic::new("expected a cylindrical side or bore"))?;
         let invalid = || Diagnostic::new("expected an end of the extruded cylinder");
         let (sketch, height, cut) = self
             .features
             .get(stock)
             .and_then(|f| f.tool.as_ref())
             .ok_or_else(invalid)?;
-        if *cut {
-            return Err(invalid());
+        match (face, *cut) {
+            ("sides", false) => (),
+            ("walls", true) if custom => (),
+            _ => {
+                return Err(Diagnostic::new(
+                    "expected cylinder.sides or bore.walls with explicit depth",
+                ));
+            }
         }
         let [profile] = sketch.profiles.as_slice() else {
             return Err(invalid());
@@ -76,12 +94,17 @@ impl Part {
         let Segment::Circle { center, radius, .. } = seg.segment else {
             return Err(invalid());
         };
-        let (_, cap) = a
-            .get("from")?
-            .name()?
-            .split_once('.')
-            .filter(|(name, _)| *name == stock)
-            .ok_or_else(invalid)?;
+        let cap = match a.opt("from") {
+            None if custom => "start",
+            _ => {
+                a.get("from")?
+                    .name()?
+                    .split_once('.')
+                    .filter(|(name, _)| *name == stock)
+                    .ok_or_else(invalid)?
+                    .1
+            }
+        };
         let plane = sketch.plane;
         let start = plane.at(center.x, center.y);
         let forward = plane.z * height.signum();
@@ -103,6 +126,16 @@ impl Part {
             Plane::new(start + plane.z * *height, -forward, plane.x)?
         };
         let height = height.abs();
+        if custom {
+            let blank = ThreadStock {
+                axis,
+                height,
+                radius,
+                inside: *cut,
+            };
+            let tool = self.custom_thread(id, a, details, blank)?;
+            return self.apply(id, tool, true, None);
+        }
         let pitch = a.get("pitch")?.positive()?;
         let length = a.get("length")?.positive()?;
         let depth = 17. * 3_f64.sqrt() * pitch / 48.;
@@ -164,6 +197,79 @@ impl Part {
             end: length,
         });
         Ok(())
+    }
+
+    // A supplied radial depth describes a custom profile. Do not infer an
+    // ISO fit or tolerance class for it.
+    fn custom_thread(
+        &self,
+        id: &str,
+        a: &Args,
+        details: &mut Details,
+        blank: ThreadStock,
+    ) -> Result<Brep> {
+        let ThreadStock {
+            axis,
+            height,
+            radius,
+            inside,
+        } = blank;
+        let pitch = a.get("pitch")?.positive()?;
+        let depth = a.get("depth")?.positive()?;
+        let bounds = super::measure::bbox(self.body()?);
+        let body_lo = -super::extremum(&bounds, -axis.z) - axis.origin.dot(axis.z);
+        let body_hi = super::extremum(&bounds, axis.z) - axis.origin.dot(axis.z);
+        let hi = height.min(body_hi);
+        let available = hi - body_lo.max(0.);
+        let length = a
+            .opt("length")
+            .map(super::Expr::positive)
+            .transpose()?
+            .unwrap_or(available);
+        let lo = hi - length;
+        let flat = pitch / if inside { 8. } else { 12. };
+        let margin = (pitch / 2. - flat) * 3_f64.sqrt() - depth;
+        if length > available + 1e-8
+            || length <= 0.
+            || margin <= 1e-6
+            || (!inside && depth >= radius)
+        {
+            return Err(Diagnostic::new("invalid thread depth, pitch or length"));
+        }
+        let overlap = (pitch * 0.04).min(margin / 2.).min(radius / 4.);
+        let half = flat + (depth + overlap) / 3_f64.sqrt();
+        let (outer, inner) = if inside {
+            ((radius + depth, flat), (radius - overlap, half))
+        } else {
+            ((radius + overlap, half), (radius - depth, flat))
+        };
+        let cutter = flanks(0., outer, inner);
+        let start = axis.translated(axis.z * (lo - pitch));
+        // Extend by one turn at both ends so a helix end face cannot
+        // truncate a flank. Trim the tool at any blind end.
+        let hand = hand(a)?;
+        let mut tool = groove(id, &start, &cutter, pitch, length + 2. * pitch, hand)?;
+        if lo > body_lo + 1e-8 {
+            tool = boolean::split(&tool, axis.origin + axis.z * lo, axis.z)?.0;
+        }
+        if hi < body_hi - 1e-8 {
+            tool = boolean::split(&tool, axis.origin + axis.z * hi, axis.z)?.1;
+        }
+        let (major, minor) = if inside {
+            (radius + depth, radius)
+        } else {
+            (radius, radius - depth)
+        };
+        details.metadata["thread_geometry"][id] = serde_json::json!({
+            "major_mm":2.*major, "minor_mm":2.*minor, "pitch_mm":pitch,
+            "depth_mm":depth, "length_mm":length, "internal":inside,
+            "hand": if hand>0. {"right"} else {"left"}
+        });
+        details.diagnostics.push(Warning::new(
+            WarningCode::ThreadProfile,
+            "Custom thread uses a flat-root 60 degree profile without a tolerance class.",
+        ));
+        Ok(tool)
     }
 }
 

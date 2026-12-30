@@ -10,8 +10,8 @@ fn sides(b: &Brep, e: EdgeId) -> impl Iterator<Item = FaceId> + '_ {
     b.edge_uses(e).iter().map(|&c| b.coedge_face(c))
 }
 
-/// A closed rim can have several mitres competing at a short arc. Cut
-/// the broad arcs first, while their full cylindrical supports survive.
+/// Cut a straight ledge narrower than the setback before a neighbouring
+/// bevel consumes its edge. Then work from the broadest arc down.
 /// Re-find each subsequent run geometrically, since edge IDs change at
 /// every step. The kernel follows smooth continuations automatically.
 pub(super) fn chamfer_rim(b: &Brep, edges: &[EdgeId], d: f64, id: &str) -> Result<Brep> {
@@ -38,8 +38,9 @@ pub(super) fn chamfer_rim(b: &Brep, edges: &[EdgeId], d: f64, id: &str) -> Resul
     for &e in edges {
         let edge = b.edge(e);
         let c = edge.curve.as_ref().ok_or_else(err)?;
-        let radius = match c {
+        let priority = match c {
             Curve::Circle(a) => a.radius,
+            Curve::Line(_) if c.eval(edge.range.0).dist(c.eval(edge.range.1)) < d => f64::INFINITY,
             Curve::Line(_) => 0.,
             _ => return Err(err()),
         };
@@ -50,7 +51,7 @@ pub(super) fn chamfer_rim(b: &Brep, edges: &[EdgeId], d: f64, id: &str) -> Resul
             Surface::Cylinder(s) if s.frame.z.cross(n).norm() < 1e-8 => (),
             _ => return Err(err()),
         }
-        order.push((radius, point));
+        order.push((priority, point));
     }
     order.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut stock = b.clone();

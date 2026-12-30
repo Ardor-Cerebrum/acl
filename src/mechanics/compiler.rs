@@ -329,9 +329,13 @@ fn evaluate(
                 Kind::Frame(e) => {
                     let value = val(&e)?;
                     if let Expr::Call(k, a) = &value
-                        && k == "axis"
+                        && matches!(k.as_str(), "axis" | "spin")
                     {
-                        let frames = part.axes_for(a)?;
+                        let frames = if k == "axis" {
+                            part.axes_for(a)?
+                        } else {
+                            part.spin_frames(a)?
+                        };
                         for (index, f) in frames.iter().enumerate() {
                             let key = format!("{id}[{index}]");
                             d.details.frames.insert(key.clone(), f.clone());
@@ -359,9 +363,15 @@ fn evaluate(
                     d.features.insert(id.clone(), (stmt.line, stmt.column));
                     let v = val(&e)?;
                     let (op, a) = v.call()?;
-                    if op == "import" {
-                        a.validate(1..=1, &["scale", "origin"])?;
-                        let g = match &a.pos[0] {
+                    if op == "import" || (op == "cut" && a.opt("import").is_some()) {
+                        let source = if op == "cut" {
+                            a.validate(0..=0, &["import", "origin"])?;
+                            a.get("import")?
+                        } else {
+                            a.validate(1..=1, &["scale", "origin"])?;
+                            &a.pos[0]
+                        };
+                        let g = match source {
                             Expr::Text(f) if f.ends_with(".part") || f.ends_with(".acl") => {
                                 let stock = project.load(f, "part", &Scope::new())?;
                                 d.imports.insert(id.clone(), Dependency(stock.clone()));

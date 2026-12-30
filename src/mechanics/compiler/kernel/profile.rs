@@ -387,7 +387,7 @@ fn closed_spline(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
 
 fn path_segments(a: &Args, warnings: &mut Vec<Warning>, native: bool) -> Result<Vec<NamedSegment>> {
     a.validate(2..=4096, &[])?;
-    let first = point(&a.pos[0])?;
+    let mut first = point(&a.pos[0])?;
     let mut p = first;
     let mut segments = Vec::new();
     let mut last_line = None;
@@ -428,15 +428,18 @@ fn path_segments(a: &Args, warnings: &mut Vec<Warning>, native: bool) -> Result<
             "arc" => {
                 let (c, r, sign) = arc(p, q, b)?;
                 let err = (p.dist(c) - r).abs();
-                if err > 0.00005 || r < 1e-8 {
+                if err > 0.00005 || r < 1e-8 || p.dist(c) < 1e-8 {
                     return Err(Diagnostic::new("endpoints are not on the same arc"));
                 }
-                if err > 1e-9
-                    && let Some(prev) = last_line
-                {
+                if err > 1e-9 && (last_line.is_some() || segments.is_empty()) {
                     p = c + (p - c) * (r / p.dist(c));
-                    segments.pop();
-                    segments.push(NamedSegment::line(prev, p, "side"));
+                    if let Some(prev) = last_line {
+                        segments.pop();
+                        segments.push(NamedSegment::line(prev, p, "side"));
+                    } else {
+                        // The implicit closing line ends at the first arc.
+                        first = p;
+                    }
                     warnings.push(Warning::new(
                         WarningCode::ArcProjection,
                         "Projected a rounded line endpoint onto its arc within 0.00005 mm.",
@@ -501,12 +504,17 @@ pub(super) fn locations(e: &Expr) -> Result<Vec<Vec2>> {
                 }
             }
             "ring" => {
-                a.validate(0..=0, &["center", "count", "d", "r", "start"])?;
+                a.validate(0..=0, &["center", "count", "d", "r", "start", "step"])?;
                 let n = a.get("count")?.count()?;
                 let start = a.opt("start").map(Expr::angle).transpose()?.unwrap_or(0.);
                 let (c, r) = (center(a)?, a.diameter()? / 2.);
+                let step = a
+                    .opt("step")
+                    .map(Expr::angle)
+                    .transpose()?
+                    .unwrap_or(TAU / n as f64);
                 for i in 0..n {
-                    out.push(c + polar(start + TAU * i as f64 / n as f64) * r)
+                    out.push(c + polar(start + step * i as f64) * r)
                 }
             }
             "mirrored" => {
@@ -727,8 +735,12 @@ impl SketchBuilder {
                 Ok(map(self.region(&a.pos[0], w)?, |p| p + by, false))
             }
             "turn" => {
-                a.validate(2..=2, &["center"])?;
-                let (o, angle) = (center(a)?, a.pos[1].angle()?);
+                a.validate(1..=2, &["angle", "center"])?;
+                let angle = match (a.pos.get(1), a.opt("angle")) {
+                    (Some(angle), None) | (None, Some(angle)) => angle.angle()?,
+                    _ => return Err(Diagnostic::new("specify one turn angle")),
+                };
+                let o = center(a)?;
                 Ok(map(
                     self.region(&a.pos[0], w)?,
                     |p| turn(p, o, angle),

@@ -93,6 +93,44 @@ fn interpolate(samples: &[Vec3], u: &[f64], v: &[f64]) -> Result<NurbsSurface> {
     )?)
 }
 
+// A ring of ruled strips is closed by a planar loop at each end.
+pub(super) fn sewn_tool(id: &str, strips: &Expr) -> Result<Brep> {
+    let strips = strips.list()?;
+    if !(3..=32).contains(&strips.len()) {
+        return Err(Diagnostic::new(
+            "expected a closed ring of 3..32 ruled surfaces",
+        ));
+    }
+    let mut faces = Vec::new();
+    let mut ends: [Vec<sew::Span>; 2] = Default::default();
+    for strip in strips {
+        let [left, right] = strip.list()? else {
+            return Err(Diagnostic::new("expected a pair of rails"));
+        };
+        let (left, right) = (left.list()?, right.list()?);
+        if left.len() != right.len() || !(2..=512).contains(&left.len()) {
+            return Err(Diagnostic::new(
+                "expected two matching rails of 2..512 samples",
+            ));
+        }
+        let points = left
+            .iter()
+            .chain(right)
+            .map(|p| vector(p, false))
+            .collect::<Result<Vec<_>>>()?;
+        let n = left.len();
+        for (which, i) in [0, n - 1].into_iter().enumerate() {
+            ends[which].push(sew::Span::line(points[i], points[n + i])?);
+        }
+        let wall = interpolate(&points, &[0., 1.], &parameters(n))?;
+        faces.push(Piece::whole(wall, "side")?);
+    }
+    for end in ends {
+        faces.push(Piece::planar(vec![end], "end")?);
+    }
+    Ok(sew::sew(&faces, 1e-7, id)?)
+}
+
 fn bisect(t: &[f64]) -> Vec<f64> {
     t.windows(2)
         .flat_map(|w| [w[0], (w[0] + w[1]) * 0.5])

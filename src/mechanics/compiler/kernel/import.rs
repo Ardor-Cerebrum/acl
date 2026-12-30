@@ -1,7 +1,7 @@
 //! Imported stock stays within the same file and geometry limits as native parts.
 mod repair;
 
-use super::{Args, Diagnostic, Expr, Geometry, Part, Result, Vec3, mesh, vector};
+use super::{Args, Diagnostic, Expr, Geometry, Part, Result, Transform, Vec3, mesh, vector};
 use crate::{Warning, WarningCode};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use springrep::edit::{Affine, affine};
@@ -121,7 +121,18 @@ impl Part {
         mut g: Geometry,
         a: &Args,
     ) -> Result<()> {
-        if let Some(scale) = a.opt("scale") {
+        let cut = a.opt("import").is_some();
+        if cut {
+            // A cutter's origin is given in its own coordinates. Bring that
+            // frame to the workpiece origin without changing the shared source.
+            if let Some(origin) = a.opt("origin") {
+                let placement = match origin {
+                    Expr::List(_) => Transform::translation(-vector(origin, false)?),
+                    _ => self.plane(origin)?.to_transform().inverse(),
+                };
+                std::sync::Arc::make_mut(&mut g.body).transform(&placement);
+            }
+        } else if let Some(scale) = a.opt("scale") {
             let factors = vector(scale, true)?;
             let [x, y, z] = factors.to_array();
             if x <= 0. || y <= 0. || z <= 0. {
@@ -140,6 +151,6 @@ impl Part {
         } else if a.opt("origin").is_some() {
             return Err(Diagnostic::new("origin requires scale"));
         }
-        self.import(id, g)
+        self.import(id, g, cut)
     }
 }

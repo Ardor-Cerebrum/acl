@@ -451,6 +451,18 @@ fn cross_version_imports_load_original_text_and_check_units() {
     assert_eq!(fs::read_to_string(&pad).unwrap(), src);
     assert!(compile(main, &Overrides::new()).is_err());
 
+    // Resolve the same sibling twice, once with an override as a cutting tool.
+    let pocket = r#"partdown 2 part "Pocket" {
+        use blank = part("pad.part", width: 3 cm)
+        use tool = part("pad.part", width: 14 mm)
+        stock = import(blank)
+        slot = cut(import: tool, origin: place(origin: [0,0,-2], z: [0,0,1]))
+    }"#;
+    fs::write(&entry, pocket).unwrap();
+    let model = compile_file(&entry, &Overrides::new(), None).unwrap();
+    close(model.solid.volume_mm3(), 30. * 12. * 4. - 14. * 12. * 2.);
+    assert_eq!(fs::read_to_string(&pad).unwrap(), src);
+
     // Both source documents define "body". A pick on the bottom belongs to
     // the imported pad, including after the local addition merges with it.
     fs::write(
@@ -525,12 +537,38 @@ fn partdown_2_length_offsets_preserve_typed_units_and_route_labels() {
     let route = &m.details.metadata["routes"][1];
     assert_eq!(route["label"], "Hot forging");
     assert_eq!(route["steps"][1]["operation"], "machine");
+    let bounded = source.replace("h - 6.1", "max(12, h - abs(-6.1))");
+    close(
+        compile(&bounded, &Overrides::new())
+            .unwrap()
+            .solid
+            .volume_mm3(),
+        m.solid.volume_mm3(),
+    );
     let plain = source.replace(r#" as "Hot forging""#, "");
+    for dialect in ["acl 1", "partdown 3"] {
+        let src = format!(
+            r#"{dialect} part "Bounds" {{
+            param h: length = 2 cm
+            sketch s on xy {{ p = rect(min(h, 12), 4 mm) }}
+            b = extrude(s, 2 mm)
+        }}"#
+        );
+        close(
+            compile(&src, &Overrides::new()).unwrap().solid.volume_mm3(),
+            96.,
+        );
+        assert!(compile(&src.replace("min(h, 12)", "min(12, h)"), &Overrides::new()).is_err());
+    }
     for invalid in [
         plain.replace("partdown 2", "acl 1"),
         plain.replace("partdown 2", "partdown 3"),
         plain.replace("6.1", "6.1 deg"),
         plain.replace("6.1", "h / h"),
+        plain.replace("6.1", "max(1, h / h)"),
+        plain.replace("6.1", "max(2 deg, h)"),
+        plain.replace("6.1", "min(h, h / h)"),
+        plain.replace("6.1", "max(h / h, h)"),
     ] {
         let err = compile(&invalid, &Overrides::new()).unwrap_err();
         assert!(err.message.contains("incompatible units"), "{err}");
@@ -662,6 +700,12 @@ fn external_thread_removes_material_and_rejects_unsupported_options() {
     .unwrap();
     assert!(tight.solid.volume_mm3() < m.solid.volume_mm3());
     assert!(tapered.solid.volume_mm3() > tight.solid.volume_mm3());
+    let shallow = compile(
+        &src.replace("length: 5 mm", "length: 5 mm, depth: 0.25 mm"),
+        &Overrides::new(),
+    )
+    .unwrap();
+    assert!(shallow.solid.volume_mm3() > m.solid.volume_mm3());
     for replacement in [
         r#"length:5,class:"6H""#,
         "length:5,runout:4",
@@ -669,6 +713,7 @@ fn external_thread_removes_material_and_rejects_unsupported_options() {
         "length: 5 mm, unknown: 2",
         "length: 0 mm",
         "length: 5 mm, hand: both",
+        "length: 5 mm, depth: 1.25 mm",
     ] {
         assert!(compile(&src.replace("length: 5 mm", replacement), &Overrides::new()).is_err());
     }
@@ -683,6 +728,17 @@ fn metric_holes_distinguish_drills_from_helical_flanks() {
     }"#;
     let drill = compile(block, &Overrides::new()).unwrap();
     close(drill.solid.volume_mm3(), 2000. - 3. * PI * 5.1_f64.powi(2));
+    let custom = block.replace(
+        r#"bore=hole(base.top,at:[0,0],depth:3,thread:"M12")"#,
+        "sketch p on xy(5) { cutout=circle(r:3) } bore=cut(p,depth:8)
+         groove=thread(bore.walls,pitch:1.5,depth:0.5)",
+    );
+    let cut = compile(&custom, &Overrides::new()).unwrap();
+    let groove = &cut.details.metadata["thread_geometry"]["groove"];
+    assert_eq!(groove["length_mm"], 5.);
+    assert_eq!(groove["major_mm"], 7.);
+    let area = (2000. - cut.solid.volume_mm3()) / 5.;
+    assert!((PI * 9. ..PI * 12.25).contains(&area));
     let tapped = block.replace("\"M12\"", "\"M8×1\",modeled:true,hand:left");
     let model = compile(&tapped, &Overrides::new()).unwrap();
     let metadata = &model.details.metadata["thread_geometry"]["bore"];
@@ -776,10 +832,15 @@ fn assembly_failure_cannot_be_hidden_by_a_fit_name() {
         fit pair=threaded(fastener,base)
         check no_collisions(sweep: [])
     }"#;
-    fs::write(&entry, program).unwrap();
-    let result = compile_file(&entry, &Overrides::new(), None).unwrap_err();
-    assert!(result.message.contains("no_collisions"), "{result}");
-    assert!(result.message.contains("pair"), "{result}");
+    for fit in [
+        "threaded(fastener,base)",
+        "pressed(fastener,base,by:0.4 mm)",
+    ] {
+        fs::write(&entry, program.replace("threaded(fastener,base)", fit)).unwrap();
+        let result = compile_file(&entry, &Overrides::new(), None).unwrap_err();
+        assert!(result.message.contains("no_collisions"), "{result}");
+        assert!(result.message.contains("pair"), "{result}");
+    }
 }
 
 #[test]

@@ -39,6 +39,14 @@ fn area_of_a_semi_circle_and_true_ellipse() {
         "sketch p on xy { curve=path([-4,0],line([4,0]),arc([-4,0],through:[0,4])) } b=extrude(p,5)",
     );
     close(half.solid.volume_mm3(), PI * 40.);
+    let arc = "sketch p on xy { curve=path([4.00002,0],arc([-4,0],center:[0,0])) } b=extrude(p,5)";
+    let rounded = part(arc);
+    close(rounded.solid.volume_mm3(), PI * 40.);
+    assert_eq!(
+        rounded.details.diagnostics[0].code,
+        ardor_cad::WarningCode::ArcProjection
+    );
+    invalid(&arc.replace("4.00002", "4.001"));
     let oval = part("sketch p on xy { curve=ellipse(10 mm,16 mm) } b=extrude(p,3 mm)");
     close(oval.solid.volume_mm3(), PI * 120.);
     let clipped =
@@ -116,6 +124,21 @@ fn reversed_vertical_cap_keeps_world_up_and_checks_witness() {
     assert_eq!(seats[1].origin_mm, [6., 4., 14.]);
     invalid(&p.replace("[0,4,11]", "[0,4,33]"));
     invalid(&p.replace("[-6,14]", "[-18,14]"));
+}
+
+#[test]
+fn spun_pockets_and_frames_share_the_same_axis_and_count() {
+    let src = "sketch s on xy { plate=rect(24,24) } body=extrude(s,4)
+        sketch p on xy(4) { pocket=circle(r:1,center:[7,0]) } first=cut(p,depth:2)
+        group=spin(first,count:4,about:z)
+        frame seats=spin(place(origin:[7,0,4],z:[0,0,1]),count:4,about:z)";
+    let m = part(src);
+    close(m.solid.volume_mm3(), 24. * 24. * 4. - 8. * PI);
+    let seats = &m.details.frame_sets["seats"];
+    assert_eq!(seats.len(), 4);
+    close(seats[1].origin_mm[1], 7.);
+    close(seats[3].origin_mm[1], -7.);
+    invalid(&src.replace("spin(first", "spin(plate"));
 }
 
 #[test]
@@ -524,9 +547,27 @@ fn split_preserves_both_volumes_and_the_selected_side() {
     let b = part(&src.replace("half:0", "half:1"));
     close(a.solid.volume_mm3(), 72.);
     close(a.solid.volume_mm3() + b.solid.volume_mm3(), 240.);
+    for (side, expected) in [("above", 72.), ("below", 168.)] {
+        let trimmed = part(&src.replace("split(by:xy(3),half:0)", &format!("cut({side}:xy(3))")));
+        close(trimmed.solid.volume_mm3(), expected);
+    }
+    invalid(&src.replace("split(by:xy(3),half:0)", "cut(above:xy(3),below:xy(6))"));
     assert_eq!(a.details.metadata["color_points"][0]["near_mm"][2], 2.);
     invalid(&src.replace("half:0", "half:2"));
     invalid(&src.replace("xy(3)", "xy(-1)"));
+}
+
+#[test]
+fn ruled_cutter_needs_matching_rails_and_a_closed_loop() {
+    let src = "sketch p on xy { outline=rect(6,4) } slab=extrude(p,10)
+        let a=[[-1,-1,-1],[-1,-1,11]]
+        let b=[[1,-1,-1],[1,-1,11]]
+        let c=[[1,1,-1],[1,1,11]]
+        let d=[[-1,1,-1],[-1,1,11]]
+        pocket=cut(sew:[[a,b],[b,c],[c,d],[d,a]])";
+    close(part(src).solid.volume_mm3(), 200.);
+    invalid(&src.replace(",[d,a]", ""));
+    invalid(&src.replace("[1,-1,-1],", ""));
 }
 
 #[test]
