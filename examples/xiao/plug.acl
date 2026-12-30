@@ -1,0 +1,11 @@
+acl 1 module mechanics part "USB-C access gauge" {
+  // A straight gauge spanning the wall. The port defines its cross section.
+  param shift = 0 mm in -4..4 mm
+  use pcb = board("carrier.acl", shift: shift)
+  let reach = 8 mm
+  sketch path on xy(pcb.U1_usb_z - pcb.U1_usb_height / 2) {
+    section = rect(pcb.U1_usb_width, reach, center: [pcb.U1_usb_x, pcb.U1_usb_y + reach / 2])
+  }
+  gauge = extrude(path, pcb.U1_usb_height)
+  frame origin = place(origin: [0,0,0], z: [0,0,1])
+}

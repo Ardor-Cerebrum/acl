@@ -130,5 +130,11 @@ fn enclosure_uses_the_board_port_and_exported_dimensions() {
         assert_eq!(m.solid.solids(), 2);
         assert_eq!(m.details.checks[0]["measured"], 0.5);
         assert!(m.details.checks.iter().all(|c| c["passed"] == true));
+
+        let fit = compile_file(Path::new("examples/xiao/access.asm"), &vars, None).unwrap();
+        // The square gauge corner is 0.3 mm from both coordinates of the R0.8 arc centre.
+        let expected = 0.8 - 0.3 * std::f64::consts::SQRT_2;
+        let gap = fit.details.checks[0]["measured"].as_f64().unwrap();
+        assert!((gap - expected).abs() < 1e-6);
     }
 }

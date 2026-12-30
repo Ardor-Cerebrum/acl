@@ -74,11 +74,12 @@ The [XIAO carrier](examples/xiao/carrier.acl) routes four nets to a sensor heade
 ```sh
 ./target/release/acl guide electronics
 ./target/release/acl sweep examples/xiao/main.asm --json
+./target/release/acl sweep examples/xiao/access.asm --json
 ./target/release/acl build examples/xiao/carrier.acl --set shift=4 -o carrier.kicad_pcb
 ./target/release/acl build examples/xiao/main.asm --set shift=4 --strict -o assembly.step
 ```
 
-The [electronics guide](docs/electronics.md) describes the two-layer layout, the simplified 3D model and the checks still needed before fabrication.
+An enclosed board can clear the walls even with no connector opening. The [access check](examples/xiao/access.asm) places a separate rectangular gauge on the port axis, through the wall. Its corners have 0.376 mm clearance against the 0.3 mm requirement. Keeping the gauge in its own assembly excludes it from the product export. Verify the actual mating connector and cable separately. See the [electronics guide](docs/electronics.md) for the layout and fit assumptions.
 
 ## Check a board under a lid
 
