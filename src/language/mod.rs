@@ -8,6 +8,8 @@ type Result<T> = std::result::Result<T, Diagnostic>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unit {
     Scalar,
+    /// A unitless literal from Partdown 2, before its length context is known.
+    Bare,
     Length,
     Angle,
     Mass,
@@ -81,10 +83,20 @@ impl Args {
 pub(crate) struct Parser<'a> {
     tokens: &'a [Token<'a>],
     i: usize,
+    literal: Unit,
 }
 impl<'a> Parser<'a> {
-    pub(crate) fn new(tokens: &'a [Token<'a>], i: usize) -> Self {
-        Self { tokens, i }
+    pub(crate) fn new(tokens: &'a [Token<'a>], header: &crate::SourceHeader) -> Self {
+        let literal = if header.dialect == "partdown 2" {
+            Unit::Bare
+        } else {
+            Unit::Scalar
+        };
+        Self {
+            tokens,
+            i: crate::document::body_start(tokens),
+            literal,
+        }
     }
     pub(crate) fn current(&self) -> Token<'a> {
         self.tokens[self.i]
@@ -216,7 +228,7 @@ impl<'a> Parser<'a> {
             self.i += 1;
             let (mut u, mut factor) = Unit::read(self.current().text)
                 .inspect(|_| self.i += 1)
-                .unwrap_or((Unit::Scalar, 1.));
+                .unwrap_or((self.literal, 1.));
             if self.at("/")
                 && let Some(next) = self.tokens.get(self.i + 1)
             {
@@ -298,12 +310,12 @@ impl<'a> Parser<'a> {
                 && self.i == begin + 2
                 && let Some((unit, scale)) = Unit::read(self.tokens[begin + 1].text)
             {
-                if let Expr::Num(x, Unit::Scalar) = a {
+                if let Expr::Num(x, Unit::Scalar | Unit::Bare) = a {
                     a = Expr::Num(x * scale, unit)
                 } else if let Expr::Binary(operator, l, r) = &mut a
                     && operator == "*"
                     && matches!(**l, Expr::Num(-1., Unit::Scalar))
-                    && let Expr::Num(x, Unit::Scalar) = **r
+                    && let Expr::Num(x, Unit::Scalar | Unit::Bare) = **r
                 {
                     **r = Expr::Num(x * scale, unit);
                 }

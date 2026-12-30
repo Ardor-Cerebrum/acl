@@ -8,6 +8,16 @@ use std::collections::BTreeMap;
 pub(crate) type Scope = BTreeMap<String, Expr>;
 
 impl Expr {
+    /// Imported literals must not change the unit rules of a newer dialect.
+    #[cfg(feature = "brep")]
+    pub(crate) fn resolve_bare_literals(&mut self) {
+        match self {
+            Self::Num(n, Bare) => *self = Self::Num(*n, Scalar),
+            Self::List(values) => values.iter_mut().for_each(Self::resolve_bare_literals),
+            _ => {}
+        }
+    }
+
     pub fn name(&self) -> Result<&str> {
         match self {
             Self::Name(n) => Ok(n),
@@ -34,6 +44,7 @@ impl Expr {
     }
     pub fn number(&self) -> Result<(f64, Unit)> {
         match self {
+            Self::Num(n, Bare) if n.is_finite() => Ok((*n, Scalar)),
             Self::Num(n, u) if n.is_finite() => Ok((*n, *u)),
             Self::Name(n) => Err(Diagnostic::new(format!("unknown dimension '{n}'"))),
             _ => Err(Diagnostic::new("expected a finite number")),
@@ -133,11 +144,18 @@ impl Args {
     }
 }
 
-fn calculate(op: &str, (a, u): (f64, Unit), (b, v): (f64, Unit)) -> Result<Expr> {
+fn calculate(op: &str, left: &Expr, right: &Expr) -> Result<Expr> {
+    let (a, u) = left.number()?;
+    let (b, v) = right.number()?;
+    let l_bare = matches!(left, Expr::Num(_, Bare));
+    let r_bare = matches!(right, Expr::Num(_, Bare));
     if op == "/" && b == 0. {
         return Err(Diagnostic::new("division by zero"));
     }
     let (n, unit) = match op {
+        "+" | "-" if (l_bare && v == Length) || (r_bare && u == Length) => {
+            (if op == "+" { a + b } else { a - b }, Length)
+        }
         "+" | "-" if u == v || (a == 0. && u == Scalar) || (b == 0. && v == Scalar) => (
             if op == "+" { a + b } else { a - b },
             if u == Scalar { v } else { u },
@@ -162,7 +180,15 @@ fn calculate(op: &str, (a, u): (f64, Unit), (b, v): (f64, Unit)) -> Result<Expr>
             )));
         }
     };
-    finite(n, unit)
+    // A literal scaled by a dimensionless factor (e.g. 1.524 / tan(60 deg))
+    // can still supply an offset. A ratio of two lengths cannot.
+    let bare = unit == Scalar
+        && match op {
+            "*" => l_bare || r_bare,
+            "/" => l_bare,
+            _ => l_bare && r_bare,
+        };
+    finite(n, if bare { Bare } else { unit })
 }
 fn finite(n: f64, u: Unit) -> Result<Expr> {
     if n.is_finite() {
@@ -322,7 +348,7 @@ fn expand(e: &Expr, scope: &Scope, budget: &mut usize, depth: usize) -> Result<E
                 && matches!(l, Expr::Num(..))
                 && matches!(r, Expr::Num(..))
             {
-                return calculate(op, l.number()?, r.number()?);
+                return calculate(op, &l, &r);
             }
             Ok(Expr::Binary(op.clone(), Box::new(l), Box::new(r)))
         }

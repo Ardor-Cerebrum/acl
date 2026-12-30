@@ -1,6 +1,6 @@
 #![cfg(feature = "brep")]
 use ardor_cad::{
-    Domain, Overrides, SourceHeader, compile, compile_file, mechanics::AssemblySession,
+    Domain, Overrides, SourceHeader, WarningCode, compile, compile_file, mechanics::AssemblySession,
 };
 use std::{f64::consts::PI, fs, path::Path};
 
@@ -179,10 +179,54 @@ fn cross_version_imports_load_original_text_and_check_units() {
     let m = compile_file(&entry, &Overrides::new(), None).unwrap();
     close(m.solid.volume_mm3(), 30. * 12. * 4.);
     assert_eq!(m.dialect, "partdown 2");
-    assert_eq!(fs::read_to_string(pad).unwrap(), src);
+    assert_eq!(fs::read_to_string(&pad).unwrap(), src);
     assert!(compile(main, &Overrides::new()).is_err());
     fs::write(&entry, main.replace("3 cm", "30 deg")).unwrap();
     assert!(compile_file(&entry, &Overrides::new(), None).is_err());
+
+    let legacy = src
+        .replace("partdown 3", "partdown 2")
+        .replace("param width =", "param width: length =")
+        .replace("sketch plan", "let offsets = [2.5] sketch plan");
+    fs::write(pad, legacy).unwrap();
+    let parent = main.replace("body =", "let edge = slab.width + slab.offsets[0] body =");
+    for dialect in ["acl 1", "partdown 3"] {
+        fs::write(&entry, parent.replace("partdown 2", dialect)).unwrap();
+        let err = compile_file(&entry, &Overrides::new(), None).unwrap_err();
+        assert!(err.message.contains("incompatible units"), "{err}");
+    }
+}
+
+#[test]
+fn partdown_2_length_offsets_preserve_typed_units_and_route_labels() {
+    let source = r#"partdown 2 part "Bracket" {
+        made by machine
+        or made by forge then machine as "Hot forging"
+        param h: length = 2 cm
+        let tail = h - 6.1
+        sketch s on xy { p = rect(40 - h, tail) }
+        b = extrude(s, 2)
+        frame seat = place(origin: [0, 0, h + 1.524 / tan(60 deg)], z: [0, 0, 1])
+    }"#;
+    let m = compile(source, &Overrides::new()).unwrap();
+    close(m.solid.volume_mm3(), 20. * 13.9 * 2.);
+    close(
+        m.details.frames["seat"].origin_mm[2],
+        20. + 1.524 / 3_f64.sqrt(),
+    );
+    let route = &m.details.metadata["routes"][1];
+    assert_eq!(route["label"], "Hot forging");
+    assert_eq!(route["steps"][1]["operation"], "machine");
+    let plain = source.replace(r#" as "Hot forging""#, "");
+    for invalid in [
+        plain.replace("partdown 2", "acl 1"),
+        plain.replace("partdown 2", "partdown 3"),
+        plain.replace("6.1", "6.1 deg"),
+        plain.replace("6.1", "h / h"),
+    ] {
+        let err = compile(&invalid, &Overrides::new()).unwrap_err();
+        assert!(err.message.contains("incompatible units"), "{err}");
+    }
 }
 
 #[test]
@@ -382,7 +426,7 @@ fn overlapping_fastener_seats_do_not_relax_pilot_checks() {
 }
 
 #[test]
-fn open_stroke_has_flat_ends_and_mitered_corners() {
+fn strokes_use_flat_miters_for_polylines_and_round_caps_for_splines() {
     let src = r#"partdown 3 part "Bend" {
         let line1 = [[0,0],[10 mm,0],[10 mm,6 mm]]
         sketch s on xy { outline = stroke(line1, width: 2 mm) }
@@ -392,6 +436,16 @@ fn open_stroke_has_flat_ends_and_mitered_corners() {
     close(m.solid.volume_mm3(), 16. * 2. * 3.);
     assert_eq!(m.solid.size_mm(), [11., 7., 3.]);
     assert!(m.details.warnings.is_empty());
+
+    let spline = src.replace(
+        "stroke(line1,",
+        "stroke([0,0], spline([[3,0],[7,0],[10,0]]),",
+    );
+    let m = compile(&spline, &Overrides::new()).unwrap();
+    close(m.solid.volume_mm3(), (20. + PI) * 3.);
+    assert_eq!(m.details.diagnostics[0].code, WarningCode::SplineChords);
+    let repeated = spline.replace("[7,0]", "[3,0]");
+    assert!(compile(&repeated, &Overrides::new()).is_err());
 }
 
 #[test]

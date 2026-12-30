@@ -265,8 +265,11 @@ fn evaluate(
                     let child = project.load(file, kind, &settings)?;
                     for (k, v) in &child.scope {
                         if !k.contains('.') && matches!(v, Expr::Num(..) | Expr::List(_)) {
-                            d.scope
-                                .insert(format!("{id}.{k}"), eval::copy_value(v, &mut budget)?);
+                            let mut value = eval::copy_value(v, &mut budget)?;
+                            if header.dialect != "partdown 2" {
+                                value.resolve_bare_literals();
+                            }
+                            d.scope.insert(format!("{id}.{k}"), value);
                         }
                     }
                     d.details
@@ -416,15 +419,22 @@ fn evaluate(
                         .unwrap()
                         .push(json!({"bought":true}));
                 }
-                Kind::Route(steps, m, warning) if !asm => {
+                Kind::Route {
+                    steps,
+                    material: m,
+                    warning,
+                    label,
+                } if !asm => {
                     let steps = steps.iter().map(step_info).collect::<Result<Vec<_>>>()?;
                     if let Some((name, a)) = &m {
                         material(name, a)?;
                     }
-                    meta["routes"]
-                        .as_array_mut()
-                        .unwrap()
-                        .push(json!({"steps":steps,"material":m.map(|p|p.0),"warning":warning}));
+                    let mut route =
+                        json!({"steps":steps,"material":m.map(|p|p.0),"warning":warning});
+                    if let Some(label) = label {
+                        route["label"] = json!(label);
+                    }
+                    meta["routes"].as_array_mut().unwrap().push(route);
                 }
                 _ => {
                     return Err(Diagnostic::new(

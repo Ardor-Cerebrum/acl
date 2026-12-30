@@ -27,14 +27,19 @@ pub(super) enum Kind {
     Mass(Expr),
     Com(Expr),
     BuyOption,
-    Route(Vec<(String, Args)>, Option<(String, Args)>, Option<String>),
+    Route {
+        steps: Vec<(String, Args)>,
+        material: Option<(String, Args)>,
+        warning: Option<String>,
+        label: Option<String>,
+    },
 }
 pub(super) struct Program {
     pub title: String,
     pub body: Vec<Statement>,
 }
 pub(super) fn parse(tokens: &[Token], header: &crate::SourceHeader) -> Result<Program> {
-    let mut p = Parser::new(tokens, crate::document::body_start(tokens));
+    let mut p = Parser::new(tokens, header);
     let title = p.string()?;
     p.need("{")?;
     let mut body = Vec::new();
@@ -123,6 +128,11 @@ pub(super) fn parse(tokens: &[Token], header: &crate::SourceHeader) -> Result<Pr
                         break;
                     }
                 }
+                let label = if header.dialect == "partdown 2" && p.eat("as") {
+                    Some(p.string()?)
+                } else {
+                    None
+                };
                 let mut material = None;
                 let mut warning = None;
                 while p.eat(",") {
@@ -132,7 +142,12 @@ pub(super) fn parse(tokens: &[Token], header: &crate::SourceHeader) -> Result<Pr
                         _ => return Err(p.current().error("expected one material or warning")),
                     }
                 }
-                Kind::Route(steps, material, warning)
+                Kind::Route {
+                    steps,
+                    material,
+                    warning,
+                    label,
+                }
             }
             _ => {
                 name = kw;
