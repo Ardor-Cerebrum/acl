@@ -130,6 +130,61 @@ fn assembly_uses_dimensions_and_rechecks_named_poses() {
 }
 
 #[test]
+fn copies_accept_their_reported_joint_paths_independently() {
+    let dir = tempfile::tempdir().unwrap();
+    for file in ["body.acl", "shuttle.part", "main.asm"] {
+        fs::copy(
+            Path::new("examples/slider").join(file),
+            dir.path().join(file),
+        )
+        .unwrap();
+    }
+    let path = dir.path().join("pair.asm");
+    fs::write(
+        &path,
+        r#"acl 1 assembly "Pair" {
+        use pair = assembly("main.asm", copies: 2)
+        frame end = place(xy, at: [100,0])
+        joint mount = fixed(end, pair[1].world, same_way: true)
+        pose raised = [pair[1].lift: 4.5 mm]
+    }"#,
+    )
+    .unwrap();
+    let mut session = AssemblySession::open(&path, &Overrides::new(), Some("raised")).unwrap();
+    let drives: Vec<_> = session.state().details.metadata["joints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|j| j["kind"] == "prismatic")
+        .map(|j| j["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(drives, ["pair[0].lift", "pair[1].lift"]);
+    let edit = Overrides::from([(drives[0].into(), 2.)]);
+    let state = session.set_joints(&edit).unwrap();
+    assert_eq!(
+        state.details.frames["pair[0].slider.origin"].origin_mm,
+        [0., 0., 9.]
+    );
+    assert_eq!(
+        state.details.frames["pair[1].slider.origin"].origin_mm,
+        [100., 0., 11.5]
+    );
+    assert_eq!(state.details.checks.len(), 4);
+    assert_eq!(state.details.checks[0]["instance"], "pair[0]");
+    assert_eq!(state.details.checks[2]["instance"], "pair[1]");
+    assert_eq!(state.details.checks[0]["measured"], 3.);
+    assert_eq!(state.details.checks[2]["measured"], 5.5);
+
+    for invalid in ["pair.lift", "pair[2].lift", "pair[01].lift"] {
+        let edit = Overrides::from([("pair[0].lift".into(), 6.), (invalid.into(), 1.)]);
+        assert!(session.set_joints(&edit).is_err());
+        assert_eq!(session.state().details.checks[0]["measured"], 3.);
+    }
+    let rest = session.set_pose(None).unwrap();
+    assert_eq!(rest.details.checks[2]["measured"], 1.);
+}
+
+#[test]
 fn failed_design_checks_block_export() {
     let tmp = tempfile::tempdir().unwrap();
     for f in ["body.acl", "shuttle.part"] {

@@ -278,17 +278,34 @@ fn collisions(placed: &BTreeMap<String, Geometry>, threads: &Threads) -> Result<
 pub(super) struct Mechanism {
     plan: Plan,
     components: BTreeMap<String, Component>,
+    // Use the same instance paths for placement, reported joints and pose edits.
+    instance_owners: BTreeMap<String, String>,
     // Only declarations and inherited notices belong here. Each placement
     // produces its own world frames, check results and pose-specific notices.
     base: Details,
 }
 impl Mechanism {
-    pub fn new(plan: Plan, components: BTreeMap<String, Component>, base: Details) -> Self {
-        Self {
+    pub fn new(plan: Plan, components: BTreeMap<String, Component>, base: Details) -> Result<Self> {
+        let mut instance_owners = BTreeMap::new();
+        for (id, component) in &components {
+            if instance_owners.len() + component.copies > 1024 {
+                return Err(Diagnostic::new("too many assembly instances"));
+            }
+            for ix in 0..component.copies {
+                let path = if component.copies == 1 {
+                    id.clone()
+                } else {
+                    format!("{id}[{ix}]")
+                };
+                instance_owners.insert(path, id.clone());
+            }
+        }
+        Ok(Self {
             plan,
             components,
+            instance_owners,
             base,
-        }
+        })
     }
     pub fn pose_args(&self, pose: Option<&str>) -> Result<Args> {
         let Some(name) = pose else {
@@ -321,12 +338,11 @@ impl Mechanism {
         let geometry = self.place_pose(active, &mut details)?;
         Ok((geometry, details))
     }
-    fn child(&self, id: &str) -> Result<&Self> {
-        self.components
-            .get(id)
-            .filter(|c| c.copies == 1)
-            .and_then(|c| c.design.mechanism.as_ref())
-            .ok_or_else(|| Diagnostic::new(format!("expected one subassembly '{id}'")))
+    fn child(&self, path: &str) -> Result<&Self> {
+        self.instance_owners
+            .get(path)
+            .and_then(|id| self.components[id].design.mechanism.as_ref())
+            .ok_or_else(|| Diagnostic::new(format!("expected one subassembly '{path}'")))
     }
     fn validate(&self, args: &Args) -> Result<()> {
         let (own, children) = split_pose(args);
@@ -426,23 +442,20 @@ impl Mechanism {
         {
             return Err(Diagnostic::new("world is reserved"));
         }
-        let mut instances = BTreeMap::new();
         let mut parts = Vec::new();
         for id in &plan.order {
             let c = &components[id];
             let d = posed.get(id).unwrap_or(&c.design);
             parts.push(json!({"id":id,"file":c.file,"copies":c.copies,"mirror":c.mirror,"nested":d.details.assembly,"frames":d.details.frames.keys().collect::<Vec<_>>() }));
-            if instances.len() + c.copies > 1024 {
-                return Err(Diagnostic::new("too many assembly instances"));
-            }
-            for ix in 0..c.copies {
-                let name = if c.copies == 1 {
-                    id.clone()
-                } else {
-                    format!("{id}[{ix}]")
-                };
-                instances.insert(name, d);
-            }
+        }
+        let mut instances = BTreeMap::new();
+        for (path, id) in &self.instance_owners {
+            // A pose belongs to one copy. A mirror applies to the entire group.
+            let design = posed
+                .get(path)
+                .or_else(|| posed.get(id))
+                .unwrap_or(&components[id].design);
+            instances.insert(path.clone(), design);
         }
         // A group of hole axes drives the corresponding copies in drilling order.
         // Retain a single independent joint coordinate for the entire group.

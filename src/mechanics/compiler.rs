@@ -463,7 +463,7 @@ fn evaluate(
             .choices(d.params.iter().map(|p| &p.name)));
     }
     d.geometry = if asm {
-        let mechanism = assembly::Mechanism::new(plan, components, d.details);
+        let mechanism = assembly::Mechanism::new(plan, components, d.details)?;
         let (geometry, details) = mechanism.build(pose)?;
         d.details = details;
         d.mechanism = Some(mechanism);

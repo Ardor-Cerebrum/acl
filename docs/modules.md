@@ -53,6 +53,8 @@ Use millimetres for prismatic joints and degrees for revolute joints. A batch ca
 
 The session and `acl info --json` report local results first. In `details.checks`, a nested result carries the component path in `instance` (for example, `right.carriage`). Its check expression and measurements belong to that instance. An empty list means no checks were reported. In `details.metadata.joints`, names, frame references and motor references include the instance path. Use the full name of an independent drive, such as `right.carriage.lift`, in `set_joints`.
 
+For a child with a drive named `lift`, `use pair = assembly("main.asm", copies: 2)` creates two independent drives, `pair[0].lift` and `pair[1].lift`. Use the zero-based index in both named poses and interactive edits. A single instance uses `pair.lift`.
+
 An out-of-range edit points to the joint declaration in its source file. An invalid named pose in the source points to the pose declaration. For nested errors, `import_chain` lists the files leading to the failing component.
 
 Each move recomputes placement, measurements and declared checks. Inspect `state().details.diagnostics` before export. STEP and STL are generated on request. Reopen the session to pick up source edits or different dimensional overrides.
