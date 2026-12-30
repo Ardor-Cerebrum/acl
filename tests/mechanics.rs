@@ -1,5 +1,7 @@
 #![cfg(feature = "brep")]
-use ardor_cad::{Domain, Overrides, SourceHeader, compile, compile_file};
+use ardor_cad::{
+    Domain, Overrides, SourceHeader, compile, compile_file, mechanics::AssemblySession,
+};
 use std::{f64::consts::PI, fs, path::Path};
 
 const SLIDER: &str = "examples/slider/main.asm";
@@ -90,6 +92,32 @@ fn assembly_uses_dimensions_and_rechecks_named_poses() {
     close(raised.solid.volume_mm3(), rest.solid.volume_mm3());
     assert_ne!(rest.step(), raised.step());
     assert_eq!(at(Some("nowhere")).unwrap_err().choices, ["raised"]);
+    let mut session = AssemblySession::open(Path::new(SLIDER), &Overrides::new(), None).unwrap();
+    let state = session.set_pose(Some("raised")).unwrap();
+    assert_eq!(state.size_mm, raised.solid.size_mm());
+    assert_eq!(state.solids, 2);
+    assert_eq!(state.details.pose.as_deref(), Some("raised"));
+    assert_eq!(state.details.checks, raised.details.checks);
+    assert_eq!(state.details.dependencies, raised.details.dependencies);
+    assert_eq!(session.step().unwrap(), raised.step());
+    assert_eq!(session.stl().unwrap(), raised.stl().unwrap());
+
+    let lift = |v| Overrides::from([("lift".into(), v)]);
+    let state = session.set_joints(&lift(4.5)).unwrap();
+    assert_eq!(state.details.pose, None);
+    close(state.details.frames["slider.origin"].origin_mm[2], 11.5);
+    close(state.details.checks[0]["measured"].as_f64().unwrap(), 5.5);
+    close(state.volume_mm3, rest.solid.volume_mm3());
+    for bad in [31., f64::NAN, f64::INFINITY] {
+        assert!(session.set_joints(&lift(bad)).is_err());
+    }
+    assert_eq!(
+        session.set_pose(Some("nowhere")).unwrap_err().choices,
+        ["raised"]
+    );
+    close(session.state().size_mm[2], 16.5);
+    session.set_pose(None).unwrap();
+    assert_eq!(session.step().unwrap(), rest.step());
     assert!(
         compile_file(
             Path::new("examples/slider/body.acl"),
@@ -116,6 +144,11 @@ fn failed_design_checks_block_export() {
     assert!(diagnostic.message.contains("clearance"), "{diagnostic}");
     assert_eq!(diagnostic.code, ardor_cad::ErrorCode::CheckFailed);
     compile_file(&entry, &Overrides::new(), Some("raised")).unwrap();
+    let mut session = AssemblySession::open(&entry, &Overrides::new(), Some("raised")).unwrap();
+    let err = session.set_pose(None).unwrap_err();
+    assert_eq!(err, diagnostic);
+    assert_eq!(session.state().details.pose.as_deref(), Some("raised"));
+    close(session.state().size_mm[2], 32.);
 
     let source = include_str!("../examples/slider/main.asm");
     fs::write(&entry, source.replace("lift: 20 mm", "lift: 50 mm")).unwrap();
@@ -126,6 +159,12 @@ fn failed_design_checks_block_export() {
     let joint = compile_file(&entry, &Overrides::new(), None).unwrap_err();
     assert_eq!(joint.line, 10);
     assert_eq!(joint.choices, ["lift"]);
+    // The files on disk now contain invalid input. Changing a drive still
+    // solves the original checked assembly until the client reopens it.
+    let state = session
+        .set_joints(&Overrides::from([("lift".into(), 5.)]))
+        .unwrap();
+    close(state.size_mm[2], 17.);
 }
 
 #[test]

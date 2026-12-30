@@ -5,7 +5,9 @@ use crate::language::{Args, Expr, Unit, eval};
 use crate::{Warning, WarningCode};
 mod kernel;
 mod project;
+mod session;
 mod syntax;
+pub use session::{AssemblySession, AssemblyState};
 
 use super::{Body, Details, Frame};
 use crate::{Diagnostic, Model, Overrides, Parameter, SourceHeader};
@@ -64,34 +66,9 @@ pub(crate) fn build(
     vars: &Overrides,
     pose: Option<&str>,
 ) -> Result<Model> {
-    let mut project = Project::new(input, path, header.assembly)?;
-    let vars = vars
-        .iter()
-        .map(|(k, v)| (k.clone(), Expr::Num(*v, Unit::Scalar)))
-        .collect();
-    let mut d = evaluate(
-        &mut project,
-        syntax::parse(tokens, &header)?,
-        &header,
-        &vars,
-        pose,
-        path,
-    )?;
-    d.details.dependencies = project.names();
-    // Once the pose is solved, release unplaced components before export.
-    drop(project);
+    let mut d = load(input, tokens, path, &header, vars, pose)?;
+    // One-shot callers can release unplaced components before export.
     d.mechanism = None;
-    d.details.diagnostics.sort();
-    d.details.diagnostics.dedup();
-    // Keep the original sorted list of distinct messages for 0.1 preview clients.
-    d.details.warnings = d
-        .details
-        .diagnostics
-        .iter()
-        .map(|w| w.message.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
     let (size, volume, solids) = d.geometry.measure()?;
     let step = d.geometry.step(&d.title)?;
     let solid = Body::Brep(Box::new(Brep {
@@ -110,6 +87,45 @@ pub(crate) fn build(
         solid,
         details: d.details,
     })
+}
+
+fn load(
+    input: &str,
+    tokens: &[crate::lexer::Token],
+    path: Option<&Path>,
+    header: &SourceHeader,
+    vars: &Overrides,
+    pose: Option<&str>,
+) -> Result<Design> {
+    let mut project = Project::new(input, path, header.assembly)?;
+    let vars = vars
+        .iter()
+        .map(|(k, v)| (k.clone(), Expr::Num(*v, Unit::Scalar)))
+        .collect();
+    let mut d = evaluate(
+        &mut project,
+        syntax::parse(tokens, header)?,
+        header,
+        &vars,
+        pose,
+        path,
+    )?;
+    d.details.dependencies = project.names();
+    finish_diagnostics(&mut d.details);
+    Ok(d)
+}
+
+fn finish_diagnostics(details: &mut Details) {
+    details.diagnostics.sort();
+    details.diagnostics.dedup();
+    // Keep the original sorted list of distinct messages for 0.1 preview clients.
+    details.warnings = details
+        .diagnostics
+        .iter()
+        .map(|w| w.message.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
 }
 
 fn material(name: &str, a: &Args) -> Result<Value> {
@@ -159,7 +175,6 @@ fn evaluate(
     };
     let asm = header.assembly;
     d.details.assembly = asm;
-    d.details.pose = pose.map(str::to_owned);
     d.details.metadata = json!({"bought":false,"color":null,"designation":null,"center_of_mass_mm":null,"material":null,"mass_g":null,"routes":[],"threads":{}});
     let mut components = BTreeMap::new();
     let mut used = BTreeSet::new();
@@ -433,8 +448,9 @@ fn evaluate(
             .choices(d.params.iter().map(|p| &p.name)));
     }
     d.geometry = if asm {
-        let mechanism = assembly::Mechanism::new(plan, components, d.details.frames.clone());
-        let geometry = mechanism.build(pose, &mut d.details)?;
+        let mechanism = assembly::Mechanism::new(plan, components, d.details);
+        let (geometry, details) = mechanism.build(pose)?;
+        d.details = details;
         d.mechanism = Some(mechanism);
         geometry
     } else {

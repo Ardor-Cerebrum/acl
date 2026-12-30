@@ -533,6 +533,33 @@ fn named_pose_drives_a_nested_joint_and_leaves_other_instances_alone() {
     assert_eq!(m.details.frames["left.unit.base"].origin_mm, [0., 0., 0.]);
     assert_eq!(m.details.frames["right.unit.base"].origin_mm, [20., 0., 6.]);
     close(m.solid.size_mm()[2], 8.);
+    let mut session =
+        ardor_cad::mechanics::AssemblySession::open(&path, &Overrides::new(), Some("high"))
+            .unwrap();
+    let rejected = Overrides::from([("right.rise".into(), 3.), ("left.rise".into(), 9.)]);
+    let err = session.set_joints(&rejected).unwrap_err();
+    assert_eq!(err.file, Some(dir.path().join("lift.asm")));
+    assert_eq!(err.import_chain, std::slice::from_ref(&path));
+    let state = session
+        .set_joints(&Overrides::from([("left.rise".into(), 4.)]))
+        .unwrap();
+    assert_eq!(
+        state.details.frames["left.unit.base"].origin_mm,
+        [0., 0., 4.]
+    );
+    assert_eq!(
+        state.details.frames["right.unit.base"].origin_mm,
+        [20., 0., 6.]
+    );
+    session.set_pose(Some("high")).unwrap();
+    close(session.state().size_mm[2], 8.);
+    for id in ["right.missing", "lost.rise", "mount"] {
+        assert!(
+            session
+                .set_joints(&Overrides::from([(id.into(), 2.)]))
+                .is_err()
+        );
+    }
     for bad in [
         "right.rise:10 mm",
         "left.missing:3 mm",
@@ -542,6 +569,9 @@ fn named_pose_drives_a_nested_joint_and_leaves_other_instances_alone() {
         fs::write(&path, parent.replace("right.rise:6 mm", bad)).unwrap();
         assert!(compile_file(&path, &Overrides::new(), None).is_err());
     }
+    dir.close().unwrap();
+    session.set_pose(None).unwrap();
+    close(session.state().size_mm[2], 2.);
 }
 
 #[test]

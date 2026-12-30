@@ -254,43 +254,48 @@ fn collisions(placed: &BTreeMap<String, Geometry>, threads: &Threads) -> Result<
 pub(super) struct Mechanism {
     plan: Plan,
     components: BTreeMap<String, Component>,
-    frames: BTreeMap<String, Frame>,
+    // Only declarations and inherited notices belong here. Each placement
+    // produces its own world frames, check results and pose-specific notices.
+    base: Details,
 }
 impl Mechanism {
-    pub fn new(
-        plan: Plan,
-        components: BTreeMap<String, Component>,
-        frames: BTreeMap<String, Frame>,
-    ) -> Self {
+    pub fn new(plan: Plan, components: BTreeMap<String, Component>, base: Details) -> Self {
         Self {
             plan,
             components,
-            frames,
+            base,
         }
     }
-    pub fn build(&self, pose: Option<&str>, details: &mut Details) -> Result<Geometry> {
-        let defaults = Args::default();
-        let active = match pose {
-            Some(n) => self
-                .plan
-                .poses
-                .get(n)
-                .map(|(_, _, args)| args)
-                .ok_or_else(|| {
-                    Diagnostic::new(format!("unknown pose '{n}'")).choices(self.plan.poses.keys())
-                })?,
-            None => &defaults,
+    pub fn pose_args(&self, pose: Option<&str>) -> Result<Args> {
+        let Some(name) = pose else {
+            return Ok(Args::default());
         };
+        self.plan
+            .poses
+            .get(name)
+            .map(|(_, _, args)| args.clone())
+            .ok_or_else(|| {
+                Diagnostic::new(format!("unknown pose '{name}'")).choices(self.plan.poses.keys())
+            })
+    }
+    pub fn build(&self, pose: Option<&str>) -> Result<(Geometry, Details)> {
+        let active = self.pose_args(pose)?;
         for (line, column, values) in self.plan.poses.values() {
             if let Err(mut err) = self.validate(values) {
                 // A broken default joint is independent of any named pose.
-                self.validate(&defaults)?;
+                self.validate(&Args::default())?;
                 err.line = *line;
                 err.column = *column;
                 return Err(err);
             }
         }
-        self.plan.place_pose(&self.components, active, details)
+        self.solve(&active, pose)
+    }
+    pub fn solve(&self, active: &Args, pose: Option<&str>) -> Result<(Geometry, Details)> {
+        let mut details = self.base.clone();
+        details.pose = pose.map(str::to_owned);
+        let geometry = self.place_pose(active, &mut details)?;
+        Ok((geometry, details))
     }
     fn child(&self, id: &str) -> Result<&Self> {
         self.components
@@ -324,15 +329,13 @@ fn split_pose(args: &Args) -> (Args, BTreeMap<String, Args>) {
     }
     (own, children)
 }
-impl Plan {
-    fn place_pose(
-        &self,
-        components: &BTreeMap<String, Component>,
-        pose: &Args,
-        details: &mut Details,
-    ) -> Result<Geometry> {
+impl Mechanism {
+    fn place_pose(&self, pose: &Args, details: &mut Details) -> Result<Geometry> {
+        let Self {
+            plan, components, ..
+        } = self;
         let (active, children) = split_pose(pose);
-        let values = coordinates(&self.joints, &active)?;
+        let values = coordinates(&plan.joints, &active)?;
         let mut posed = BTreeMap::new();
         for (id, c) in components {
             if let Some(plane) = &c.mirror {
@@ -350,24 +353,23 @@ impl Plan {
             }
         }
         for (id, args) in children {
-            let m = components
-                .get(&id)
-                .and_then(|c| c.design.mechanism.as_ref())
-                .ok_or_else(|| Diagnostic::new("missing subassembly"))?;
-            let mut child = super::Design::default();
-            child.details.assembly = true;
-            child.details.frames = m.frames.clone();
-            child.geometry = m
-                .plan
-                .place_pose(&m.components, &args, &mut child.details)
-                .map_err(|e| match &m.plan.source {
+            let m = self.child(&id)?;
+            let (geometry, child_details) =
+                m.solve(&args, None).map_err(|e| match &m.plan.source {
                     Some(file) => e.in_file(file),
                     None => e,
                 })?;
             details
                 .diagnostics
-                .extend(child.details.diagnostics.iter().cloned());
-            posed.insert(id, child);
+                .extend(child_details.diagnostics.iter().cloned());
+            posed.insert(
+                id,
+                super::Design {
+                    geometry,
+                    details: child_details,
+                    ..Default::default()
+                },
+            );
         }
         if details
             .frames
@@ -378,7 +380,7 @@ impl Plan {
         }
         let mut instances = BTreeMap::new();
         let mut parts = Vec::new();
-        for id in &self.order {
+        for id in &plan.order {
             let c = &components[id];
             let d = posed.get(id).unwrap_or(&c.design);
             parts.push(json!({"id":id,"file":c.file,"copies":c.copies,"mirror":c.mirror,"nested":d.details.assembly,"frames":d.details.frames.keys().collect::<Vec<_>>() }));
@@ -397,7 +399,7 @@ impl Plan {
         // A group of hole axes drives the corresponding copies in drilling order.
         // Retain a single independent joint coordinate for the entire group.
         let mut bindings = Vec::new();
-        for (joint, e) in &self.joints {
+        for (joint, e) in &plan.joints {
             let (_, a) = e.call()?;
             let left = a.pos[0].name()?;
             let right = a.pos[1].name()?;
@@ -485,7 +487,7 @@ impl Plan {
         )?;
         let mut relationships = BTreeMap::new();
         let mut threads = Threads::new();
-        for (name, e) in &self.fits {
+        for (name, e) in &plan.fits {
             let (kind, a) = e.call()?;
             a.validate(
                 2..=2,
@@ -543,7 +545,7 @@ impl Plan {
         }
         details.metadata =
             json!({"components":parts,"joints":joints,"relationships":relationships});
-        for (line, column, e) in &self.checks {
+        for (line, column, e) in &plan.checks {
             let start = details.diagnostics.len();
             let mut check = || -> Result<()> {
                 if let Expr::Binary(op, test, limit) = e
@@ -603,7 +605,7 @@ impl Plan {
                         for driver in drivers {
                             let name = driver.name()?;
                             let joint =
-                                self.joints
+                                plan.joints
                                     .iter()
                                     .find(|(id, _)| id == name)
                                     .ok_or_else(|| {
@@ -631,7 +633,7 @@ impl Plan {
                                     low + (high - low) * (i as f64 / 20.)
                                 };
                                 at.named.insert(name.to_owned(), Expr::Num(q, u));
-                                let sampled = coordinates(&self.joints, &at)?;
+                                let sampled = coordinates(&plan.joints, &at)?;
                                 let sample = place(
                                     &instances,
                                     &children,
@@ -656,7 +658,7 @@ impl Plan {
                     }
                     if continuous {
                         let path = motion::Path {
-                            plan: self,
+                            plan,
                             instances: &instances,
                             children: &children,
                             bindings: &bindings,
@@ -686,7 +688,7 @@ impl Plan {
                 err.code(crate::ErrorCode::CheckFailed)
             })?;
             for w in &mut details.diagnostics[start..] {
-                w.locate(self.source.as_deref(), *line, *column);
+                w.locate(plan.source.as_deref(), *line, *column);
             }
         }
         Geometry::assembly(placed)
