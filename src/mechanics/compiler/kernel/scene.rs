@@ -6,8 +6,7 @@ use super::{Geometry, Part};
 use springrep::topo::FaceId;
 use std::collections::BTreeMap;
 
-#[derive(Default)]
-pub(in crate::mechanics::compiler) struct FaceColors(BTreeMap<FaceId, String>);
+pub(in crate::mechanics::compiler) type FaceColors = BTreeMap<FaceId, String>;
 
 impl Part {
     // Resolve named targets before the feature bounds are released. A target
@@ -20,7 +19,7 @@ impl Part {
                     (self.faces(&Expr::Name(name.clone())), color.as_str())
                 {
                     for id in faces {
-                        colors.0.insert(id, color.to_owned());
+                        colors.insert(id, color.to_owned());
                     }
                 }
             }
@@ -44,20 +43,22 @@ impl Geometry {
             })
             .collect()
     }
+}
 
-    pub(in crate::mechanics::compiler) fn scene_mesh(&self, design: &Design) -> Result<Mesh> {
-        let display = springrep::mesh::display::display(&self.body)?;
-        let meta = &design.details.metadata;
+impl Design {
+    pub(in crate::mechanics::compiler) fn scene_mesh(&self) -> Result<Mesh> {
+        let display = springrep::mesh::display::display(&self.geometry.body)?;
+        let meta = &self.details.metadata;
         let mut features = BTreeMap::new();
         let mut faces = Vec::with_capacity(display.faces.len());
         for (id, face) in display.ids.into_iter().zip(display.faces) {
             let mut names = Vec::new();
-            for name in &self.body.face(id).names {
-                if let Some(&(line, column)) = design.features.get(&name.feature) {
+            for name in &self.geometry.body.face(id).names {
+                if let Some(&(line, column)) = self.features.get(&name.feature) {
                     features
                         .entry(name.feature.clone())
                         .or_insert_with(|| Source {
-                            file: design.file.clone(),
+                            file: self.file.clone(),
                             line,
                             column,
                         });
@@ -67,7 +68,7 @@ impl Geometry {
             names.dedup();
             faces.push(Face {
                 features: names,
-                color: design.face_colors.0.get(&id).cloned(),
+                color: self.face_colors.get(&id).cloned(),
                 positions_mm: face.positions,
                 normals: face.normals,
                 triangles: face.triangles,
@@ -88,9 +89,9 @@ impl Geometry {
             })
             .collect();
         Ok(Mesh {
-            file: design.file.clone(),
+            file: self.file.clone(),
             color: meta["color"].as_str().map(str::to_owned),
-            material: design.material.clone(),
+            material: self.material.clone(),
             features,
             faces,
             edges,

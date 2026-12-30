@@ -1,5 +1,5 @@
 //! A renderer can keep one set of local meshes and apply successive world transforms.
-use super::super::{Design, Result, Unit};
+use super::super::{Design, Result};
 use super::Mechanism;
 use crate::{Diagnostic, Warning};
 use serde::Serialize;
@@ -154,28 +154,26 @@ impl Assets {
             column,
         };
         for joint in &mechanism.plan.joints {
-            let (kind, args) = joint.expr.call()?;
-            let mut connections = joint.connections(&mechanism.components)?;
-            for pair in &mut connections {
-                pair.parent.insert_str(0, prefix);
-                pair.child.insert_str(0, prefix);
-            }
+            let args = &joint.args;
+            let connections = joint
+                .bindings
+                .iter()
+                .map(|binding| Connection {
+                    parent: format!("{prefix}{}", binding.parent),
+                    child: format!("{prefix}{}.{}", binding.owner, binding.frame),
+                })
+                .collect();
             let qualified = |key| {
                 args.opt(key)
                     .map(|e| e.name().map(|n| format!("{prefix}{n}")))
                     .transpose()
             };
-            let unit = if kind == "revolute" {
-                Unit::Angle
-            } else {
-                Unit::Length
-            };
             self.joints.insert(
                 format!("{prefix}{}", joint.name),
                 Joint {
-                    kind: kind.to_owned(),
+                    kind: joint.kind.clone(),
                     connections,
-                    limit: args.opt("limit").map(|e| e.range(unit)).transpose()?,
+                    limit: joint.limit,
                     follows: qualified("follows")?,
                     motor: qualified("motor")?,
                     source: source(joint.line, joint.column),
@@ -194,8 +192,7 @@ impl Assets {
             if let Entry::Vacant(entry) = self.geometries.entry(geometry.clone()) {
                 entry.insert(
                     design
-                        .geometry
-                        .scene_mesh(design)
+                        .scene_mesh()
                         .map_err(|e| e.in_file(design.file.as_ref()))?,
                 );
             }

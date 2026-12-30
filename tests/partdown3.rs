@@ -246,14 +246,9 @@ fn stl_stock_loads_in_three_encodings_and_rejects_broken_meshes() {
         .unwrap()
         .scene()
         .unwrap();
-    assert!(
-        scene
-            .mesh("item")
-            .unwrap()
-            .faces
-            .iter()
-            .all(|f| f.features == ["b"])
-    );
+    let faces = &scene.mesh("item").unwrap().faces;
+    assert!(!faces.is_empty());
+    assert!(faces.iter().all(|face| face.features == ["b"]));
     let mut broken = bytes.clone();
     broken.truncate(bytes.len() - 50);
     let count = (broken.len() - 84) / 50;
@@ -413,22 +408,26 @@ fn fixed_joint_maps_each_copy_to_its_hole() {
     let asm = r#"partdown 3 assembly "Two pins" {
         use plate=part("plate.part")
         use pins=part("pin.part",copies:2)
-        joint set=fixed(plate.seats,pins.base,same_way:true)
+        joint set=fixed(plate.seats,pins.base,same_way:true,offset_a:[[1,place(xy(2),at:[0,0])]])
     }"#;
     fs::write(&path, asm).unwrap();
-    let m = compile_file(&path, &Overrides::new(), None).unwrap();
-    assert_eq!(m.details.frames["pins[0].base"].origin_mm, [4., 3., 3.]);
-    assert_eq!(m.details.frames["pins[1].base"].origin_mm, [-8., 0., 3.]);
-    let scene = AssemblySession::open(&path, &Overrides::new(), None)
-        .unwrap()
-        .scene()
-        .unwrap();
+    let session = AssemblySession::open(&path, &Overrides::new(), None).unwrap();
+    let frames = &session.state().details.frames;
+    assert_eq!(frames["pins[0].base"].origin_mm, [4., 3., 3.]);
+    assert_eq!(frames["pins[1].base"].origin_mm, [-8., 0., 5.]);
+    let scene = session.scene().unwrap();
+    assert_eq!(scene.transforms["pins[1]"][2][3], 5.);
     let seats = &scene.assets.joints["set"].connections;
     assert_eq!(seats.len(), 2);
     assert_eq!(seats[1].parent, "plate.seats[1]");
     assert_eq!(seats[1].child, "pins[1].base");
-    fs::write(&path, asm.replace("copies:2", "copies:3")).unwrap();
-    assert!(compile_file(&path, &Overrides::new(), None).is_err());
+    for invalid in [
+        asm.replace("copies:2", "copies:3"),
+        asm.replace("[[1,", "[[2,"),
+    ] {
+        fs::write(&path, invalid).unwrap();
+        assert!(compile_file(&path, &Overrides::new(), None).is_err());
+    }
 }
 
 #[test]
@@ -718,13 +717,16 @@ fn mirror_component_keeps_both_copies_and_revolute_drive_independent() {
         fs::write(&entry, s).unwrap();
         compile_file(&entry, &Overrides::new(), pose)
     };
-    let m = build(base, None).unwrap();
+    fs::write(&entry, base).unwrap();
+    let mut session = AssemblySession::open(&entry, &Overrides::new(), None).unwrap();
+    let m = session.state();
+    let volume = m.volume_mm3;
+    close(m.size_mm[0], 16.);
     assert_eq!(m.details.frames["drive.pin"].origin_mm, [6., 0., 1.]);
     assert_eq!(m.details.frames["limb.pin"].origin_mm, [-6., 0., 1.]);
     assert_eq!(m.details.frames["limb.pin"].z, [-1., 0., 0.]);
     assert_eq!(m.details.frames["limb.seats[1]"].origin_mm, [-7., -1., 4.]);
     assert_eq!(m.details.metadata["joints"][0]["motor"], "drive");
-    let mut session = AssemblySession::open(&entry, &Overrides::new(), None).unwrap();
     let rest = session.scene().unwrap();
     assert_eq!(rest.assets.geometries.len(), 1);
     assert_eq!(rest.assets.instances["limb"].mirror.as_deref(), Some("yz"));
@@ -742,9 +744,8 @@ fn mirror_component_keeps_both_copies_and_revolute_drive_independent() {
     let delta = moved.changes_since(&rest).unwrap();
     assert_eq!(delta.transforms.len(), 1);
     close(delta.transforms["limb"][1][0], -1.);
-    close(m.solid.size_mm()[0], 16.);
     let raised = build(base, Some("raised")).unwrap();
-    close(raised.solid.volume_mm3(), m.solid.volume_mm3());
+    close(raised.solid.volume_mm3(), volume);
     close(raised.details.frames["limb.pin"].origin_mm[1], -6.);
     assert!(build(&base.replace("motor:drive", "motor:missing"), None).is_err());
     assert!(build(&base.replace("mirror:yz", "mirror:nope"), None).is_err());

@@ -108,7 +108,8 @@ fn assembly_uses_dimensions_and_rechecks_named_poses() {
     close(state.details.frames["slider.origin"].origin_mm[2], 11.5);
     close(state.details.checks[0]["measured"].as_f64().unwrap(), 5.5);
     close(state.volume_mm3, rest.solid.volume_mm3());
-    for bad in [31., f64::NAN, f64::INFINITY] {
+    let accepted = session.scene().unwrap();
+    for bad in [-1., 31., f64::NAN, f64::INFINITY] {
         let err = session.set_joints(&lift(bad)).unwrap_err();
         assert_eq!((err.line, err.column), (9, 3), "{err}");
     }
@@ -117,6 +118,11 @@ fn assembly_uses_dimensions_and_rechecks_named_poses() {
         ["raised"]
     );
     close(session.state().size_mm[2], 16.5);
+    let current = session.scene().unwrap();
+    assert_eq!(
+        serde_json::to_value(current.changes_since(&accepted).unwrap()).unwrap(),
+        serde_json::json!({})
+    );
     session.set_pose(None).unwrap();
     assert_eq!(session.step().unwrap(), rest.step());
     assert!(
@@ -160,15 +166,21 @@ fn scene_reuses_local_meshes_and_sends_only_pose_changes() {
     assert_eq!(lift.source.line, 9);
     session.set_pose(Some("raised")).unwrap();
     let raised = session.scene().unwrap();
+    let clean = AssemblySession::open(path, &Overrides::new(), Some("raised")).unwrap();
+    let fresh = clean.scene().unwrap();
+    assert_eq!(fresh.transforms, raised.transforms);
+    assert_eq!(
+        fresh.assets.instances["slider"].geometry,
+        rest.assets.instances["slider"].geometry
+    );
+    assert!(fresh.changes_since(&rest).is_err());
+
     let delta = raised.changes_since(&rest).unwrap();
     assert!(std::sync::Arc::ptr_eq(&rest.assets, &raised.assets));
-    assert_eq!(delta.transforms.len(), 1);
-    let clean = compile_file(path, &Overrides::new(), Some("raised")).unwrap();
     assert_eq!(
-        delta.transforms["slider"][2][3],
-        clean.details.frames["slider.origin"].origin_mm[2]
+        serde_json::to_value(&delta).unwrap(),
+        serde_json::json!({"transforms": {"slider": fresh.transforms["slider"]}, "checks": fresh.checks})
     );
-    assert_eq!(delta.checks.unwrap(), clean.details.checks);
     let top = raised
         .mesh("slider")
         .unwrap()
@@ -177,33 +189,12 @@ fn scene_reuses_local_meshes_and_sends_only_pose_changes() {
         .flat_map(|f| &f.positions_mm)
         .map(|p| f64::from(p[2]))
         .fold(f64::NEG_INFINITY, f64::max);
-    close(
-        top + delta.transforms["slider"][2][3],
-        clean.solid.size_mm()[2],
-    );
-    let payload = serde_json::to_value(&delta).unwrap();
-    assert_eq!(payload.as_object().unwrap().len(), 2);
-    assert!(payload.get("assets").is_none());
-    assert!(
-        session
-            .set_joints(&Overrides::from([("lift".into(), -1.)]))
-            .is_err()
-    );
-    let unchanged = session.scene().unwrap();
+    let z = delta.transforms["slider"][2][3];
     assert_eq!(
-        serde_json::to_string(&unchanged.changes_since(&raised).unwrap()).unwrap(),
-        "{}"
+        z,
+        clean.state().details.frames["slider.origin"].origin_mm[2]
     );
-    let fresh = AssemblySession::open(path, &Overrides::new(), Some("raised"))
-        .unwrap()
-        .scene()
-        .unwrap();
-    assert_eq!(fresh.transforms, raised.transforms);
-    assert_eq!(
-        fresh.assets.instances["slider"].geometry,
-        rest.assets.instances["slider"].geometry
-    );
-    assert!(fresh.changes_since(&rest).is_err());
+    close(top + z, clean.state().size_mm[2]);
 }
 
 #[test]
@@ -264,17 +255,15 @@ fn copies_accept_their_reported_joint_paths_independently() {
     let delta = moved.changes_since(&initial).unwrap();
     assert_eq!(delta.transforms.len(), 1);
     assert_eq!(delta.transforms["pair[0].slider"][2][3], 9.);
-    session.set_pose(Some("raised")).unwrap();
-    let clean = compile_file(&path, &Overrides::new(), Some("raised")).unwrap();
-    assert_eq!(session.step().unwrap(), clean.step());
-    assert_eq!(session.state().details.checks, clean.details.checks);
-    session.set_joints(&edit).unwrap();
-
     for invalid in ["pair.lift", "pair[2].lift", "pair[01].lift"] {
         let edit = Overrides::from([("pair[0].lift".into(), 6.), (invalid.into(), 1.)]);
         assert!(session.set_joints(&edit).is_err());
         assert_eq!(session.state().details.checks[0]["measured"], 3.);
     }
+    session.set_pose(Some("raised")).unwrap();
+    let clean = compile_file(&path, &Overrides::new(), Some("raised")).unwrap();
+    assert_eq!(session.step().unwrap(), clean.step());
+    assert_eq!(session.state().details.checks, clean.details.checks);
     let rest = session.set_pose(None).unwrap();
     assert_eq!(rest.details.checks[2]["measured"], 1.);
 }
@@ -295,22 +284,12 @@ fn reported_drive_positions_exclude_fixed_mounting_offsets() {
     .unwrap();
     let mut session = AssemblySession::open(&path, &Overrides::new(), None).unwrap();
     let original = session.scene().unwrap();
-    let joints = session.state().details.metadata["joints"]
-        .as_array()
-        .unwrap();
+    let joints = &session.state().details.metadata["joints"];
     assert_eq!(joints[0]["angle_deg"], 50.);
-    assert_eq!(joints[0]["position"], 10.);
     assert_eq!(joints[1]["travel_mm"], 10.);
-    assert_eq!(joints[1]["position"], 2.);
-    let values = joints
-        .iter()
-        .map(|j| {
-            (
-                j["name"].as_str().unwrap().to_owned(),
-                j["position"].as_f64().unwrap(),
-            )
-        })
-        .collect();
+    let read = |i: usize| joints[i]["position"].as_f64().unwrap();
+    assert_eq!((read(0), read(1)), (10., 2.));
+    let values = Overrides::from([("turn".into(), read(0)), ("slide".into(), read(1))]);
     session.set_joints(&values).unwrap();
     assert_eq!(original.transforms, session.scene().unwrap().transforms);
     let moved = session

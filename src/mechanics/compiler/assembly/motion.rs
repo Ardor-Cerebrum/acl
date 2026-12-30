@@ -3,15 +3,13 @@
 //! movement. An inconclusive interval can never produce a successful check.
 use super::super::{Design, Geometry};
 use super::{
-    Args, BTreeMap, BTreeSet, Coordinate, Diagnostic, Expr, Frame, Plan, Result, Unit, coordinates,
+    Args, BTreeMap, Coordinate, Diagnostic, Expr, Frame, Mechanism, Result, Unit, coordinates,
     place,
 };
 
 pub(super) struct Path<'a> {
-    pub plan: &'a Plan,
+    pub mechanism: &'a Mechanism,
     pub instances: &'a BTreeMap<String, &'a Design>,
-    pub children: &'a BTreeSet<&'a str>,
-    pub bindings: &'a [(String, Expr)],
     pub world: &'a BTreeMap<String, Frame>,
 }
 
@@ -30,18 +28,18 @@ impl Path<'_> {
                 let q = if t == 1. { hi } else { lo + (hi - lo) * t };
                 args.named.insert(name.clone(), Expr::Num(q, unit));
             }
-            coordinates(&self.plan.joints, &args)
+            coordinates(&self.mechanism.plan.joints, &args)
         };
         // A follower is affine in its leader. Endpoint differences therefore
         // bound its travel too, even if no independent driver names it.
         let start = at(0.)?;
         let end = at(1.)?;
-        let mut parents = BTreeMap::new();
-        for (joint, expr) in self.bindings {
-            let (_, a) = expr.call()?;
-            let (owner, _) = a.pos[1].name()?.split_once('.').unwrap();
-            parents.insert(owner, (joint, a));
-        }
+        let parents: BTreeMap<_, _> = self
+            .mechanism
+            .plan
+            .bindings()
+            .map(|(joint, binding)| (binding.owner.as_str(), (&joint.name, binding)))
+            .collect();
         let mut stack = vec![(0., 1., 0u32)];
         let mut count = 0;
         while let Some((lo, hi, depth)) = stack.pop() {
@@ -53,27 +51,17 @@ impl Path<'_> {
             }
             let mid = (lo + hi) * 0.5;
             let mut frames = self.world.clone();
-            let placed = place(
-                self.instances,
-                self.children,
-                self.bindings,
-                &at(mid)?,
-                &mut frames,
-                None,
-            )?;
+            let placed = place(self.mechanism, self.instances, &at(mid)?, &mut frames, None)?;
             let mut paths = Vec::new();
             for (name, body) in &placed {
                 let mut chain = Vec::new();
                 let mut owner = name.as_str();
-                while let Some(&(joint, args)) = parents.get(owner) {
+                while let Some(&(joint, binding)) = parents.get(owner) {
                     if chain.len() >= parents.len() {
                         return Err(Diagnostic::new("cyclic motion path"));
                     }
-                    let parent = args.pos[0].name()?;
-                    let mut pivot = frames[parent].clone();
-                    if let Some(offset) = args.opt("offset_a") {
-                        pivot = pivot.local_offset(offset)?;
-                    }
+                    let parent = &binding.parent;
+                    let pivot = binding.pivot(&frames[parent])?;
                     let bound = travel(body, &pivot, &start[joint], &end[joint], (hi - lo) * 0.5);
                     chain.push((owner, bound));
                     let Some((upstream, _)) = parent.split_once('.') else {

@@ -279,8 +279,7 @@ impl Frame {
                 .then(&f.to_transform()),
         ))
     }
-    pub(super) fn local_offset(&self, e: &Expr) -> Result<Self> {
-        let offset = Part::default().frame(e)?;
+    pub(super) fn local_offset(&self, offset: &Frame) -> Result<Self> {
         offset.placed(&Placement(self.plane()?.to_transform()))
     }
     pub(super) fn placed(&self, t: &Placement) -> Result<Self> {
