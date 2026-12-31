@@ -13,6 +13,25 @@ pub(super) struct Motion<'a> {
     pub drives: Option<&'a Args>,
 }
 
+/// Retain the last accepted placement in each active child's own coordinates.
+/// A world placement cannot be compared directly to a local or reflected one.
+#[derive(Debug)]
+pub(super) struct Pose {
+    pub geometry: Geometry,
+    reflected: Option<Geometry>,
+    children: BTreeMap<String, Self>,
+}
+
+impl Pose {
+    pub fn new(geometry: Geometry) -> Self {
+        Self {
+            geometry,
+            reflected: None,
+            children: BTreeMap::new(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Plan {
     pub source: Option<std::path::PathBuf>,
@@ -563,18 +582,19 @@ impl Mechanism {
                 return Err(err);
             }
         }
-        self.solve(motion.drives.unwrap_or(&active), motion.pose, None)
+        let (pose, details) = self.solve(motion.drives.unwrap_or(&active), motion.pose, None)?;
+        Ok((pose.geometry, details))
     }
     pub fn solve(
         &self,
         active: &Args,
         pose: Option<&str>,
-        previous: Option<&Geometry>,
-    ) -> Result<(Geometry, Details)> {
+        previous: Option<&Pose>,
+    ) -> Result<(Pose, Details)> {
         let mut details = self.base.clone();
         details.pose = pose.map(str::to_owned);
-        let geometry = self.place_pose(active, &mut details, previous)?;
-        Ok((geometry, details))
+        let placement = self.place_pose(active, &mut details, previous)?;
+        Ok((placement, details))
     }
     fn child(&self, path: &str) -> Result<&Self> {
         self.instance_owners
@@ -637,31 +657,43 @@ impl Mechanism {
         &self,
         pose: &Args,
         details: &mut Details,
-        previous: Option<&Geometry>,
-    ) -> Result<Geometry> {
+        previous: Option<&Pose>,
+    ) -> Result<Pose> {
         let Self {
             plan, components, ..
         } = self;
         let (active, children) = self.split_pose(pose);
         let values = coordinates(&plan.joints, &active)?;
         let mut posed = BTreeMap::new();
+        let mut local_poses = BTreeMap::new();
         for (id, args) in children {
             let m = self.child(&id)?;
             let owner = &self.instance_owners[&id];
             let component = &components[owner];
-            let (mut geometry, mut child_details) = m
-                .solve(&args, None, Some(&component.design.geometry))
-                .map_err(|e| match &m.plan.source {
-                    Some(file) => e.in_file(file),
-                    None => e,
-                })?;
+            let rest;
+            let last = match previous.and_then(|p| p.children.get(&id)) {
+                Some(child) => child,
+                None => {
+                    rest = Pose::new(component.design.geometry.clone());
+                    &rest
+                }
+            };
+            let (mut child, mut child_details) =
+                m.solve(&args, None, Some(last))
+                    .map_err(|e| match &m.plan.source {
+                        Some(file) => e.in_file(file),
+                        None => e,
+                    })?;
+            let mut geometry = child.geometry.clone();
             if let Some(plane) = &component.mirror {
-                geometry.reflect(
-                    plane,
-                    &mut child_details,
-                    Some(&self.mirrored[owner].geometry),
-                )?;
+                let reflected = last
+                    .reflected
+                    .as_ref()
+                    .unwrap_or(&self.mirrored[owner].geometry);
+                geometry.reflect(plane, &mut child_details, Some(reflected))?;
+                child.reflected = Some(geometry.clone());
             }
+            local_poses.insert(id.clone(), child);
             details
                 .diagnostics
                 .extend(child_details.diagnostics.iter().cloned());
@@ -708,7 +740,13 @@ impl Mechanism {
             joints.push(record);
         }
         let world = details.frames.clone();
-        let placed = place(self, &instances, &values, &mut details.frames, previous)?;
+        let placed = place(
+            self,
+            &instances,
+            &values,
+            &mut details.frames,
+            previous.map(|p| &p.geometry),
+        )?;
         let mut relationships = BTreeMap::new();
         let mut threads = Threads::new();
         for (name, e) in &plan.fits {
@@ -918,6 +956,10 @@ impl Mechanism {
         }
         details.metadata["joints"] = joints.into();
         details.metadata["relationships"] = json!(relationships);
-        Geometry::assembly(placed)
+        Ok(Pose {
+            geometry: Geometry::assembly(placed)?,
+            reflected: None,
+            children: local_poses,
+        })
     }
 }

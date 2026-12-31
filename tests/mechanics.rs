@@ -366,6 +366,13 @@ fn copies_accept_their_reported_joint_paths_independently() {
     assert_eq!(collision.code, ardor_cad::ErrorCode::CheckFailed);
     assert!(collision.message.contains("no_collisions"));
     assert_eq!(session.step().unwrap(), accepted);
+    session
+        .set_joints(&Overrides::from([("pair[1].lift".into(), 1.)]))
+        .unwrap();
+    let next = session.scene().unwrap();
+    let delta = next.changes_since(&moved).unwrap();
+    assert_eq!(delta.transforms.len(), 1);
+    assert_eq!(delta.transforms["pair[1].slider"][2][3], 26.);
     for invalid in ["pair.lift", "pair[2].lift", "pair[01].lift"] {
         let edit = Overrides::from([("pair[0].lift".into(), 6.), (invalid.into(), 1.)]);
         assert!(session.set_joints(&edit).is_err());

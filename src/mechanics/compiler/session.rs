@@ -1,7 +1,7 @@
 //! Reuse a resolved assembly while an editor or local client changes its pose.
 use super::{
     Args, Dependencies, Details, Expr, Geometry, Parameter, Result, Unit,
-    assembly::Mechanism,
+    assembly::{Mechanism, Pose},
     scene::{Assets, Scene},
 };
 use crate::{Diagnostic, Overrides, session::Snapshot};
@@ -16,7 +16,7 @@ pub struct AssemblyState {
     pub solids: usize,
     pub details: Details,
     #[serde(skip)]
-    geometry: Geometry,
+    placement: Pose,
 }
 
 impl AssemblyState {
@@ -27,7 +27,7 @@ impl AssemblyState {
             volume_mm3,
             solids,
             details,
-            geometry,
+            placement: Pose::new(geometry),
         })
     }
 }
@@ -121,7 +121,7 @@ impl AssemblySession {
         };
         Ok(Scene {
             assets,
-            transforms: self.state.geometry.transforms(),
+            transforms: self.state.placement.geometry.transforms(),
             checks: self.state.details.checks.clone(),
             diagnostics: self.state.details.diagnostics.clone(),
         })
@@ -155,8 +155,8 @@ impl AssemblySession {
     fn apply(&mut self, active: Args, pose: Option<&str>) -> Result<&AssemblyState> {
         let next = self
             .mechanism
-            .solve(&active, pose, Some(&self.state.geometry))
-            .and_then(|(geometry, mut details)| {
+            .solve(&active, pose, Some(&self.state.placement))
+            .and_then(|(placement, mut details)| {
                 details
                     .dependencies
                     .clone_from(&self.state.details.dependencies);
@@ -164,8 +164,8 @@ impl AssemblySession {
                 // Rigid joint edits change bounds, but preserve volume and solid count.
                 // Dimension edits rebuild the state in from_snapshot.
                 Ok(AssemblyState {
-                    size_mm: geometry.size()?,
-                    geometry,
+                    size_mm: placement.geometry.size()?,
+                    placement,
                     details,
                     ..self.state
                 })
@@ -179,6 +179,7 @@ impl AssemblySession {
     /// Generate STEP for the last accepted pose on demand.
     pub fn step(&self) -> Result<String> {
         self.state
+            .placement
             .geometry
             .step(&self.title)
             .map_err(|e| e.in_file(&self.snapshot.path))
@@ -187,6 +188,7 @@ impl AssemblySession {
     /// Tessellate the last accepted pose on demand.
     pub fn stl(&self) -> Result<Vec<u8>> {
         self.state
+            .placement
             .geometry
             .stl(self.state.size_mm)
             .map_err(|e| Diagnostic::export(e).in_file(&self.snapshot.path))
