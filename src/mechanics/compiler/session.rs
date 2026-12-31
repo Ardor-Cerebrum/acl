@@ -52,6 +52,7 @@ impl AssemblySession {
 
     /// Resolve a text assembly exclusively from the supplied sibling files.
     /// The entry name must match a key. Imports also accept .part.txt and .asm.txt.
+    /// Supply STEP or ASCII STL as text and binary STL as base64.
     pub fn from_sources(
         entry: &str,
         sources: std::collections::BTreeMap<String, String>,

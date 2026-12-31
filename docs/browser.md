@@ -93,10 +93,12 @@ previous pose. See the [viewer](../web/viewer.js) for matrix layout and reuse.
 
 ## Limits and memory
 
-- Supply one entry and up to 256 sibling files as UTF-8 text, at most 1 MiB
-  each and 32 MiB total. The entry key is exact. Imports of `.asm` and `.part`
-  also try a trailing `.txt`. The worker never opens a path or fetches a URL
-  from a model. Imported STEP and STL assets require a native session.
+- Supply one entry and up to 256 sibling files as UTF-8 text. Each source
+  may use 1 MiB and each STEP or STL asset 16 MiB, with 32 MiB total. Send
+  STEP text, ASCII STL or a base64 string for a binary STL under the file's
+  original name. The entry key is exact. Imports of `.asm` and `.part` also
+  try a trailing `.txt`. The worker never opens a path or fetches a URL from
+  a model.
 - The worker supports viewing and posing assemblies. Use the native library
   for parameter edits and exports. Existing [sampled geometry limitations](modules.md#inspect-and-export)
   still apply.
@@ -107,8 +109,12 @@ previous pose. See the [viewer](../web/viewer.js) for matrix layout and reuse.
   difference between local mesh extrema was 0.0252 mm. Other models may
   differ more. Use the session measurements for dimensions.
 - `memoryBytes` reports WebAssembly linear memory. JavaScript and GPU memory
-  are additional. Chrome on Apple silicon used about 9.4 MiB for the slider
-  and 9.8 MiB after XIAO, unchanged over 20 slider cycles. The 626-instance
-  assembly reached 1.43 GiB across three opens in one worker. Closing a
-  session makes memory reusable. Call `terminate()` when done to release the
-  worker and its WebAssembly instance.
+  are additional. Chrome on Apple silicon used about 9.8 MiB for the slider
+  and XIAO, unchanged over 20 slider cycles. The 626-instance assembly reached
+  1.43 GiB across three opens in one worker. Closing a session makes memory
+  reusable. Call `terminate()` when done to release the worker and its
+  WebAssembly instance.
+- The [Okey-Dokey assembly](compatibility.md#imported-meshes) with 27 STL
+  assets reached 3.96 GiB, near the wasm32 limit of 4 GiB. The worker copies
+  scene JSON out of WebAssembly in chunks so the whole response can fit in
+  JavaScript. Prefer native execution for projects that approach that limit.

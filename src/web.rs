@@ -1,6 +1,7 @@
 //! Browser bindings for the same checked session used by native clients.
 use crate::{Diagnostic, Overrides, mechanics::AssemblySession};
 use serde::{Serialize, de::DeserializeOwned};
+use std::io::{self, BufWriter, Write};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -15,8 +16,15 @@ impl Assembly {
             .map_err(error)
     }
 
-    pub fn scene(&self) -> Result<String, JsValue> {
-        self.frame(self.0.scene().map_err(error)?)
+    pub fn scene(&self) -> Result<Vec<JsValue>, JsValue> {
+        let frame = self.frame(self.0.scene().map_err(error)?);
+        // A single JSON allocation can exceed the remaining wasm32 address space.
+        let mut chunks = Chunks(Vec::new());
+        let mut out = BufWriter::with_capacity(256 * 1024, &mut chunks);
+        serde_json::to_writer(&mut out, &frame).map_err(|e| error(Diagnostic::new(e)))?;
+        out.flush().map_err(|e| error(Diagnostic::new(e)))?;
+        drop(out);
+        Ok(chunks.0)
     }
 
     pub fn state(&self) -> Result<String, JsValue> {
@@ -41,25 +49,39 @@ impl Assembly {
         let previous = self.0.scene().map_err(error)?;
         edit(&mut self.0).map_err(error)?;
         let current = self.0.scene().map_err(error)?;
-        self.frame(current.changes_since(&previous).map_err(error)?)
+        encode(&self.frame(current.changes_since(&previous).map_err(error)?))
     }
 
-    fn frame(&self, scene: impl Serialize) -> Result<String, JsValue> {
-        #[derive(Serialize)]
-        struct Frame<T> {
-            size_mm: [f64; 3],
-            volume_mm3: f64,
-            solids: usize,
-            #[serde(flatten)]
-            scene: T,
-        }
+    fn frame<T>(&self, scene: T) -> Frame<T> {
         let state = self.0.state();
-        encode(&Frame {
+        Frame {
             size_mm: state.size_mm,
             volume_mm3: state.volume_mm3,
             solids: state.solids,
             scene,
-        })
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Frame<T> {
+    size_mm: [f64; 3],
+    volume_mm3: f64,
+    solids: usize,
+    #[serde(flatten)]
+    scene: T,
+}
+
+struct Chunks(Vec<JsValue>);
+
+impl Write for Chunks {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
+        self.0.push(JsValue::from_str(text));
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 

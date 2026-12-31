@@ -71,7 +71,12 @@ impl Binding {
 }
 
 const MAX_IMPORTS: usize = 256;
+const MAX_ASSET_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PROJECT_BYTES: usize = 32 * 1024 * 1024;
+
+fn is_asset(name: &str) -> bool {
+    name.ends_with(".step") || name.ends_with(".stp") || name.ends_with(".stl")
+}
 
 enum Root {
     Directory(PathBuf),
@@ -133,7 +138,11 @@ impl Project {
         let mut total = 0;
         for (name, text) in &sources {
             sibling(name)?;
-            if text.len() > document::MAX_SOURCE_BYTES {
+            if name != entry && is_asset(name) {
+                if text.len() > MAX_ASSET_BYTES {
+                    return Err(Diagnostic::new("asset exceeds 16 MiB").in_file(Path::new(name)));
+                }
+            } else if text.len() > document::MAX_SOURCE_BYTES {
                 return Err(Diagnostic::new("source exceeds 1 MiB").in_file(Path::new(name)));
             }
             total += text.len();
@@ -182,13 +191,11 @@ impl Project {
             return Err(Diagnostic::new("too many project files"));
         }
         let fallback = name.ends_with(".part") || name.ends_with(".asm");
+        if !fallback && !name.ends_with(".acl") && !is_asset(name) {
+            return Err(Diagnostic::new(format!("unsupported import '{name}'")));
+        }
         let data = match root {
             Root::Sources(files) => {
-                if !fallback && !name.ends_with(".acl") {
-                    return Err(Diagnostic::new(format!(
-                        "expected a text source, got '{name}'"
-                    )));
-                }
                 let resolved = if fallback && !files.contains_key(name) {
                     format!("{name}.txt")
                 } else {
@@ -205,7 +212,7 @@ impl Project {
             Root::Directory(root) => Self::read_file(root, name, fallback)?,
         };
         self.total += data.bytes.len();
-        if data.bytes.len() > 16 * 1024 * 1024 || self.total > MAX_PROJECT_BYTES {
+        if data.bytes.len() > MAX_ASSET_BYTES || self.total > MAX_PROJECT_BYTES {
             return Err(Diagnostic::new("project size limit exceeded"));
         }
         self.files.insert(name.into(), data.clone());
@@ -225,18 +232,16 @@ impl Project {
                 "{name}: expected a regular sibling file"
             )));
         }
-        let bytes = match name.rsplit('.').next() {
-            Some("part" | "asm" | "acl") => document::read(&path)?.into_bytes(),
-            Some("step" | "stp" | "stl") => {
-                let mut b = Vec::new();
-                fs::File::open(&path)
-                    .map_err(Diagnostic::new)?
-                    .take(16 * 1024 * 1024 + 1)
-                    .read_to_end(&mut b)
-                    .map_err(Diagnostic::new)?;
-                b
-            }
-            _ => return Err(Diagnostic::new(format!("unsupported import '{name}'"))),
+        let bytes = if is_asset(name) {
+            let mut b = Vec::new();
+            fs::File::open(&path)
+                .map_err(Diagnostic::new)?
+                .take(MAX_ASSET_BYTES as u64 + 1)
+                .read_to_end(&mut b)
+                .map_err(Diagnostic::new)?;
+            b
+        } else {
+            document::read(&path)?.into_bytes()
         };
         Ok(Source {
             path,
@@ -244,7 +249,7 @@ impl Project {
         })
     }
     pub fn asset(&mut self, name: &str) -> Result<Rc<[u8]>> {
-        if !name.ends_with(".step") && !name.ends_with(".stp") && !name.ends_with(".stl") {
+        if !is_asset(name) {
             return Err(Diagnostic::new("expected a STEP or STL file"));
         }
         self.file(name)

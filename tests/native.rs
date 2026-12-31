@@ -106,6 +106,22 @@ fn native_step_import_is_local_and_checked() {
         m.solid.volume_mm3(),
         pad.solid.volume_mm3() - 16. * std::f64::consts::PI,
     );
+    let files = [
+        (
+            "stock.asm".into(),
+            r#"acl 1 assembly "Stock" { use item = part("main.acl") }"#.into(),
+        ),
+        ("main.acl".into(), fs::read_to_string(&path).unwrap()),
+        ("blank.step".into(), fs::read_to_string(&step).unwrap()),
+    ];
+    let stock = ardor_cad::mechanics::AssemblySession::from_sources(
+        "stock.asm",
+        files.into(),
+        &Overrides::new(),
+        None,
+    )
+    .unwrap();
+    close(stock.state().volume_mm3, m.solid.volume_mm3());
     fs::write(step, "not a solid").unwrap();
     assert!(compile_file(&path, &Overrides::new(), None).is_err());
 }
