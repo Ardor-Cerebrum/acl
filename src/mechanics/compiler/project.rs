@@ -105,6 +105,7 @@ pub(crate) struct Project {
     definitions: BTreeMap<Rc<Binding>, Weak<Design>>,
     total: usize,
     builds: usize,
+    pub pose_only: bool,
 }
 
 #[derive(Clone)]

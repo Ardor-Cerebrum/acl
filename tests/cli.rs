@@ -304,6 +304,47 @@ fn offline_preview_renders_the_checked_pose_and_rejects_a_failed_edit() {
 
 #[cfg(feature = "brep")]
 #[test]
+fn preview_checks_its_pose_and_leaves_motion_sweeps_to_check() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["body.acl", "shuttle.part"] {
+        fs::copy(format!("examples/slider/{name}"), dir.path().join(name)).unwrap();
+    }
+    let slider = include_str!("../examples/slider/main.asm")
+        .replace("0..30 mm", "-5..30 mm")
+        .replace("lift: 20 mm", "lift: -5 mm")
+        .replace("check clearance(base, slider) >= 0.75 mm", "");
+    fs::write(
+        dir.path().join("outer.asm"),
+        r#"acl 1 assembly "Nested" { use inner = assembly("main.asm") }"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| json(acl().current_dir(dir.path()).args(args));
+    for sweep in ["sweep: [lift]", "sweep: [lift], continuous: true"] {
+        let source = slider.replace("no_collisions()", &format!("no_collisions({sweep})"));
+        fs::write(dir.path().join("main.asm"), source).unwrap();
+        let err = run(&["check", "main.asm"]).unwrap_err();
+        assert_eq!(err["check"]["status"], "failed");
+
+        let report = run(&["preview", "main.asm", "--strict", "-o", "rest.png"]).unwrap();
+        assert_eq!(report["verification"]["no_collisions"], "not_run");
+        let check = &report["details"]["checks"][0];
+        assert_eq!(check["status"], "not_run");
+        assert_eq!(check["passed"], false);
+        assert_eq!(check["drivers"], serde_json::json!(["lift"]));
+        let nested = run(&["preview", "outer.asm", "-o", "nested.png"]).unwrap();
+        assert_eq!(nested["details"]["checks"][0]["status"], "not_run");
+
+        let args = ["preview", "main.asm", "--pose", "raised", "-o", "clash.png"];
+        assert_eq!(run(&args).unwrap_err()["check"]["status"], "failed");
+        assert!(!dir.path().join("clash.png").exists());
+        for image in ["rest.png", "nested.png"] {
+            fs::remove_file(dir.path().join(image)).unwrap();
+        }
+    }
+}
+
+#[cfg(feature = "brep")]
+#[test]
 fn failed_face_selection_reports_live_choices_and_blocks_export() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("plate.acl");
