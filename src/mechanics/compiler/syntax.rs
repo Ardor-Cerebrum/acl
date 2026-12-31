@@ -1,5 +1,5 @@
 //! Mechanical statements. Keep the original source location on each operation.
-use super::{Args, Expr, Result};
+use super::{Args, Expr, Result, Unit};
 use crate::{language::Parser, lexer::Token};
 #[derive(Debug)]
 pub(super) struct Statement {
@@ -14,7 +14,7 @@ pub(super) enum Kind {
     Let(Expr),
     Use(Expr),
     Sketch(Expr, Vec<(String, Expr)>),
-    Feature(Expr),
+    Feature(Expr, (usize, usize)),
     Frame(Expr),
     Joint(Expr),
     Fit(Expr),
@@ -38,6 +38,103 @@ pub(super) struct Program {
     pub title: String,
     pub body: Vec<Statement>,
 }
+impl Program {
+    // Fuse only a single centred XY extrusion and its plain through holes.
+    // Features that reference an intermediate face need the normal evaluation order.
+    pub(super) fn prepare_plate(&mut self) -> bool {
+        let mut sketch = false;
+        let mut extruded = false;
+        let mut literals = Vec::new();
+        for statement in &mut self.body {
+            let args = match &mut statement.kind {
+                Kind::Material(..) => continue,
+                Kind::Param(_, value, range, _) => {
+                    if !plate_value(value, &mut literals)
+                        || range
+                            .as_mut()
+                            .is_some_and(|r| !plate_value(r, &mut literals))
+                    {
+                        return false;
+                    }
+                    continue;
+                }
+                Kind::Let(value) => {
+                    if !plate_value(value, &mut literals) {
+                        return false;
+                    }
+                    continue;
+                }
+                Kind::Sketch(Expr::Name(plane), items) if !sketch && plane == "xy" => {
+                    let [(_, Expr::Call(k, a))] = items.as_mut_slice() else {
+                        return false;
+                    };
+                    match k.as_str() {
+                        "rect"
+                            if a.named.keys().all(|k| k == "corner")
+                                && !matches!(a.opt("corner"), Some(Expr::List(_))) => {}
+                        "circle" if a.named.len() == 1 && a.opt("d").is_some() => {}
+                        _ => return false,
+                    }
+                    sketch = true;
+                    a
+                }
+                Kind::Feature(Expr::Call(k, a), _) => {
+                    match k.as_str() {
+                        "extrude" if sketch && !extruded && a.opt("down").is_none() => {
+                            extruded = true
+                        }
+                        "hole"
+                            if extruded
+                                && matches!(&a.pos[..],[Expr::Name(n)] if n.ends_with(".top"))
+                                && a.named.len() == 2
+                                && a.opt("at").is_some()
+                                && a.opt("d").is_some() => {}
+                        _ => return false,
+                    }
+                    a
+                }
+                _ => return false,
+            };
+            if !args
+                .pos
+                .iter_mut()
+                .chain(args.named.values_mut())
+                .all(|e| plate_value(e, &mut literals))
+            {
+                return false;
+            }
+        }
+        if !extruded {
+            return false;
+        }
+        // Commit only after matching the whole program. A bare offset in a
+        // plate (width + 2) takes mm, a declared or computed ratio cannot.
+        for unit in literals {
+            *unit = Unit::Bare;
+        }
+        true
+    }
+}
+
+fn plate_value<'a>(e: &'a mut Expr, literals: &mut Vec<&'a mut Unit>) -> bool {
+    match e {
+        Expr::Num(_, unit @ Unit::Scalar) => {
+            literals.push(unit);
+            true
+        }
+        Expr::Num(..) | Expr::Name(_) => true,
+        Expr::Binary(op, a, b) if matches!(op.as_str(), "+" | "-" | "*" | "/" | "..") => {
+            plate_value(a, literals) && plate_value(b, literals)
+        }
+        Expr::List(items)
+            if items.len() == 2 || items.iter().all(|e| matches!(e, Expr::List(_))) =>
+        {
+            items.iter_mut().all(|e| plate_value(e, literals))
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn parse(tokens: &[Token], header: &crate::SourceHeader) -> Result<Program> {
     let mut p = Parser::new(tokens, header);
     let title = p.string()?;
@@ -152,7 +249,8 @@ pub(super) fn parse(tokens: &[Token], header: &crate::SourceHeader) -> Result<Pr
             _ => {
                 name = kw;
                 p.need("=")?;
-                Kind::Feature(p.expr()?)
+                let op = p.current();
+                Kind::Feature(p.expr()?, (op.line, op.column))
             }
         };
         body.push(Statement {

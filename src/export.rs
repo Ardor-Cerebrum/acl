@@ -1,9 +1,9 @@
 //! Inspect a checked design or select an output. Only 3D board exports need a solid.
 #[cfg(feature = "electronics")]
 use crate::electronics::Electronics;
-use crate::{
-    Design, Diagnostic, ErrorCode, Model, ModuleInfo, document::Module, mechanics::Mechanics,
-};
+use crate::{Design, Diagnostic, ErrorCode, ModuleInfo, document::Module};
+#[cfg(feature = "brep")]
+use crate::{Model, mechanics::Mechanics};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::fmt;
@@ -56,6 +56,7 @@ impl ModuleInfo {
 /// A borrowed view of the document and any geometry selected for export.
 pub struct Inspection<'a> {
     source: &'a Design,
+    #[cfg(feature = "brep")]
     model: Option<&'a Model>,
 }
 
@@ -69,7 +70,8 @@ pub struct PreparedExport<'a> {
 
 impl Design {
     pub fn module(&self) -> &'static ModuleInfo {
-        match self {
+        match *self {
+            #[cfg(feature = "brep")]
             Self::Mechanics(_) => &Mechanics::INFO,
             #[cfg(feature = "electronics")]
             Self::Board(_) => &Electronics::INFO,
@@ -77,6 +79,7 @@ impl Design {
     }
 
     pub fn inspect(&self) -> Inspection<'_> {
+        #[cfg(feature = "brep")]
         let model = match self {
             Self::Mechanics(model) => Some(model.as_ref()),
             #[cfg(feature = "electronics")]
@@ -84,6 +87,7 @@ impl Design {
         };
         Inspection {
             source: self,
+            #[cfg(feature = "brep")]
             model,
         }
     }
@@ -123,36 +127,53 @@ impl PreparedExport<'_> {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, Diagnostic> {
-        match (self.format, self.inspect().model, self.source) {
-            (Format::Step, Some(model), _) => Ok(model.step()?.into_bytes()),
-            (Format::Stl, Some(model), _) => model.stl().map_err(Diagnostic::export),
-            #[cfg(feature = "electronics")]
-            (Format::KicadPcb, _, Design::Board(board)) => Ok(board.kicad().into_bytes()),
-            #[cfg(feature = "electronics")]
-            (Format::Json, _, Design::Board(board)) => {
-                serde_json::to_vec_pretty(board).map_err(Diagnostic::export)
-            }
-            _ => Err(self.source.module().unsupported(self.format.into())),
+        #[cfg(feature = "brep")]
+        if let Some(model) = self.inspect().model {
+            return match self.format {
+                Format::Step => Ok(model.step()?.into_bytes()),
+                Format::Stl => model.stl().map_err(Diagnostic::export),
+                _ => Err(self.source.module().unsupported(self.format.into())),
+            };
         }
+        #[cfg(feature = "electronics")]
+        if let Some(board) = self.source.board() {
+            match self.format {
+                Format::KicadPcb => return Ok(board.kicad().into_bytes()),
+                Format::Json => {
+                    return serde_json::to_vec_pretty(board).map_err(Diagnostic::export);
+                }
+                _ => {}
+            }
+        }
+        Err(self.source.module().unsupported(self.format.into()))
     }
 }
 
 impl<'a> Inspection<'a> {
     pub fn details(&self) -> Option<&'a crate::Details> {
-        self.model.map(|model| &model.details)
+        #[cfg(feature = "brep")]
+        {
+            self.model.map(|model| &model.details)
+        }
+        #[cfg(not(feature = "brep"))]
+        {
+            None
+        }
     }
 
     fn title(&self) -> &str {
-        match self.source {
-            Design::Mechanics(model) => &model.title,
+        match *self.source {
+            #[cfg(feature = "brep")]
+            Design::Mechanics(ref model) => &model.title,
             #[cfg(feature = "electronics")]
-            Design::Board(board) => &board.title,
+            Design::Board(ref board) => &board.title,
         }
     }
 
     /// Results apply to the root design only. A nested check cannot clear the whole assembly.
     pub fn verification(&self) -> Value {
         let mut status = json!({"strength":"unsupported", "thermal":"unsupported"});
+        #[cfg(feature = "brep")]
         if let Some(model) = self.model {
             status["geometry"] = "passed".into();
             for kind in ["clearance", "no_collisions"] {
@@ -165,7 +186,7 @@ impl<'a> Inspection<'a> {
             }
         }
         #[cfg(feature = "electronics")]
-        if let Design::Board(_) = self.source {
+        if self.source.board().is_some() {
             status["electrical"] = "passed".into();
             status["layout"] = "passed".into();
         }
@@ -176,6 +197,7 @@ impl<'a> Inspection<'a> {
     pub fn report(&self) -> Value {
         let mut report = json!({"module":self.source.module().name, "title":self.title(),
             "parameters":self.source.parameters(),"verification":self.verification()});
+        #[cfg(feature = "brep")]
         if let Some(model) = self.model {
             report["dialect"] = json!(model.dialect);
             report["material"] = json!(model.material);
@@ -186,8 +208,8 @@ impl<'a> Inspection<'a> {
             report["details"] = json!(model.details);
         }
         #[cfg(feature = "electronics")]
-        if let Design::Board(board) = self.source
-            && self.model.is_none()
+        if let Some(board) = self.source.board()
+            && self.details().is_none()
         {
             report["dialect"] = json!("acl 1");
             report["board"] = json!(board);
@@ -199,21 +221,21 @@ impl<'a> Inspection<'a> {
 impl fmt::Display for Inspection<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let title = self.title();
+        #[cfg(feature = "brep")]
         if let Some(model) = self.model {
             let [x, y, z] = model.solid.size_mm();
-            write!(
+            return write!(
                 f,
                 "{title} ({}) · {x} × {y} × {z} mm · {:.4} mm³ · solids: {}",
                 model.dialect,
                 model.solid.volume_mm3(),
                 model.solid.solids()
-            )
-        } else {
-            write!(
-                f,
-                "{title} ({}) · board checks passed",
-                self.source.module().name
-            )
+            );
         }
+        write!(
+            f,
+            "{title} ({}) · board checks passed",
+            self.source.module().name
+        )
     }
 }

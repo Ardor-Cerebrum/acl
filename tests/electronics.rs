@@ -1,6 +1,6 @@
 #![cfg(feature = "electronics")]
 
-use ardor_cad::{Design, Diagnostic, Domain, Overrides, SourceHeader, compile_design};
+use ardor_cad::{Diagnostic, Domain, Overrides, SourceHeader, compile_design};
 use std::process::Command;
 
 const PCB: &str = include_str!("../examples/xiao/carrier.acl");
@@ -15,9 +15,7 @@ fn board_is_independent_and_has_a_typed_netlist() {
     assert_eq!(h.domain, Domain::Electronics);
     assert!(!h.assembly);
     let design = compile_design(PCB, &Overrides::new()).unwrap();
-    let Design::Board(b) = &design else {
-        panic!("expected a board")
-    };
+    let b = design.board().unwrap();
     let report = design.inspect().report();
     assert!(design.inspect().details().is_none());
     assert_eq!(report["board"], serde_json::to_value(b).unwrap());
@@ -46,6 +44,7 @@ fn board_is_independent_and_has_a_typed_netlist() {
     assert_eq!(pcb.matches(" thru_hole circle ").count(), 18);
     assert!(pcb.contains("(net 1 \"GND\")"));
     assert!(pcb.contains("(layer \"Edge.Cuts\")"));
+    #[cfg(feature = "brep")]
     assert!(ardor_cad::compile(PCB, &Overrides::new()).is_err());
 }
 

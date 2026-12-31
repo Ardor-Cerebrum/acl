@@ -2,10 +2,11 @@
 //! lowering rules and solvers. No source file can load executable plugins.
 #[cfg(feature = "electronics")]
 use crate::electronics::Electronics;
+#[cfg(feature = "brep")]
+use crate::mechanics::Mechanics;
 use crate::{
     Design, Diagnostic, ErrorCode, Format, Overrides,
     lexer::{Token, lex},
-    mechanics::Mechanics,
 };
 use serde::Serialize;
 use std::{fs::File, io::Read, path::Path};
@@ -13,6 +14,7 @@ use std::{fs::File, io::Read, path::Path};
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Domain {
+    #[cfg(feature = "brep")]
     Mechanics,
     #[cfg(feature = "electronics")]
     Electronics,
@@ -28,7 +30,9 @@ pub struct SourceHeader {
 impl SourceHeader {
     pub fn kind(&self) -> &'static str {
         match self.domain {
+            #[cfg(feature = "brep")]
             Domain::Mechanics if self.assembly => "assembly",
+            #[cfg(feature = "brep")]
             Domain::Mechanics => "part",
             #[cfg(feature = "electronics")]
             Domain::Electronics => "board",
@@ -49,7 +53,7 @@ impl SourceHeader {
             ModuleInfo::find(word(3))
                 .map_err(|e| e.at_statement(tokens[3].line, tokens[3].column))?
         } else {
-            DEFAULT_MODULE
+            ModuleInfo::find("mechanics")?
         };
         if !info.inputs.contains(&dialect.as_str()) {
             return Err(tokens[0].error(format!("expected {}", info.inputs.join(" or "))));
@@ -57,12 +61,6 @@ impl SourceHeader {
         let index = body_start(tokens) - 1;
         let kind = word(index);
         if !info.kinds.contains(&kind) {
-            if info.domain == Domain::Mechanics && kind == "assembly" {
-                return Err(tokens[index]
-                    .error("expected 'part', assemblies require the brep feature")
-                    .code(ErrorCode::UnavailableCapability)
-                    .choices(info.kinds));
-            }
             return Err(tokens[index]
                 .error(format!("expected '{}'", info.kinds.join("' or '")))
                 .choices(info.kinds));
@@ -95,7 +93,10 @@ pub struct ModuleInfo {
 impl ModuleInfo {
     pub fn find(name: &str) -> Result<&'static Self, Diagnostic> {
         MODULES.iter().find(|m| m.name == name).ok_or_else(|| {
-            let err = if name == "electronics" && !cfg!(feature = "electronics") {
+            let err = if name == "mechanics" && !cfg!(feature = "brep") {
+                Diagnostic::new("mechanics requires the brep feature")
+                    .code(ErrorCode::UnavailableCapability)
+            } else if name == "electronics" && !cfg!(feature = "electronics") {
                 Diagnostic::new("boards require the electronics feature")
                     .code(ErrorCode::UnavailableCapability)
             } else {
@@ -106,8 +107,10 @@ impl ModuleInfo {
     }
 }
 
-pub const DEFAULT_MODULE: &ModuleInfo = &Mechanics::INFO;
+#[cfg(any(feature = "brep", feature = "electronics"))]
+pub const DEFAULT_MODULE: &ModuleInfo = &MODULES[0];
 pub const MODULES: &[ModuleInfo] = &[
+    #[cfg(feature = "brep")]
     Mechanics::INFO,
     #[cfg(feature = "electronics")]
     Electronics::INFO,
@@ -120,9 +123,11 @@ pub(crate) trait Module {
 }
 
 pub(crate) struct Input<'a> {
+    #[cfg(feature = "brep")]
     pub source: &'a str,
     pub tokens: &'a [Token<'a>],
     pub header: SourceHeader,
+    #[cfg(feature = "brep")]
     pub path: Option<&'a Path>,
     pub overrides: &'a Overrides,
     pub pose: Option<&'a str>,
@@ -166,16 +171,18 @@ pub(crate) fn parse<'a>(
 
 pub(crate) fn compile(
     source: &str,
-    path: Option<&Path>,
+    _path: Option<&Path>,
     overrides: &Overrides,
     pose: Option<&str>,
 ) -> Result<Design, Diagnostic> {
     let (tokens, header) = parse(source, overrides)?;
     evaluate(Input {
+        #[cfg(feature = "brep")]
         source,
         tokens: &tokens,
         header,
-        path,
+        #[cfg(feature = "brep")]
+        path: _path,
         overrides,
         pose,
         #[cfg(feature = "brep")]
@@ -185,6 +192,7 @@ pub(crate) fn compile(
 
 pub(crate) fn evaluate(input: Input<'_>) -> Result<Design, Diagnostic> {
     match input.header.domain {
+        #[cfg(feature = "brep")]
         Domain::Mechanics => Mechanics::compile(input)
             .map(Box::new)
             .map(Design::Mechanics),

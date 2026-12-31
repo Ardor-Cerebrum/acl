@@ -71,9 +71,11 @@ impl Snapshot {
         document::parse(&self.source, &self.overrides)
             .and_then(|(tokens, header)| {
                 compile(Input {
+                    #[cfg(feature = "brep")]
                     source: &self.source,
                     tokens: &tokens,
                     header,
+                    #[cfg(feature = "brep")]
                     path: Some(&self.path),
                     overrides: &self.overrides,
                     pose,

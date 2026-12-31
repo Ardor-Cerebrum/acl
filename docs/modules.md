@@ -4,10 +4,11 @@ An ACL 1 file starts with a version, an optional module selector and one named d
 
 | Cargo features | Design kinds | Output |
 | --- | --- | --- |
-| None | Simple mechanical `part` | STEP and STL with ACL's analytic writers |
 | `brep` | Mechanical `part` and `assembly` | STEP and STL for SpringRep solids, STL for sampled surfaces |
-| `electronics` | Simple mechanical `part` and electronic `board` | Simple part exports and KiCad or JSON for boards |
+| `electronics` | Electronic `board` | KiCad and JSON |
 | Both (default) | `part`, `assembly`, `board` | All of the above, plus 3D board envelopes and board imports |
+
+Enable at least one module. For example, `cargo build --locked --release --no-default-features --features electronics` builds the board CLI without SpringRep. In this build `acl guide` opens the electronics guide. Boards still require `module electronics`. An unqualified part requests mechanics and reports `unavailable_capability`.
 
 ## Inspect and export
 
@@ -38,22 +39,17 @@ Inspection, checks and parameter sweeps skip STEP encoding. Inspecting a board a
 
 An unavailable feature or output returns `unavailable_capability`. Look at `choices` for supported alternatives. An encoding failure returns `export_failed` and the CLI leaves the output path untouched. Direct Rust callers upgrading from 0.1.0 should use `model.step()?` to propagate the diagnostic.
 
-## Simple mechanical parts
+## Mechanical parts
 
-ACL can build a centred rectangle or circle extruded to a constant thickness, with optional through holes. For these [simple profiles](language.md#original-stock-grammar), the default compiler checks hole placement, counts the holes and calculates volume directly from the profile. It writes STEP and STL without constructing a SpringRep solid. General features and assemblies use the [SpringRep fork](../vendor/springrep/UPSTREAM.md).
+All mechanical parts use the same parser, [SpringRep kernel](../vendor/springrep/UPSTREAM.md) and export API. For [simple plates](language.md#plates-and-through-holes), ACL checks the hole clearances and sweeps the outline and all bores together. In the [jig](../examples/jig.acl) the result has two holes, available through `model.solid.drilled_holes()`. General cuts can join or interrupt bores, so the count can be `None`.
 
-To build only the simple part compiler from a source checkout, use a separate target directory so the full CLI stays available.
-
-```sh
-cargo build --release --locked --no-default-features --target-dir target/simple
-./target/simple/release/acl info examples/jig.acl
-```
+Rust clients upgrading from 0.1 should use the methods on `model.solid` in place of matching `Solid::Prism` or `Solid::Brep`. Select `brep` for `Model`, `compile` and `compile_file`. Both standalone builds support `compile_design`, `compile_design_file` and `DesignSession`.
 
 ## Implementation
 
 - [Document](../src/document.rs) selects a linked compiler after checking the header and source limits. Each `Module` has a descriptor and an associated output type. `compile_design` and `compile_design_file` return a typed `Design`. The mechanical API still returns `Model`.
 - The [expression parser](../src/language/mod.rs) and [evaluator](../src/language/eval.rs) share units, argument checks, arithmetic, parameter handling and expansion limits. Each domain chooses which quantities make sense in a given statement.
-- [Mechanics](../src/mechanics/compiler/) owns features, frames, assembly constraints, poses and checks. [Geometry](../src/mechanics/compiler/kernel/) isolates SpringRep operations. The [stock compiler](../src/parser.rs) remains available without either feature.
+- [Mechanics](../src/mechanics/compiler/) owns features, frames, assembly constraints, poses and checks. [Geometry](../src/mechanics/compiler/kernel/) isolates SpringRep operations.
 - [Electronics](../src/electronics/) resolves components and nets, validates the circuit and planar layout, and serializes checked boards. The [electronics tests](../tests/electronics.rs) run independently with `cargo test --locked --no-default-features --features electronics --test electronics`.
 - The [export API](../src/export.rs) selects a representation and encodes it on request. The [CLI](../src/main.rs) handles arguments, strict mode, presentation and file creation. The [parameter sweep](../src/agent.rs) uses the same file compiler with one override at a time.
 

@@ -131,13 +131,36 @@ The nine ACL-only builds were the gauge assembly, phone cover and assembly, vari
 For [lock_cam](https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/fonte-partdown/lock_cam.part.txt), ACL's flat-ended stroke gives 1,554.44 mm³ and PartUp gives 1,712.50 mm³. The [publisher's STEP](https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff7316f2f92efa2ce33ac/hardware/step/13-came-da-trava.step) measures 1,554.44 mm³.
 
 
+## Drilled plates
+
+For [#12](https://github.com/Ardor-Cerebrum/acl/issues/12), the former standalone compiler at [e28fb51](https://github.com/Ardor-Cerebrum/acl/commit/e28fb51c3d3be1a39369d7498e016a64ec1f79fe) accepted six of 748 candidate source files. The default builds before and after the change agreed on all six.
+
+| Input | Size (mm) | Volume (mm³) | Holes |
+| --- | --- | ---: | ---: |
+| [Jig](../examples/jig.acl) in ACL, V2 and V3 | 44 × 18 × 6 | 4495.778775 | 2 |
+| [Pad](../examples/pad.acl) | 24 × 12 × 4 | 1152 | 0 |
+| [Washer](../examples/washer.part) | 20 × 20 × 2 | 571.769863 | 1 |
+| Block with 6 mm corner radius | 80 × 50 × 20 | 79381.946711 | 0 |
+
+The 51 cases include those defaults, 35 single-parameter range endpoints, two more settings for each jig, two rows of bores, mixed diameters, 64 bores and zero corner radius. All sizes and hole counts matched. Relative volume differences stayed below 10⁻¹². Open Cascade read back one valid solid per STEP with the expected dimensions and volume. Both sets of STL meshes passed the oriented edge and triangle checks. Maximum relative STL volume error fell from 0.0714% to 0.0283%.
+
+The [single sweep](language.md#plates-and-through-holes) costs more for small parts. On macOS arm64 with Rust 1.97.1, median in-memory compile time for the ACL jig rose from 0.003 to 0.272 ms across nine batches of 30 calls. Median CLI times in ms include startup and file I/O over 31 alternating release runs per version after warmup.
+
+| Jig command with `--strict --json` | e28fb51 | SpringRep |
+| --- | ---: | ---: |
+| `info` | 2.22 | 3.00 |
+| `build` to STEP | 5.94 | 6.99 |
+| `build` to STL | 6.68 | 9.04 |
+
+The default CLI shrank from 15,002,752 to 14,959,968 bytes. With only `electronics` enabled it shrank from 1,203,520 to 1,008,448 bytes and supports boards only. Mechanical clients now require [`brep`](modules.md). These local timings do not predict assembly or browser performance.
+
 ## Supported paths and limits
 
 [Sampled sculpt](language.md#sampled-sculpt) is checked separately. Its scene meshes and STL previews do not count towards the STEP results above.
 
 | Area | Evidence and limitations |
 | --- | --- |
-| ACL, V2 and V3 | The [three jig programs](../examples/) have identical stock output. V2 parameters need explicit types. Use explicit units for V3 dimensional literals. |
+| ACL, V2 and V3 | The [three jig programs](../examples/) produce identical STEP and STL files for the same dimensions. V2 parameters need explicit types. Use explicit units for V3 dimensional literals. |
 | General parts | Multiple sketches, placed planes, cuts, profile booleans, extrusions, revolutions, blind and stepped holes, blends, patterns, sweeps and imports are evaluated by ACL using the pinned SpringRep fork. Feature combinations remain partial. |
 | Assemblies | Repeated and mirrored parts and assemblies, frames, followers, named poses and relationships. Poses can drive nested prismatic, revolute and ball joints. Static clearance and collision checks require analytic solids. A default sweep checks 21 samples per independent prismatic or revolute drive. The ACL extension `continuous: true` bounds travel over synchronized intervals and fails on unresolved contact. |
 | Metadata | Named materials and properties, colours, purchased components, mass declarations, designations and process routes appear in JSON when supplied by the evaluator. Mechanical board models have no circuit semantics. |

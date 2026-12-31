@@ -413,6 +413,11 @@ pub(crate) fn parameter(
         Angle => "angle",
         Mass => "mass",
         Scalar => "ratio",
+        Area => {
+            return Err(Diagnostic::new(
+                "an area is not a supported parameter dimension",
+            ));
+        }
         _ => return Err(Diagnostic::new("unsupported parameter dimension")),
     });
     let u = match kind {

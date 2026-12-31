@@ -1,3 +1,4 @@
+#![cfg(feature = "brep")]
 use ardor_cad::{Model, Overrides, compile};
 use std::f64::consts::PI;
 
@@ -78,6 +79,12 @@ fn lengths_and_ranges_use_millimetres() {
     assert_eq!(changed.solid.size_mm(), [15., 15., 2.]);
     let expr = PAD.replace("24 mm", "(1 inch + 2 * 1 cm) / 2");
     near(model(&expr).solid.size_mm()[0], 22.7);
+    near(
+        model(&PAD.replace("rect(width", "rect(width + 2"))
+            .solid
+            .size_mm()[0],
+        26.,
+    );
 }
 
 #[test]
@@ -91,6 +98,14 @@ fn invalid_values_do_not_silently_change_the_design() {
         assert!(compile(PAD, &Overrides::from([(key.into(), value)])).is_err());
     }
     reject(&PAD.replace("24 mm", "24 mm / 0"), "division by zero");
+    reject(&PAD.replace("rect(width", "rect(width / 2 mm"), "ratio");
+    reject(
+        &PAD.replace(
+            "param width = 24 mm in 12..50 mm",
+            "param width: ratio = 24",
+        ),
+        "ratio",
+    );
     reject(&PAD.replace("24 mm", "24 mm * 1 mm"), "area");
     reject(
         &PAD.replace("param width", "param width: ratio"),
@@ -203,10 +218,14 @@ fn stl_is_oriented_and_close_to_analytic_volume() {
 #[test]
 fn multiple_rows_of_bores_produce_a_closed_mesh() {
     let part = JIG.replace(
-        "at: holes",
-        "at: [[-10,-4], [0,-4], [10,-4], [-10,4], [0,4], [10,4]]",
+        "at: holes, d: dia)",
+        "at: [[-10,-4], [0,-4], [10,-4]], d: dia)
+         second = hole(plate.top, at: [[-10,4], [0,4], [10,4]], d: 4 mm)",
     );
+    reject(&part.replace("[0,4]", "[0,0]"), "overlap");
     let model = model(&part);
     assert_eq!(model.solid.drilled_holes(), Some(6));
-    assert!(stl_volume(&model.stl().unwrap()) > 0.);
+    let expected = 6. * (44. * 18. - 4. * (4. - PI) - 3. * PI * (2.5 * 2.5 + 2. * 2.));
+    near(model.solid.volume_mm3(), expected);
+    assert!((stl_volume(&model.stl().unwrap()) / expected - 1.).abs() < 0.001);
 }

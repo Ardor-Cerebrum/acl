@@ -24,11 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: stock, features: "" }
-          - { name: electronics, features: electronics }
-          - { name: brep, features: brep }
-    name: Test ${{ matrix.name }}
+        features: [electronics, brep]
+    name: Test ${{ matrix.features }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -37,7 +34,7 @@ jobs:
         env:
           FEATURES: ${{ matrix.features }}
         run: |
-          if [ "$FEATURES" != brep ]; then
+          if [ "$FEATURES" = electronics ]; then
             cargo tree --locked --no-default-features --features "$FEATURES" --edges normal > "$RUNNER_TEMP/acl-tree"
             if grep -q springrep "$RUNNER_TEMP/acl-tree"; then exit 1; fi
           fi

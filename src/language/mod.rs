@@ -8,7 +8,7 @@ type Result<T> = std::result::Result<T, Diagnostic>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Unit {
     Scalar,
-    /// A unitless literal from Partdown 2, before its length context is known.
+    /// A literal in an implicit millimetre context, before its unit is known.
     Bare,
     Length,
     Angle,
