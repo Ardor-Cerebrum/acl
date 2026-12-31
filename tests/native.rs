@@ -164,9 +164,16 @@ fn reversed_joint_declaration_order_does_not_change_the_pose() {
     close(tip[0], 3.);
     close(tip[1], 3.);
     close(tip[2], 6.);
+    let implicit = turn.replace("20 deg/mm", "20");
+    fs::write(&path, implicit.replace("acl 1", "partdown 2")).unwrap();
+    assert_eq!(
+        folded().unwrap().details.frames["link[1].tip"].origin_mm,
+        tip
+    );
     for invalid in [
         turn.replace("deg/mm", "mm/deg"),
-        turn.replace("20 deg/mm", "20"),
+        implicit.replace("acl 1", "partdown 3"),
+        implicit,
         lift.replace("per_turn:12 mm", "per_turn:12 mm,ratio:1"),
     ] {
         fs::write(&path, invalid).unwrap();

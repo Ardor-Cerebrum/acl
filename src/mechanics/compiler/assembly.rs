@@ -24,6 +24,7 @@ pub(super) struct Plan {
 
 struct Coordinate {
     motion: Option<Unit>,
+    tilt: [f64; 2],
     angle: f64,
     travel: f64,
     position: f64,
@@ -39,6 +40,8 @@ impl Coordinate {
             _ => return Err(Diagnostic::new("cannot follow a fixed joint")),
         };
         let ratio = match (args.opt("ratio"), args.opt("per_turn")) {
+            // Partdown 2 expresses mixed rates as numbers in degrees and mm.
+            (Some(r), None) if args.partdown2 && r.number()?.1 == Unit::Scalar => r.scalar()?,
             (Some(r), None) => r.value(rate)?,
             (None, Some(p)) if rate == Unit::LengthPerAngle => p.mm()? / 360.,
             (None, None) if rate == Unit::Scalar => 1.,
@@ -62,6 +65,7 @@ pub(super) struct Joint {
     kind: String,
     motion: Option<Unit>,
     limit: Option<[f64; 2]>,
+    tilt_limit: Option<f64>,
     same_way: bool,
     args: Args,
     line: usize,
@@ -111,28 +115,55 @@ impl Joint {
         let Expr::Call(kind, args) = expr else {
             return Err(Diagnostic::new("expected a function call"));
         };
-        args.validate(
-            2..=2,
-            &[
-                "same_way", "limit", "at", "follows", "ratio", "offset", "angle", "gap",
-                "offset_a", "motor", "per_turn",
-            ],
-        )?;
-        let motion = match kind.as_str() {
-            "fixed" => None,
-            "prismatic" => Some(Unit::Length),
-            "revolute" => Some(Unit::Angle),
-            _ => return Err(Diagnostic::new(format!("unsupported joint '{kind}'"))),
-        };
-        let limit = match (motion, args.opt("limit")) {
-            (Some(unit), Some(range)) => Some(range.range(unit)?),
-            _ => None,
+        let (motion, limit, tilt_limit) = if kind == "ball" {
+            args.validate(
+                2..=2,
+                &[
+                    "same_way", "limit", "twist", "at", "offset_a", "angle", "gap",
+                ],
+            )?;
+            let limit = args
+                .opt("limit")
+                .map(|v| v.value(Unit::Angle))
+                .transpose()?
+                .unwrap_or(180.);
+            if limit <= 0. || limit > 180. {
+                return Err(Diagnostic::new(
+                    "ball tilt limit must be above 0 and at most 180 degrees",
+                ));
+            }
+            let twist = args
+                .opt("twist")
+                .map(Expr::boolean)
+                .transpose()?
+                .unwrap_or(true);
+            (twist.then_some(Unit::Angle), None, Some(limit))
+        } else {
+            args.validate(
+                2..=2,
+                &[
+                    "same_way", "limit", "at", "follows", "ratio", "offset", "angle", "gap",
+                    "offset_a", "motor", "per_turn",
+                ],
+            )?;
+            let motion = match kind.as_str() {
+                "fixed" => None,
+                "prismatic" => Some(Unit::Length),
+                "revolute" => Some(Unit::Angle),
+                _ => return Err(Diagnostic::new(format!("unsupported joint '{kind}'"))),
+            };
+            let limit = match (motion, args.opt("limit")) {
+                (Some(unit), Some(range)) => Some(range.range(unit)?),
+                _ => None,
+            };
+            (motion, limit, None)
         };
         Ok(Self {
             name,
             kind,
             motion,
             limit,
+            tilt_limit,
             same_way: args.flag("same_way")?,
             args,
             line,
@@ -227,11 +258,13 @@ impl Joint {
     fn coordinate(
         &self,
         values: &BTreeMap<String, Coordinate>,
-        drive: Option<&Expr>,
+        pose: &Args,
     ) -> Result<Option<Coordinate>> {
         let a = &self.args;
+        let drive = pose.opt(&self.name);
         let mut c = Coordinate {
             motion: self.motion,
+            tilt: [0.; 2],
             angle: a
                 .opt("angle")
                 .map(|v| v.value(Unit::Angle))
@@ -241,6 +274,19 @@ impl Joint {
             position: 0.,
             rest: 0.,
         };
+        if let Some(limit) = self.tilt_limit {
+            let axis = |suffix| {
+                pose.opt(&format!("{}.{suffix}", self.name))
+                    .map_or(Ok(0.), |v| v.value(Unit::Angle))
+            };
+            c.tilt = [axis("x")?, axis("y")?];
+            if c.tilt[0].hypot(c.tilt[1]) > limit {
+                return Err(Diagnostic::new(format!(
+                    "joint '{}' outside tilt limit {limit}",
+                    self.name
+                )));
+            }
+        }
         if let Some(u) = self.motion {
             let (position, rest) = if let Some(f) = a.opt("follows") {
                 if drive.is_some() {
@@ -278,6 +324,10 @@ impl Joint {
             } else {
                 c.travel += position
             }
+        } else if self.tilt_limit.is_some() {
+            if drive.is_some() || a.opt("at").is_some() {
+                return Err(Diagnostic::new("ball twist is disabled"));
+            }
         } else if ["limit", "at", "follows", "ratio", "offset", "per_turn"]
             .iter()
             .any(|k| a.opt(k).is_some())
@@ -303,7 +353,7 @@ fn coordinates(joints: &[Joint], pose: &Args) -> Result<BTreeMap<String, Coordin
                 continue;
             }
             let coordinate = joint
-                .coordinate(&values, pose.named.get(&joint.name))
+                .coordinate(&values, pose)
                 .map_err(|e| e.at_statement(joint.line, joint.column))?;
             if let Some(c) = coordinate {
                 values.insert(joint.name.clone(), c);
@@ -314,12 +364,25 @@ fn coordinates(joints: &[Joint], pose: &Args) -> Result<BTreeMap<String, Coordin
         }
     }
     for id in pose.named.keys() {
-        if values.get(id).is_some_and(|c| c.motion.is_some()) {
+        if values.get(id).is_some_and(|c| c.motion.is_some())
+            || id.split_once('.').is_some_and(|(name, axis)| {
+                matches!(axis, "x" | "y")
+                    && joints
+                        .iter()
+                        .any(|j| j.name == name && j.tilt_limit.is_some())
+            })
+        {
             continue;
         }
-        let drivers = joints.iter().filter_map(|joint| {
-            (joint.kind != "fixed" && joint.args.opt("follows").is_none()).then_some(&joint.name)
-        });
+        let mut drivers = Vec::new();
+        for joint in joints {
+            if joint.motion.is_some() && joint.args.opt("follows").is_none() {
+                drivers.push(joint.name.clone());
+            }
+            if joint.tilt_limit.is_some() {
+                drivers.extend(["x", "y"].map(|axis| format!("{}.{axis}", joint.name)));
+            }
+        }
         let mut error = Diagnostic::new(format!("pose references unknown or fixed joint '{id}'"))
             .choices(drivers);
         if let Some(joint) = joints.iter().find(|joint| &joint.name == id) {
@@ -364,8 +427,13 @@ fn place(
                     Diagnostic::new(format!("unknown frame '{}'", binding.child()))
                 })?;
             let v = &values[&joint.name];
-            let transform =
-                from.mate(&binding.pivot(parent)?, joint.same_way, v.travel, v.angle)?;
+            let transform = from.mate(
+                &binding.pivot(parent)?,
+                joint.same_way,
+                v.travel,
+                v.angle,
+                v.tilt,
+            )?;
             for (name, f) in &d.details.frames {
                 frames.insert(format!("{owner}.{name}"), f.placed(&transform)?);
             }
@@ -449,12 +517,7 @@ impl Mechanism {
             if let Some(plane) = &c.mirror {
                 let mut child = super::Design {
                     geometry: c.design.geometry.clone(),
-                    details: Details {
-                        frames: c.design.details.frames.clone(),
-                        frame_sets: c.design.details.frame_sets.clone(),
-                        checks: c.design.details.checks.clone(),
-                        ..Details::default()
-                    },
+                    details: c.design.details.clone(),
                     ..super::Design::default()
                 };
                 child.geometry.reflect(plane, &mut child.details)?;
@@ -519,29 +582,31 @@ impl Mechanism {
             .ok_or_else(|| Diagnostic::new(format!("expected one subassembly '{path}'")))
     }
     fn validate(&self, args: &Args) -> Result<()> {
-        let (own, children) = split_pose(args);
+        let (own, children) = self.split_pose(args);
         coordinates(&self.plan.joints, &own)?;
         for (id, args) in children {
             self.child(&id)?.validate(&args)?;
         }
         Ok(())
     }
-}
-fn split_pose(args: &Args) -> (Args, BTreeMap<String, Args>) {
-    let mut own = Args::default();
-    let mut children = BTreeMap::<String, Args>::new();
-    for (key, value) in &args.named {
-        if let Some((id, sub)) = key.split_once('.') {
-            children
-                .entry(id.into())
-                .or_default()
-                .named
-                .insert(sub.into(), value.clone());
-        } else {
-            own.named.insert(key.clone(), value.clone());
+    fn split_pose(&self, args: &Args) -> (Args, BTreeMap<String, Args>) {
+        let mut own = Args::default();
+        let mut children = BTreeMap::<String, Args>::new();
+        for (key, value) in &args.named {
+            if let Some((id, sub)) = key.split_once('.')
+                && self.instance_owners.contains_key(id)
+            {
+                children
+                    .entry(id.into())
+                    .or_default()
+                    .named
+                    .insert(sub.into(), value.clone());
+            } else {
+                own.named.insert(key.clone(), value.clone());
+            }
         }
+        (own, children)
     }
-    (own, children)
 }
 
 // Qualify each instance separately. Several instances can share a cached design.
@@ -576,17 +641,20 @@ impl Mechanism {
         let Self {
             plan, components, ..
         } = self;
-        let (active, children) = split_pose(pose);
+        let (active, children) = self.split_pose(pose);
         let values = coordinates(&plan.joints, &active)?;
         let mut posed = BTreeMap::new();
         for (id, args) in children {
             let m = self.child(&id)?;
-            let (geometry, child_details) =
+            let (mut geometry, mut child_details) =
                 m.solve(&args, None, None)
                     .map_err(|e| match &m.plan.source {
                         Some(file) => e.in_file(file),
                         None => e,
                     })?;
+            if let Some(plane) = &components[&self.instance_owners[&id]].mirror {
+                geometry.reflect(plane, &mut child_details)?;
+            }
             details
                 .diagnostics
                 .extend(child_details.diagnostics.iter().cloned());
@@ -618,13 +686,19 @@ impl Mechanism {
         let mut joints = Vec::new();
         for (joint, binding) in plan.bindings() {
             let v = &values[&joint.name];
-            joints.push(json!({
+            let mut record = json!({
                 "name":joint.name, "kind":joint.kind, "parent":binding.parent, "child":binding.child(),
                 "motor":joint.args.opt("motor").map(Expr::name).transpose()?,
                 "angle_deg":v.angle, "travel_mm":v.travel,
                 "position":v.motion.map(|_| v.position), "rest":v.motion.map(|_| v.rest),
                 "follows":joint.args.opt("follows").map(Expr::name).transpose()?,
-            }));
+            });
+            if let Some(limit) = joint.tilt_limit {
+                record["tilt_deg"] = json!(v.tilt);
+                record["tilt_limit_deg"] = limit.into();
+                record["twist"] = v.motion.is_some().into();
+            }
+            joints.push(record);
         }
         let world = details.frames.clone();
         let placed = place(self, &instances, &values, &mut details.frames, previous)?;
@@ -752,6 +826,11 @@ impl Mechanism {
                                 .ok_or_else(|| {
                                     Diagnostic::new(format!("unknown sweep joint '{name}'"))
                                 })?;
+                            if joint.tilt_limit.is_some() {
+                                return Err(Diagnostic::new(
+                                    "collision sweeps require a prismatic or revolute joint",
+                                ));
+                            }
                             let u = joint
                                 .motion
                                 .ok_or_else(|| Diagnostic::new("cannot sweep a fixed joint"))?;

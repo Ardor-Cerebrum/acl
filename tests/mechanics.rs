@@ -367,6 +367,71 @@ fn copies_accept_their_reported_joint_paths_independently() {
 }
 
 #[test]
+fn mirrored_ball_joints_keep_their_pivot_and_share_one_tilt_limit() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("body.acl"), BASE).unwrap();
+    fs::write(
+        tmp.path().join("side.asm"),
+        r#"acl 1 assembly "Side" {
+        use rotor = part("body.acl")
+        use pad = part("body.acl", mirror: yz)
+        frame seat = place(xy, at: [80,10])
+        joint roll = ball(seat, rotor.origin, same_way: true, limit: 90 deg)
+        joint lock = ball(world, pad.origin, twist: false)
+    }"#,
+    )
+    .unwrap();
+    let path = tmp.path().join("main.asm");
+    fs::write(
+        &path,
+        r#"acl 1 assembly "Pair" {
+        use right = assembly("side.asm")
+        use left = assembly("side.asm", mirror: yz)
+        pose tilted = [left.roll.x: 90 deg, left.roll: 90 deg]
+    }"#,
+    )
+    .unwrap();
+    let mut session = AssemblySession::open(&path, &Overrides::new(), None).unwrap();
+    let rest = session.scene().unwrap();
+    assert_eq!(rest.assets.geometries.len(), 1);
+    assert_eq!(
+        rest.assets.instances["left.rotor"].mirror.as_deref(),
+        Some("yz")
+    );
+    assert_eq!(rest.assets.instances["left.pad"].mirror, None);
+    assert_eq!(rest.assets.joints["left.roll"].tilt_limit_deg, Some(90.));
+    assert_eq!(rest.assets.joints["left.lock"].twist, Some(false));
+    let state = session.set_pose(Some("tilted")).unwrap();
+    let pivot = &state.details.frames["left.rotor.origin"];
+    assert_eq!(pivot.origin_mm, [-80., 10., 0.]);
+    close(pivot.z[1], -1.);
+    close(pivot.x[2], 1.);
+    let tilted = session.scene().unwrap();
+    let delta = tilted.changes_since(&rest).unwrap();
+    assert_eq!(delta.transforms.len(), 1);
+    let matrix = delta.transforms["left.rotor"];
+    close(matrix[0][3], -80.);
+    close(matrix[0][1], 1.);
+    session
+        .set_joints(&Overrides::from([
+            ("left.roll.x".into(), 54.),
+            ("left.roll.y".into(), 72.),
+        ]))
+        .unwrap();
+    let accepted = session.scene().unwrap();
+    for path in ["left.roll.y", "left.roll.z", "left.lock"] {
+        assert!(
+            session
+                .set_joints(&Overrides::from([(path.into(), 73.)]))
+                .is_err()
+        );
+        assert_eq!(session.scene().unwrap().transforms, accepted.transforms);
+    }
+    session.set_pose(None).unwrap();
+    assert_eq!(session.scene().unwrap().transforms, rest.transforms);
+}
+
+#[test]
 fn reported_drive_positions_exclude_fixed_mounting_offsets() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("body.acl"), BASE).unwrap();

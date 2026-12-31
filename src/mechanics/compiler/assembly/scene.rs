@@ -101,6 +101,11 @@ pub struct Joint {
     pub connections: Vec<Connection>,
     /// Millimetres for prismatic joints, degrees for revolute joints.
     pub limit: Option<[f64; 2]>,
+    /// Maximum magnitude of the two tilt components of a ball joint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tilt_limit_deg: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub twist: Option<bool>,
     pub follows: Option<String>,
     pub motor: Option<String>,
     pub source: Source,
@@ -152,11 +157,16 @@ impl Assets {
 
     pub(in crate::mechanics::compiler) fn build(mechanism: &Mechanism) -> Result<Self> {
         let mut assets = Self::default();
-        assets.collect(mechanism, "")?;
+        assets.collect(mechanism, "", None)?;
         Ok(assets)
     }
 
-    fn collect(&mut self, mechanism: &Mechanism, prefix: &str) -> Result<()> {
+    fn collect(
+        &mut self,
+        mechanism: &Mechanism,
+        prefix: &str,
+        inherited: Option<&str>,
+    ) -> Result<()> {
         let file = mechanism
             .plan
             .source
@@ -190,6 +200,8 @@ impl Assets {
                     kind: joint.kind.clone(),
                     connections,
                     limit: joint.limit,
+                    tilt_limit_deg: joint.tilt_limit,
+                    twist: joint.tilt_limit.map(|_| joint.motion.is_some()),
                     follows: qualified("follows")?,
                     motor: qualified("motor")?,
                     source: source(joint.line, joint.column),
@@ -200,8 +212,10 @@ impl Assets {
             let component = &mechanism.components[owner];
             let design = &component.design;
             let path = format!("{prefix}{path}");
+            // Each reflection reverses winding. Two reflections form a rotation.
+            let mirror = inherited.xor(component.mirror.as_deref());
             if let Some(child) = &design.mechanism {
-                self.collect(child, &format!("{path}."))?;
+                self.collect(child, &format!("{path}."), mirror)?;
                 continue;
             }
             let geometry = geometry_id(design);
@@ -213,7 +227,7 @@ impl Assets {
                 Instance {
                     geometry,
                     source: source(component.line, component.column),
-                    mirror: component.mirror.clone(),
+                    mirror: mirror.map(str::to_owned),
                 },
             );
         }

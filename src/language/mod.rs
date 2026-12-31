@@ -58,7 +58,7 @@ pub(crate) struct Args {
     pub pos: Vec<Expr>,
     pub named: BTreeMap<String, Expr>,
     // Calls keep their source dialect when expanded in an importing file.
-    partdown2: bool,
+    pub partdown2: bool,
 }
 impl Args {
     pub fn validate(&self, count: std::ops::RangeInclusive<usize>, keys: &[&str]) -> Result<()> {
