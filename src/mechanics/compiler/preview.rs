@@ -4,6 +4,7 @@ use super::{
     scene::{Assets, Mesh, Scene, Transform},
 };
 use crate::{Design, Diagnostic, Overrides, document, session::Snapshot};
+use springrep::math::Vec3;
 use std::{path::Path, sync::Arc};
 
 const WIDTH: usize = 1024;
@@ -13,13 +14,11 @@ const H: usize = HEIGHT * 2;
 type Point = [f64; 3];
 type Color = [u8; 3];
 
-/// A named orthographic camera. `from` points from the model towards the viewer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct View {
-    #[serde(rename = "camera")]
-    pub name: &'static str,
-    pub from: [i8; 3],
-    pub up: [i8; 3],
+    name: &'static str,
+    from: [i8; 3],
+    up: [i8; 3],
 }
 
 const VIEWS: [View; 7] = [
@@ -49,20 +48,11 @@ impl View {
         })
     }
 
-    fn axes(self) -> [Point; 3] {
-        let cross = |a: Point, b: Point| {
-            [
-                a[1] * b[2] - a[2] * b[1],
-                a[2] * b[0] - a[0] * b[2],
-                a[0] * b[1] - a[1] * b[0],
-            ]
-        };
-        let from = self.from.map(f64::from);
-        let right = cross(self.up.map(f64::from), from);
-        [right, cross(right, from), from].map(|v| {
-            let length = v.iter().map(|x| x * x).sum::<f64>().sqrt();
-            v.map(|x| x / length)
-        })
+    fn axes(self) -> [Vec3; 3] {
+        let [up, from] = [self.up, self.from].map(|v| Vec3::from_array(v.map(f64::from)));
+        let right = up.cross(from);
+        let down = right.cross(from);
+        [right, down, from].map(Vec3::unit_or_zero)
     }
 }
 
@@ -139,12 +129,12 @@ fn part_mesh(model: &crate::Model) -> Result<Mesh> {
     Ok(mesh)
 }
 
-fn project(axes: &[Point; 3], m: &Transform, p: [f32; 3]) -> Point {
-    let [x, y, z] = std::array::from_fn(|i| {
+fn project(axes: &[Vec3; 3], m: &Transform, p: [f32; 3]) -> Point {
+    let p = Vec3::from_array(std::array::from_fn(|i| {
         let [a, b, c, d] = m[i];
         a * p[0] as f64 + b * p[1] as f64 + c * p[2] as f64 + d
-    });
-    axes.map(|a| a[0] * x + a[1] * y + a[2] * z)
+    }));
+    axes.map(|a| a.dot(p))
 }
 
 fn color(hex: &str) -> Option<Color> {
@@ -212,7 +202,6 @@ fn render(parts: &[(&Mesh, Transform)], view: View) -> Result<Vec<u8>> {
             }
         }
     }
-    // Parallel faces share one shade when seen head-on, which hides pockets and lettering.
     if view != View::default() {
         image.outline();
     }

@@ -130,10 +130,11 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         json!(error)
     };
     #[cfg(feature = "brep")]
-    let camera = match camera {
-        Some(name) => ardor_cad::mechanics::View::find(name).map_err(|e| json!(e))?,
-        None => Default::default(),
-    };
+    let camera = camera
+        .map(ardor_cad::mechanics::View::find)
+        .transpose()
+        .map_err(|e| json!(e))?
+        .unwrap_or_default();
     #[cfg(feature = "brep")]
     let mut image = None;
     let design = if preview {
