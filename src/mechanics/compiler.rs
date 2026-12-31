@@ -225,6 +225,20 @@ fn step_info((name, a): &(String, Args)) -> Result<Value> {
         "stock":a.opt("stock").map(Expr::text).transpose()?}),
     )
 }
+// A bare literal can supply millimetres on a simple plate. A ratio cannot,
+// even when evaluation of a parameter would otherwise coerce it to a length.
+fn check_plate_length(e: &Expr) -> Result<()> {
+    match e {
+        Expr::Num(_, Unit::Scalar) => Err(Diagnostic::new("expected a length, found a ratio")),
+        Expr::List(points) => points.iter().try_for_each(check_plate_length),
+        Expr::Binary(op, lo, hi) if op == ".." => {
+            check_plate_length(lo)?;
+            check_plate_length(hi)
+        }
+        _ => Ok(()),
+    }
+}
+
 fn evaluate(
     project: &mut Project,
     mut program: Program,
@@ -266,14 +280,22 @@ fn evaluate(
             let meta = &mut d.details.metadata;
             match stmt.kind {
                 Kind::Param(ty, value, range, label) => {
+                    let value = val(&value)?;
+                    let range = range.as_ref().map(val).transpose()?;
                     let (p, v) = eval::parameter(
                         &id,
                         ty.as_deref(),
-                        &val(&value)?,
-                        range.as_ref().map(val).transpose()?.as_ref(),
+                        &value,
+                        range.as_ref(),
                         label.as_deref(),
                         vars.get(&id),
                     )?;
+                    if drill_profile && p.kind == "length" {
+                        check_plate_length(&value)?;
+                        if let Some(range) = &range {
+                            check_plate_length(range)?;
+                        }
+                    }
                     d.params.push(p);
                     d.scope.insert(id.clone(), v);
                 }

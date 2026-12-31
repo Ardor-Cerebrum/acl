@@ -1,7 +1,7 @@
 //! Put disjoint through holes in the extrusion profile. This keeps the
 //! cylindrical walls analytic without a separate boolean cut per bore.
+use super::super::check_plate_length;
 use super::{Args, Diagnostic, Expr, Geometry, Result, Sketch, Transform, Vec2, profile};
-use crate::language::Unit;
 use springrep::{
     profile::{NamedSegment, Profile},
     sweep,
@@ -27,16 +27,8 @@ pub(super) struct Plate {
     wall: f64,
 }
 
-fn check_length(e: &Expr) -> Result<()> {
-    match e {
-        Expr::Num(_, Unit::Scalar) => Err(Diagnostic::new("expected a length, found a ratio")),
-        Expr::List(points) => points.iter().try_for_each(check_length),
-        _ => Ok(()),
-    }
-}
-
 pub(super) fn dimension(e: &Expr, name: &str) -> Result<f64> {
-    check_length(e)?;
+    check_plate_length(e)?;
     let n = e.mm()?;
     if n < 0.001 {
         return Err(Diagnostic::new(format!("{name} must be at least 0.001 mm")));
@@ -64,7 +56,7 @@ impl Plate {
                     dimension(&a.pos[1], "height")?,
                 ) * 0.5;
                 if let Some(r) = a.opt("corner") {
-                    check_length(r)?;
+                    check_plate_length(r)?;
                 }
                 let r = a.length("corner", 0.)?;
                 if r != 0. && (r < 0.001 || 2. * r >= 2. * half.x.min(half.y) - CLEARANCE) {
@@ -106,7 +98,7 @@ impl Plate {
         }
         let radius = dimension(a.get("d")?, "hole diameter")? * 0.5;
         let at = a.get("at")?;
-        check_length(at)?;
+        check_plate_length(at)?;
         for p in profile::locations(at)? {
             if self.holes.len() >= 64 {
                 return Err(Diagnostic::new("at most 64 holes per part"));

@@ -100,6 +100,11 @@ fn invalid_values_do_not_silently_change_the_design() {
     reject(&PAD.replace("24 mm", "24 mm / 0"), "division by zero");
     reject(&PAD.replace("rect(width", "rect(width / 2 mm"), "ratio");
     reject(
+        &PAD.replace("width = 24 mm", "width: length = 24 mm / 1 mm"),
+        "ratio",
+    );
+    reject(&PAD.replace("12..50", "(12 mm / 1 mm)..50"), "ratio");
+    reject(
         &PAD.replace(
             "param width = 24 mm in 12..50 mm",
             "param width: ratio = 24",

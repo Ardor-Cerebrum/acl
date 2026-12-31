@@ -144,15 +144,15 @@ For [#12](https://github.com/Ardor-Cerebrum/acl/issues/12), the former standalon
 
 The 51 cases include those defaults, 35 single-parameter range endpoints, two more settings for each jig, two rows of bores, mixed diameters, 64 bores and zero corner radius. All sizes and hole counts matched. Relative volume differences stayed below 10⁻¹². Open Cascade read back one valid solid per STEP with the expected dimensions and volume. Both sets of STL meshes passed the oriented edge and triangle checks. Maximum relative STL volume error fell from 0.0714% to 0.0283%.
 
-The [single sweep](language.md#plates-and-through-holes) costs more for small parts. On macOS arm64 with Rust 1.97.1, median in-memory compile time for the ACL jig rose from 0.003 to 0.272 ms across nine batches of 30 calls. Median CLI times in ms include startup and file I/O over 31 alternating release runs per version after warmup.
+The [single sweep](language.md#plates-and-through-holes) costs more for small parts. On macOS arm64 with Rust 1.97.1, median in-memory compile time for the ACL jig rose from 0.003 to 0.258 ms across nine batches of 30 calls. Median CLI times in ms include startup and file I/O over 31 alternating release runs per version after warmup.
 
 | Jig command with `--strict --json` | e28fb51 | SpringRep |
 | --- | ---: | ---: |
-| `info` | 2.22 | 3.00 |
-| `build` to STEP | 5.94 | 6.99 |
-| `build` to STL | 6.68 | 9.04 |
+| `info` | 1.77 | 2.37 |
+| `build` to STEP | 5.81 | 6.90 |
+| `build` to STL | 5.87 | 7.98 |
 
-The default CLI shrank from 15,002,752 to 14,959,968 bytes. With only `electronics` enabled it shrank from 1,203,520 to 1,008,448 bytes and supports boards only. Mechanical clients now require [`brep`](modules.md). These local timings do not predict assembly or browser performance.
+The default CLI shrank from 15,002,752 to 14,956,800 bytes. With only `electronics` enabled it shrank from 1,203,520 to 1,008,448 bytes and supports boards only. Mechanical clients now require [`brep`](modules.md). These local timings do not predict assembly or browser performance.
 
 ## Supported paths and limits
 
