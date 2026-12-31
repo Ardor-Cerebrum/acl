@@ -7,13 +7,6 @@ use crate::{Warning, WarningCode};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-fn unsupported_check() -> Diagnostic {
-    Diagnostic::new(
-        "an assembly check supports clearance(a, b) >= limit, no_collisions() or a comparison of dimensions",
-    )
-    .code(crate::ErrorCode::UnavailableCapability)
-}
-
 #[derive(Default)]
 pub(super) struct Motion<'a> {
     pub pose: Option<&'a str>,
@@ -827,13 +820,15 @@ impl Mechanism {
         for (line, column, e) in &plan.checks {
             let start = details.diagnostics.len();
             let mut check = || -> Result<Value> {
-                if let Expr::Binary(op, test, limit) = e {
-                    let Expr::Call(k, a) = test.as_ref() else {
-                        return super::compare("comparison", op, test.number()?, limit);
-                    };
-                    if k != "clearance" || op != ">=" {
-                        return Err(unsupported_check());
-                    }
+                if let Expr::Binary(op, value, limit) = e
+                    && !matches!(value.as_ref(), Expr::Call(..))
+                {
+                    super::compare("comparison", op, value.number()?, limit)
+                } else if let Expr::Binary(op, test, limit) = e
+                    && op == ">="
+                    && let Expr::Call(k, a) = test.as_ref()
+                    && k == "clearance"
+                {
                     a.validate(2..=2, &[])?;
                     let (left, right) = (a.pos[0].name()?, a.pos[1].name()?);
                     let get = |id: &str| {
@@ -852,13 +847,9 @@ impl Mechanism {
                         return Err(Diagnostic::new(detail).with_check(result));
                     }
                     Ok(result)
-                } else {
-                    let Expr::Call(k, a) = e else {
-                        return Err(unsupported_check());
-                    };
-                    if k != "no_collisions" {
-                        return Err(unsupported_check());
-                    }
+                } else if let Expr::Call(k, a) = e
+                    && k == "no_collisions"
+                {
                     a.validate(0..=0, &["sweep", "continuous"])?;
                     let continuous = a.flag("continuous")?;
                     let Interferences { pairs, engagements } = collisions(&placed, &threads)?;
@@ -971,6 +962,9 @@ impl Mechanism {
                         json!({"kind":k,"name":"no_collisions()","measured":null,"limit":null,
                         "unit":null,"detail":detail,"samples":samples,"thread_engagements":engagements}),
                     )
+                } else {
+                    Err(Diagnostic::new("an assembly check supports clearance(a, b) >= limit, no_collisions() or a comparison of dimensions")
+                        .code(crate::ErrorCode::UnavailableCapability))
                 }
             };
             let result = check().map_err(|mut err| {

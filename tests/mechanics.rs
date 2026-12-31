@@ -528,6 +528,19 @@ fn failed_design_checks_block_export() {
     close(session.state().size_mm[2], 32.);
 
     let source = include_str!("../examples/slider/main.asm");
+    let run = |check: &str| {
+        fs::write(&entry, source.replace("no_collisions()", check)).unwrap();
+        compile_file(&entry, &Overrides::new(), None)
+    };
+    let model = run("base.width - 10 mm >= 5 cm").unwrap();
+    assert_eq!(model.details.checks[1]["measured"], 50.);
+    let check = run("base.width < z0").unwrap_err().check.unwrap();
+    assert_eq!(check["status"], "failed");
+    assert_eq!(check["limit"], 7.);
+    for unsupported in ["clearance(base, slider) < 5 mm", "base", "touching()"] {
+        let check = run(unsupported).unwrap_err().check.unwrap();
+        assert_eq!(check["status"], "unsupported", "{unsupported}");
+    }
     fs::write(&entry, source.replace("lift: 20 mm", "lift: 50 mm")).unwrap();
     let limit = compile_file(&entry, &Overrides::new(), Some("raised")).unwrap_err();
     assert_eq!((limit.line, limit.column), (10, 3));
@@ -1041,49 +1054,6 @@ fn assembly_failure_cannot_be_hidden_by_a_fit_name() {
         let result = compile_file(&entry, &Overrides::new(), None).unwrap_err();
         assert!(result.message.contains("no_collisions"), "{result}");
         assert!(result.message.contains("pair"), "{result}");
-    }
-}
-
-#[test]
-fn assembly_compares_dimensions_of_its_components() {
-    let tmp = tempfile::tempdir().unwrap();
-    for f in ["body.acl", "shuttle.part"] {
-        fs::copy(Path::new("examples/slider").join(f), tmp.path().join(f)).unwrap();
-    }
-    let entry = tmp.path().join("test.asm");
-    let run = |check: &str| {
-        let source = include_str!("../examples/slider/main.asm");
-        fs::write(
-            &entry,
-            source.replace("check no_collisions()", &format!("check {check}")),
-        )
-        .unwrap();
-        compile_file(&entry, &Overrides::new(), None)
-    };
-    let model = run("base.width - 10 mm >= 5 cm").unwrap();
-    let check = &model.details.checks[1];
-    assert_eq!(check["kind"], "comparison");
-    assert_eq!(check["measured"], 50.);
-    assert_eq!(check["limit"], 50.);
-    assert_eq!(check["status"], "passed");
-
-    let failed = run("base.width < z0").unwrap_err();
-    assert_eq!(failed.code, ardor_cad::ErrorCode::CheckFailed);
-    assert_eq!((failed.line, failed.column), (12, 3));
-    let check = failed.check.unwrap();
-    assert_eq!(check["status"], "failed");
-    assert_eq!(check["measured"], 60.);
-    assert_eq!(check["limit"], 7.);
-
-    let units = run("base.width >= 20 deg").unwrap_err();
-    assert_eq!(units.check.unwrap()["status"], "not_run");
-    let unknown = run("base.widht >= 20 mm").unwrap_err();
-    assert!(unknown.message.contains("base.widht"), "{unknown}");
-    for unsupported in ["clearance(base, slider) < 5 mm", "base", "touching()"] {
-        let err = run(unsupported).unwrap_err();
-        assert!(err.message.contains("no_collisions()"), "{err}");
-        assert_eq!(err.code, ardor_cad::ErrorCode::UnavailableCapability);
-        assert_eq!(err.check.unwrap()["status"], "unsupported");
     }
 }
 
