@@ -321,6 +321,33 @@ fn failed_face_selection_reports_live_choices_and_blocks_export() {
 
 #[cfg(feature = "brep")]
 #[test]
+fn unknown_arguments_list_the_accepted_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("label.acl");
+    let source = r#"acl 1 part "Label" {
+        sketch plan on xy { outline = rect(60 mm, 20 mm) }
+        body = extrude(plan, 4 mm)
+        sketch label on body.top { word = text("ACL", height: 8 mm, center: [0, 0]) }
+        mark = cut(label, depth: 1 mm)
+    }"#;
+    fs::write(&input, source).unwrap();
+    let err = json(acl().arg("check").arg(&input)).unwrap_err();
+    assert_eq!(err["code"], "invalid_selection");
+    assert_eq!(err["line"], 4);
+    assert_eq!(
+        err["choices"],
+        serde_json::json!(["font", "height", "at", "align"])
+    );
+    fs::write(
+        &input,
+        source.replace("center: [0, 0]", "at: [0, -4 mm], align: center"),
+    )
+    .unwrap();
+    json(acl().arg("check").arg(&input)).unwrap();
+}
+
+#[cfg(feature = "brep")]
+#[test]
 fn diagnostic_uses_the_actual_import_filename_including_line_one() {
     let dir = tempfile::tempdir().unwrap();
     for name in ["main.asm", "body.acl"] {
