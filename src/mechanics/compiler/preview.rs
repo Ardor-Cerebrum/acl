@@ -1,0 +1,249 @@
+//! Offline, orthographic views of a checked design. Retain the scene only on request.
+use super::{
+    Body, Result,
+    scene::{Assets, Face, Mesh, Scene, Transform},
+};
+use crate::{Design, Diagnostic, Overrides, document, session::Snapshot};
+use std::{path::Path, sync::Arc};
+
+const WIDTH: usize = 1024;
+const HEIGHT: usize = 768;
+const W: usize = WIDTH * 2;
+const H: usize = HEIGHT * 2;
+type Point = [f64; 3];
+type Color = [u8; 3];
+
+pub enum Preview {
+    Assembly(Scene),
+    Part(Mesh),
+}
+
+impl Preview {
+    /// Return the report source and display mesh from one evaluation, before encoding.
+    pub fn open(path: &Path, settings: &Overrides, pose: Option<&str>) -> Result<(Design, Self)> {
+        Snapshot::open(path, settings)?.evaluate(pose, |mut input| {
+            if input.header.assembly {
+                let d = super::load(&mut input, None)?;
+                let assets =
+                    Assets::build(d.mechanism.as_ref().expect("assembly has a mechanism"))?;
+                let scene = Scene::placed(Arc::new(assets), &d.geometry, &d.details);
+                let model = super::model(d, input.header)?;
+                return Ok((Design::Mechanics(Box::new(model)), Self::Assembly(scene)));
+            }
+            let design = document::evaluate(input)?;
+            let mesh = match &design {
+                Design::Mechanics(model) => part_mesh(model)?,
+                #[cfg(feature = "electronics")]
+                Design::Board(board) => part_mesh(&board.mechanical_model()?)?,
+            };
+            Ok((design, Self::Part(mesh)))
+        })
+    }
+
+    pub fn metadata(pose: Option<&str>) -> serde_json::Value {
+        serde_json::json!({"camera":"isometric","from":[1,-1,1],"up":[0,0,1],
+            "units":"mm", "pose":pose,"width_px":WIDTH,"height_px":HEIGHT})
+    }
+
+    pub fn png(&self) -> Result<Vec<u8>> {
+        match self {
+            Self::Assembly(scene) => scene.preview_png(),
+            Self::Part(mesh) => render(&[(mesh, IDENTITY)]),
+        }
+    }
+}
+
+const IDENTITY: Transform = [
+    [1., 0., 0., 0.],
+    [0., 1., 0., 0.],
+    [0., 0., 1., 0.],
+    [0., 0., 0., 1.],
+];
+
+impl Scene {
+    /// Draw what's in this snapshot, including nested and reflected placements.
+    pub fn preview_png(&self) -> Result<Vec<u8>> {
+        let mut parts = Vec::with_capacity(self.assets.instances.len());
+        for path in self.assets.instances.keys() {
+            let (Some(mesh), Some(&matrix)) = (self.mesh(path), self.transforms.get(path)) else {
+                return Err(Diagnostic::export(format!("missing scene data for {path}")));
+            };
+            parts.push((mesh, matrix));
+        }
+        render(&parts)
+    }
+}
+
+fn part_mesh(model: &crate::Model) -> Result<Mesh> {
+    let mut mesh = Mesh {
+        color: model.details.metadata["color"].as_str().map(str::to_owned),
+        sampled: model.solid.is_sampled(),
+        ..Mesh::default()
+    };
+    match &model.solid {
+        Body::Brep(body) => {
+            body.geometry
+                .populate(&mut mesh, &body.face_colors, &Default::default())?
+        }
+        Body::Prism(solid) => {
+            let (vertices, faces) = crate::mesh::triangulate(solid).map_err(Diagnostic::export)?;
+            mesh.faces.push(Face {
+                features: vec![],
+                color: None,
+                normals: vec![],
+                positions_mm: vertices.into_iter().map(|p| p.map(|v| v as f32)).collect(),
+                triangles: faces.into_iter().map(|t| t.map(|v| v as u32)).collect(),
+            });
+        }
+    }
+    Ok(mesh)
+}
+
+// Camera at (+X, -Y, +Z). Screen Y points down and nearer depths are larger.
+fn project(m: &Transform, p: [f32; 3]) -> Point {
+    let [x, y, z] = std::array::from_fn(|i| {
+        let [a, b, c, d] = m[i];
+        a * p[0] as f64 + b * p[1] as f64 + c * p[2] as f64 + d
+    });
+    [
+        (x + y) / 2f64.sqrt(),
+        (x - y - 2. * z) / 6f64.sqrt(),
+        (x - y + z) / 3f64.sqrt(),
+    ]
+}
+
+fn color(hex: &str) -> Option<Color> {
+    let rgb = hex.strip_prefix('#')?;
+    if rgb.len() != 6 {
+        return None;
+    }
+    let [_, r, g, b] = u32::from_str_radix(rgb, 16).ok()?.to_be_bytes();
+    Some([r, g, b])
+}
+
+fn render(parts: &[(&Mesh, Transform)]) -> Result<Vec<u8>> {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for (mesh, matrix) in parts {
+        for &p in mesh.faces.iter().flat_map(|f| &f.positions_mm) {
+            let q = project(matrix, p);
+            if !q.iter().all(|v| v.is_finite()) {
+                return Err(Diagnostic::export("non-finite preview vertex"));
+            }
+            for i in 0..3 {
+                lo[i] = lo[i].min(q[i]);
+                hi[i] = hi[i].max(q[i]);
+            }
+        }
+    }
+    let scale = 0.88 * (W as f64 / (hi[0] - lo[0])).min(H as f64 / (hi[1] - lo[1]));
+    if !scale.is_finite() || scale <= 0. {
+        return Err(Diagnostic::export("empty preview bounds"));
+    }
+    let mut image = Raster {
+        depth: vec![f32::NEG_INFINITY; W * H],
+        pixels: vec![[246, 248, 251]; W * H],
+    };
+    let palette = [
+        [119, 169, 202],
+        [178, 190, 207],
+        [80, 170, 151],
+        [219, 169, 93],
+    ];
+    for (index, (mesh, matrix)) in parts.iter().enumerate() {
+        let base = mesh
+            .color
+            .as_deref()
+            .and_then(color)
+            .unwrap_or(palette[index % palette.len()]);
+        for face in &mesh.faces {
+            let tint = face.color.as_deref().and_then(color).unwrap_or(base);
+            let vertices: Vec<Point> = face
+                .positions_mm
+                .iter()
+                .map(|&p| {
+                    let q = project(matrix, p);
+                    std::array::from_fn(|i| {
+                        (q[i] - (lo[i] + hi[i]) * 0.5) * scale + [WIDTH, HEIGHT, 0][i] as f64
+                    })
+                })
+                .collect();
+            for tri in &face.triangles {
+                let [Some(&a), Some(&b), Some(&c)] = tri.map(|i| vertices.get(i as usize)) else {
+                    return Err(Diagnostic::export("invalid preview triangle"));
+                };
+                image.triangle(a, b, c, tint);
+            }
+        }
+    }
+    image.encode()
+}
+
+struct Raster {
+    pixels: Vec<Color>,
+    depth: Vec<f32>,
+}
+
+impl Raster {
+    fn triangle(&mut self, a: Point, b: Point, c: Point, base: Color) {
+        let [u, v] = [b, c].map(|p| [p[0] - a[0], p[1] - a[1], p[2] - a[2]]);
+        let det = u[0] * v[1] - u[1] * v[0];
+        if det.abs() < 1e-10 {
+            return;
+        }
+        // The depth plane gives the same lighting for either winding.
+        let dx = (u[2] * v[1] - u[1] * v[2]) / det;
+        let dy = (u[0] * v[2] - u[2] * v[0]) / det;
+        let light = (0.35 * dx + 0.75 * dy + 0.55) / (dx * dx + dy * dy + 1.).sqrt();
+        let shade = 0.68 + 0.48 * light;
+        let rgb = base.map(|channel| (channel as f64 * shade) as u8);
+        let bounds = |i: usize, max: usize| {
+            let start = a[i].min(b[i]).min(c[i]) as usize;
+            let end = a[i].max(b[i]).max(c[i]).ceil() as usize;
+            start..end.min(max)
+        };
+        for y in bounds(1, H) {
+            let py = y as f64 + 0.5 - a[1];
+            for x in bounds(0, W) {
+                let px = x as f64 + 0.5 - a[0];
+                let s = (px * v[1] - py * v[0]) / det;
+                let t = (py * u[0] - px * u[1]) / det;
+                if s < -1e-9 || t < -1e-9 || s + t > 1.000000001 {
+                    continue;
+                }
+                let z = (a[2] + dx * px + dy * py) as f32;
+                let i = y * W + x;
+                if z > self.depth[i] {
+                    self.depth[i] = z;
+                    self.pixels[i] = rgb;
+                }
+            }
+        }
+    }
+
+    fn encode(self) -> Result<Vec<u8>> {
+        if !self.depth.iter().any(|d| d.is_finite()) {
+            return Err(Diagnostic::export("no visible preview triangles"));
+        }
+        let mut data = Vec::with_capacity(WIDTH * HEIGHT * 3);
+        for y in (0..H).step_by(2) {
+            for x in (0..W).step_by(2) {
+                let i = y * W + x;
+                let mut sum = [0u16; 3];
+                for j in [i, i + 1, i + W, i + W + 1] {
+                    for (total, value) in sum.iter_mut().zip(self.pixels[j]) {
+                        *total += u16::from(value);
+                    }
+                }
+                data.extend(sum.map(|value| (value / 4) as u8));
+            }
+        }
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, WIDTH as u32, HEIGHT as u32);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().map_err(Diagnostic::export)?;
+        writer.write_image_data(&data).map_err(Diagnostic::export)?;
+        writer.finish().map_err(Diagnostic::export)?;
+        Ok(out)
+    }
+}

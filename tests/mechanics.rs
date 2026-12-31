@@ -107,7 +107,12 @@ fn assembly_uses_dimensions_and_rechecks_named_poses() {
     assert_eq!(state.size_mm, raised.solid.size_mm());
     assert_eq!(state.solids, 2);
     assert_eq!(state.details.pose.as_deref(), Some("raised"));
-    assert_eq!(state.details.checks, raised.details.checks);
+    let mut expected = raised.details.checks.clone();
+    for check in &mut expected {
+        assert_eq!(check["file"], "main.asm");
+        check["file"] = "main.asm.txt".into();
+    }
+    assert_eq!(state.details.checks, expected);
     assert_eq!(state.details.dependencies, raised.details.dependencies);
     assert_eq!(session.step().unwrap(), raised.step().unwrap());
     assert_eq!(session.stl().unwrap(), raised.stl().unwrap());
@@ -510,6 +515,11 @@ fn failed_design_checks_block_export() {
     let diagnostic = compile_file(&entry, &Overrides::new(), None).unwrap_err();
     assert!(diagnostic.message.contains("clearance"), "{diagnostic}");
     assert_eq!(diagnostic.code, ardor_cad::ErrorCode::CheckFailed);
+    let check = diagnostic.check.as_ref().unwrap();
+    assert_eq!(check["status"], "failed");
+    assert_eq!(check["measured"], 1.);
+    assert_eq!(check["limit"], 2.);
+    assert_eq!(check["unit"], "mm");
     compile_file(&entry, &Overrides::new(), Some("raised")).unwrap();
     let mut session = AssemblySession::open(&entry, &Overrides::new(), Some("raised")).unwrap();
     let err = session.set_pose(None).unwrap_err();
@@ -608,6 +618,7 @@ fn sampled_mesh_is_shared_across_reflections_and_kept_out_of_solid_checks() {
     fs::write(&entry, pair.replace('}', "check no_collisions() }")).unwrap();
     let err = compile_file(&entry, &Overrides::new(), None).unwrap_err();
     assert!(err.message.contains("sampled"), "{err}");
+    assert_eq!(err.check.unwrap()["status"], "unsupported");
 }
 
 #[test]

@@ -830,7 +830,7 @@ impl Part {
         Ok(selected)
     }
 
-    pub(in crate::mechanics::compiler) fn check(&self, e: &Expr, d: &mut Details) -> Result<()> {
+    pub(in crate::mechanics::compiler) fn check(&self, e: &Expr) -> Result<serde_json::Value> {
         let Expr::Binary(op, l, r) = e else {
             return Err(Diagnostic::new("expected a numeric design check"));
         };
@@ -854,12 +854,14 @@ impl Part {
             ">=" => a >= b,
             _ => return Err(Diagnostic::new("unknown comparison")),
         };
+        let mut check = serde_json::json!({"kind":kind,"measured":a,"limit":b,
+            "unit":format!("{u:?}"),"name":op,"symbol":u.symbol()});
         if !passed {
-            return Err(Diagnostic::new(format!(
-                "design check failed: {a} {op} {b}"
-            )));
+            check["status"] = "failed".into();
+            return Err(
+                Diagnostic::new(format!("design check failed: {a} {op} {b}")).with_check(check),
+            );
         }
-        d.checks.push(serde_json::json!({"kind":kind,"passed":true,"measured":a,"limit":b,"unit":format!("{u:?}"),"name":op}));
-        Ok(())
+        Ok(check)
     }
 }

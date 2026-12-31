@@ -80,29 +80,35 @@ impl Design {
             color: self.details.metadata["color"].as_str().map(str::to_owned),
             material: self.material.clone(),
             sampled: self.geometry.sampled(),
-            features: BTreeMap::new(),
-            faces: vec![],
-            edges: vec![],
+            ..Mesh::default()
         };
+        self.geometry
+            .populate(&mut mesh, &self.face_colors, &self.features)?;
+        Ok(mesh)
+    }
+}
+
+impl Geometry {
+    pub(in crate::mechanics::compiler) fn populate(
+        &self,
+        mesh: &mut Mesh,
+        colors: &FaceColors,
+        features: &BTreeMap<String, (usize, usize)>,
+    ) -> Result<()> {
         if mesh.sampled {
-            mesh.faces = self
-                .geometry
-                .samples
-                .iter()
-                .map(Sample::scene_face)
-                .collect();
-            return Ok(mesh);
+            mesh.faces = self.samples.iter().map(Sample::scene_face).collect();
+            return Ok(());
         }
-        let display = springrep::mesh::display::display(&self.geometry.body)?;
+        let display = springrep::mesh::display::display(&self.body)?;
         mesh.faces.reserve(display.faces.len());
         for (id, face) in display.ids.into_iter().zip(display.faces) {
             let mut names = Vec::new();
-            for name in &self.geometry.body.face(id).names {
-                if let Some(&(line, column)) = self.features.get(&name.feature) {
+            for name in &self.body.face(id).names {
+                if let Some(&(line, column)) = features.get(&name.feature) {
                     mesh.features
                         .entry(name.feature.clone())
                         .or_insert_with(|| Source {
-                            file: self.file.clone(),
+                            file: mesh.file.clone(),
                             line,
                             column,
                         });
@@ -112,7 +118,7 @@ impl Design {
             names.dedup();
             mesh.faces.push(Face {
                 features: names,
-                color: self.face_colors.get(&id).cloned(),
+                color: colors.get(&id).cloned(),
                 positions_mm: face.positions,
                 normals: face.normals,
                 triangles: face.triangles,
@@ -132,6 +138,6 @@ impl Design {
                 split,
             })
             .collect();
-        Ok(mesh)
+        Ok(())
     }
 }

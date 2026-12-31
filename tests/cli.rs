@@ -56,6 +56,11 @@ fn info_is_machine_readable() {
     let report = json(acl().args(["info", "examples/jig.acl", "--set", "pitch=24"])).unwrap();
     assert_eq!(report["size_mm"][0], 38.);
     assert_eq!(report["holes"], 2);
+    let status = &report["verification"];
+    assert_eq!(status["geometry"], "passed");
+    assert_eq!(status["no_collisions"], "not_run");
+    assert_eq!(status["strength"], "unsupported");
+    assert_eq!(status["thermal"], "unsupported");
 }
 
 #[test]
@@ -115,6 +120,8 @@ fn check_reports_errors_on_stderr() {
     assert_eq!(err["line"], 4);
     assert_eq!(err["file"], "examples/washer.part");
     if !cfg!(feature = "brep") {
+        let err = json(acl().args(["preview", "examples/jig.acl", "-o", "jig.png"])).unwrap_err();
+        assert_eq!(err["code"], "unavailable_capability");
         let err = json(acl().args(["check", "examples/slider/main.asm"])).unwrap_err();
         assert_eq!(err["code"], "unavailable_capability");
         assert_eq!(err["choices"], serde_json::json!(["part"]));
@@ -221,9 +228,74 @@ fn strict_mode_exports_a_checked_assembly_pose() {
     .unwrap();
     assert_eq!(report["module"], "mechanics");
     assert_eq!(report["details"]["pose"], "raised");
+    assert_eq!(report["verification"]["no_collisions"], "passed");
+    let gap = &report["details"]["checks"][0];
+    assert_eq!(gap["status"], "passed");
+    assert_eq!(gap["file"], "main.asm");
+    assert_eq!(gap["line"], 11);
+    assert_eq!(gap["measured"], 21.);
     assert_eq!(report["solids"], 2);
     assert_eq!(report["size_mm"][2], 32.);
     assert!(out.exists());
+}
+
+#[cfg(feature = "brep")]
+#[test]
+fn offline_preview_renders_the_checked_pose_and_rejects_a_failed_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let render = |file: &str, args: &[&str]| {
+        let out = dir.path().join("view.png");
+        let report = json(
+            acl()
+                .args(["preview", file, "--strict"])
+                .args(args)
+                .arg("-o")
+                .arg(&out),
+        )
+        .unwrap();
+        let bytes = fs::read(&out).unwrap();
+        fs::remove_file(&out).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(&bytes))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!((frame.width, frame.height), (1024, 768));
+        let (rgb, _) = pixels.as_chunks::<3>();
+        assert!(rgb.iter().any(|pixel| *pixel != rgb[0]));
+        (report, bytes)
+    };
+    let slider = "examples/slider/main.asm";
+    let (raised, image) = render(slider, &["--pose", "raised"]);
+    assert_eq!(raised["preview"]["pose"], "raised");
+    assert_eq!(raised["details"]["checks"][0]["measured"], 21.);
+    assert!(image == render(slider, &["--pose", "raised"]).1);
+    assert!(image != render(slider, &[]).1);
+    assert_eq!(
+        render("examples/jig.acl", &["--set", "pitch=24"]).0["size_mm"][0],
+        38.
+    );
+    #[cfg(feature = "electronics")]
+    assert_eq!(
+        render("examples/xiao/main.asm", &[]).0["verification"]["clearance"],
+        "passed"
+    );
+    let out = dir.path().join("blocked.png");
+    let err = json(
+        acl()
+            .args([
+                "preview",
+                "examples/pcb-fit/main.acl",
+                "--set",
+                "lid_height=3.2",
+                "-o",
+            ])
+            .arg(&out),
+    )
+    .unwrap_err();
+    assert_eq!(err["check"]["status"], "failed");
+    assert_eq!(err["check"]["limit"], 0.5);
+    assert!(!out.exists());
 }
 
 #[cfg(feature = "brep")]
@@ -305,6 +377,11 @@ fn nested_board_errors_identify_the_statement_and_its_importers() {
             .unwrap_err();
         assert!(!dir.path().join("blocked.step").exists());
         assert_eq!(err["code"], code);
+        if code == "electrical" {
+            assert_eq!(err["check"]["kind"], "electrical");
+            assert_eq!(err["check"]["status"], "failed");
+            assert_eq!(err["check"]["instance"], "plug.pcb");
+        }
         assert_eq!(err["file"], "carrier.acl");
         assert_eq!(err["line"], line);
         assert_eq!(err["column"], column);

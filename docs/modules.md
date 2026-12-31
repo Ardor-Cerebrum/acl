@@ -11,6 +11,10 @@ An ACL 1 file starts with a version, an optional module selector and one named d
 
 ## Inspect and export
 
+With `brep`, the `preview_png` operation supports [offline previews](guide.md#preview-a-pose). Call `scene.preview_png()?` on a session snapshot or use `mechanics::Preview::open(path, &settings, pose)?` to get a checked design and a view together. Call `view.png()?` to encode it. Inspect `design.inspect().verification()` for root checks and read individual results in `details.checks`.
+
+When upgrading a Rust client, read `Diagnostic::check` for evidence on rejected checks. `Diagnostic::message` now uses `Box<str>` to keep the error size bounded. Use `.into_string()` if you need an owned `String`. The JSON message remains a string.
+
 For [sculpted parts](language.md#sampled-sculpt) and assemblies containing them, `model.solid.is_sampled()` returns true and `details.metadata.representation` is `"sampled"`. Check `scene.mesh(path).is_some_and(|mesh| mesh.sampled)` to identify each affected instance. A sampled mesh has one indexed surface without analytic face names or selectable edges. Exporting a mixed assembly as STEP returns an error for the whole assembly.
 
 `acl modules --json` and `ardor_cad::MODULES` describe the same build. Each module keeps its 0.1 `name` and `kinds`. Use `inputs` for accepted source headers, `operations` for modelling capabilities, `checks` for available validations and `outputs` for file extensions. An operation can have restrictions on shapes and parameters. The [compatibility results](compatibility.md) cover tested Partdown inputs.
@@ -154,7 +158,17 @@ The [project loader](../src/mechanics/compiler/project.rs) resolves sibling file
 
 PartUp runs only when requested through [cargo xtask compare](../tools/src/compare.rs). The separate [Open Cascade reader](../tools/occt/) checks STEP files independently. Both run outside the compiler.
 
-## Future domains
+## Design principles for new modules
+
+Keep the language useful to an agent working from files and to an editor holding a live session. These principles guide extensions. The [module registry](#inspect-and-export) lists what a particular build actually supports.
+
+1. **Let each module own its representation.** Share expressions, units and diagnostics. A solid, a sampled surface, a circuit and a flat cutting pattern each need different geometry and checks.
+2. **Connect designs through named interfaces.** Expose dimensions, frames and named surfaces with their units and coordinate systems. The [XIAO tray](../examples/xiao/tray.acl) uses the board's connector dimensions and position. Consumers should never depend on the producer's internal mesh indices.
+3. **Separate placement from shape.** Share meshes across rigid poses. When the shape changes, invalidate the affected geometry and its checks. Today's scene API sends a full scene for geometry changes. A future deformable surface would need geometry updates even when its attachment frames stay fixed.
+4. **Make manufacturing outputs module-specific.** Keep evaluation independent of encoding. A board can supply a KiCad layout and a mechanical envelope. A future textile module could supply cutting patterns and seam allowances from the same design.
+5. **Make capabilities and evidence discoverable.** Expose operations, checks and outputs through the CLI and Rust API. Report what ran, what failed and what remains unverified. A successful clearance check says nothing about load capacity.
+
+## Adding a domain
 
 Implement `Module` in the library with a static descriptor, a guide and a compiler. Register the domain in `MODULES` and wire its typed `Design` variant into evaluation, inspection and export. The CLI discovers linked modules and their guides through the registry. Exercise each advertised output on the guide example with the feature enabled and check the diagnostic with it disabled.
 

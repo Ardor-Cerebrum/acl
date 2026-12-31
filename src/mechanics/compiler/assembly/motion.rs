@@ -87,7 +87,11 @@ impl Path<'_> {
                         {
                             return Err(Diagnostic::new(format!(
                                 "no_collisions failed at path t={mid:.9}: ({a}, {b})"
-                            )));
+                            ))
+                            .with_check(
+                                serde_json::json!({"kind":"no_collisions","status":"failed",
+                                    "path_fraction":mid,"pairs":[format!("({a}, {b})")]}),
+                            ));
                         }
                         uncertain = Some((a, b));
                     }

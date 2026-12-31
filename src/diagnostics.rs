@@ -28,9 +28,12 @@ pub struct Diagnostic {
     pub import_chain: Vec<PathBuf>,
     pub line: usize,
     pub column: usize,
-    pub message: String,
+    pub message: Box<str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
+    /// Evidence for the check that stopped evaluation. The location is on this diagnostic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<Box<serde_json::Value>>,
 }
 
 impl Diagnostic {
@@ -45,8 +48,9 @@ impl Diagnostic {
             import_chain: Vec::new(),
             line: 1,
             column: 1,
-            message: message.to_string(),
+            message: message.to_string().into_boxed_str(),
             choices: Vec::new(),
+            check: None,
         }
     }
 
@@ -78,6 +82,12 @@ impl Diagnostic {
     pub(crate) fn choices(mut self, names: impl IntoIterator<Item = impl ToString>) -> Self {
         self.choices = names.into_iter().take(32).map(|n| n.to_string()).collect();
         self.code(ErrorCode::InvalidSelection)
+    }
+
+    #[cfg(any(feature = "brep", feature = "electronics"))]
+    pub(crate) fn with_check(mut self, evidence: serde_json::Value) -> Self {
+        self.check = Some(Box::new(evidence));
+        self
     }
 }
 

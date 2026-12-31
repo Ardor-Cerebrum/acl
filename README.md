@@ -1,8 +1,10 @@
 # ACL · Ardor CAD Language
 
-Describe parts, assemblies and two-layer circuit boards in text. ACL checks dimensions, clearances and electrical connections, then exports STEP, STL or KiCad files. It runs locally as a standalone CLI or a Rust library.
+ACL is a parametric CAD language designed first for AI agents. An agent can discover the available operations, edit a design in text, read a failed check with its source location and verify the correction without opening an editor.
 
-In the [XIAO example](docs/electronics.md#move-the-usb-c-port-and-its-opening), moving the module updates both the traces on the board and the USB-C opening in the enclosure.
+Use the standalone CLI or Rust library to model parts, assemblies and two-layer circuit boards. ACL checks dimensions, clearances and electrical connections and exports STEP, STL or KiCad files.
+
+Follow the [agent walkthrough](docs/guide.md#fix-a-clearance-failure) to find a lid that sits too low, correct the gap and preview the assembly offline. In the [XIAO example](docs/electronics.md#move-the-usb-c-port-and-its-opening), moving the module updates both the traces and the enclosure opening.
 
 ## Try ACL
 
@@ -59,6 +61,7 @@ Use stable Rust and Cargo at the repository root. The first build fetches the pa
 ```sh
 cargo build --release --locked
 ./target/release/acl check examples/jig.acl --strict
+./target/release/acl preview examples/slider/main.asm --pose raised --strict --json -o raised.png
 ./target/release/acl build examples/washer.part -o washer.stl
 ```
 

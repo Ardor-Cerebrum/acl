@@ -23,6 +23,24 @@ pub(crate) enum Unit {
     LengthPerAngle,
 }
 impl Unit {
+    #[cfg(feature = "brep")]
+    pub(crate) fn symbol(self) -> &'static str {
+        match self {
+            Self::Scalar | Self::Bare => "1",
+            Self::Length => "mm",
+            Self::Area => "mm²",
+            Self::Angle => "deg",
+            Self::Mass => "g",
+            Self::Voltage => "V",
+            Self::Density => "g/mm³",
+            Self::Pressure => "MPa",
+            Self::Torque => "Nm",
+            Self::Speed => "deg/s",
+            Self::AnglePerLength => "deg/mm",
+            Self::LengthPerAngle => "mm/deg",
+        }
+    }
+
     fn read(word: &str) -> Option<(Self, f64)> {
         use Unit::*;
         Some(match word {

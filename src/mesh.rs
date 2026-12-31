@@ -66,6 +66,11 @@ pub(crate) fn write_mesh(vertices: &[Vertex], faces: &[[usize; 3]]) -> Result<Ve
 }
 
 pub(crate) fn encode(solid: &Solid) -> Result<Vec<u8>, String> {
+    let (vertices, faces) = triangulate(solid)?;
+    write_mesh(&vertices, &faces)
+}
+
+pub(crate) fn triangulate(solid: &Solid) -> Result<(Vec<Vertex>, Vec<[usize; 3]>), String> {
     let rings: Vec<_> = solid.contours().iter().map(|r| ring(r)).collect();
     let outer = &rings[0];
     // A hole close to a curved edge may fit the analytic solid but cross
@@ -116,7 +121,7 @@ pub(crate) fn encode(solid: &Solid) -> Result<Vec<u8>, String> {
             faces.push([a, b + n, a + n]);
         }
     }
-    write_mesh(&vertices, &faces)
+    Ok((vertices, faces))
 }
 
 /// STL stores coordinates in binary32. A tiny edge of a curved patch can

@@ -530,6 +530,7 @@ fn skin_uses_grid_order_and_normal_thickness() {
     let m = part(&checked);
     assert!((m.solid.volume_mm3() - 3. * (arc + slope.atan())).abs() < 0.003);
     assert_eq!(m.details.checks[0]["kind"], "thickness");
+    assert_eq!(m.details.checks[0]["symbol"], "mm");
     invalid(&checked.replace("0.99", "1.01"));
     invalid(&format!("face={}", parabola.replace("thick:1", "thick:15")));
 }
@@ -589,7 +590,7 @@ fn named_pose_drives_a_nested_joint_and_leaves_other_instances_alone() {
     .unwrap();
     let child = r#"partdown 3 assembly "Lift" {
         use unit=part("unit.part")
-        joint rise=prismatic(world,unit.base,same_way:true,limit:0..8 mm)
+        joint rise=prismatic(world,unit.base,same_way:true,limit:-1..8 mm)
         use stop=part("unit.part")
         frame seat=place(origin:[0,0,-3],z:[0,0,1])
         joint anchor=fixed(seat,stop.base,same_way:true)
@@ -615,6 +616,7 @@ fn named_pose_drives_a_nested_joint_and_leaves_other_instances_alone() {
     assert_eq!(m.details.checks[0]["measured"], 1.);
     assert_eq!(m.details.checks[1]["measured"], 7.);
     assert_eq!(m.details.metadata["joints"][0]["name"], "mount");
+    assert_eq!(m.details.checks[1]["file"], "lift.asm");
     let mut session = AssemblySession::open(&path, &Overrides::new(), Some("high")).unwrap();
     let rejected = Overrides::from([("right.rise".into(), 3.), ("left.rise".into(), 9.)]);
     let err = session.set_joints(&rejected).unwrap_err();
@@ -643,6 +645,14 @@ fn named_pose_drives_a_nested_joint_and_leaves_other_instances_alone() {
     assert_eq!(state.details.checks[1]["measured"], 7.);
     session.set_pose(Some("high")).unwrap();
     assert_eq!(session.state().details.checks, m.details.checks);
+    let design = ardor_cad::Design::Mechanics(Box::new(m));
+    assert_eq!(design.inspect().verification()["clearance"], "not_run");
+    for side in ["left", "right"] {
+        let drive = Overrides::from([(format!("{side}.rise"), -0.5)]);
+        let err = session.set_joints(&drive).unwrap_err();
+        assert_eq!(err.check.as_ref().unwrap()["instance"], side);
+        assert_eq!(err.file, Some(dir.path().join("lift.asm")));
+    }
     close(session.state().size_mm[2], 11.);
     for id in ["right.missing", "lost.rise", "mount"] {
         assert!(
