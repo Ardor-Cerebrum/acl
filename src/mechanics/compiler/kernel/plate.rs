@@ -1,7 +1,7 @@
 //! Put disjoint through holes in the extrusion profile. This keeps the
 //! cylindrical walls analytic without a separate boolean cut per bore.
-use super::super::check_plate_length;
-use super::{Args, Diagnostic, Expr, Geometry, Result, Sketch, Transform, Vec2, profile};
+use super::super::{check_plate_length, syntax::plate_face};
+use super::{Args, Diagnostic, Expr, Geometry, Result, Sketch, Transform, Vec2, axes, profile};
 use springrep::{
     profile::{NamedSegment, Profile},
     sweep,
@@ -93,13 +93,18 @@ impl Plate {
         let Some((base, sketch, _)) = &mut self.extrusion else {
             return Err(Diagnostic::new("extrude before drilling"));
         };
-        if a.pos[0].name()?.strip_suffix(".top") != Some(base.as_str()) {
-            return Err(Diagnostic::new(format!("expected '{base}' top face")));
-        }
+        let (_, face) = plate_face(a.pos[0].name()?)
+            .filter(|(name, _)| *name == base.as_str())
+            .ok_or_else(|| Diagnostic::new(format!("expected '{base}' top or bottom face")))?;
+        let plane = axes(face, 0.)?;
         let radius = dimension(a.get("d")?, "hole diameter")? * 0.5;
         let at = a.get("at")?;
         check_plate_length(at)?;
         for p in profile::locations(at)? {
+            // Both bores and walls use the sketch axes. In particular,
+            // positive Y on the bottom face is negative Y in the sketch.
+            let local = sketch.plane.to_local(plane.at(p.x, p.y));
+            let p = Vec2::new(local.x, local.y);
             if self.holes.len() >= 64 {
                 return Err(Diagnostic::new("at most 64 holes per part"));
             }

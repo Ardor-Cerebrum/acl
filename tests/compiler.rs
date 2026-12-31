@@ -228,7 +228,13 @@ fn multiple_rows_of_bores_produce_a_closed_mesh() {
          second = hole(plate.top, at: [[-10,4], [0,4], [10,4]], d: 4 mm)",
     );
     reject(&part.replace("[0,4]", "[0,0]"), "overlap");
+    let reverse = part.replace("second = hole(plate.top", "second = hole(plate.bottom");
+    reject(&reverse, "overlap");
+    reject(&reverse.replace(",4]", ",-0.5]"), "touch");
+    let other_side = reverse.replace(",4]", ",-4]");
+    let from_below = model(&other_side);
     let model = model(&part);
+    assert_eq!(from_below.step().unwrap(), model.step().unwrap());
     assert_eq!(model.solid.drilled_holes(), Some(6));
     let expected = 6. * (44. * 18. - 4. * (4. - PI) - 3. * PI * (2.5 * 2.5 + 2. * 2.));
     near(model.solid.volume_mm3(), expected);

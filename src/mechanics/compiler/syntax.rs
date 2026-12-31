@@ -38,6 +38,16 @@ pub(super) struct Program {
     pub title: String,
     pub body: Vec<Statement>,
 }
+
+// On a positive XY extrusion each cap has both a world and a feature name.
+pub(super) fn plate_face(selector: &str) -> Option<(&str, &str)> {
+    match selector.split_once('.')? {
+        (base, "top" | "xy" | "end") => Some((base, "top")),
+        (base, "bottom" | "start") => Some((base, "bottom")),
+        _ => None,
+    }
+}
+
 impl Program {
     // Fuse only a single centred XY extrusion and its plain through holes.
     // Features that reference an intermediate face need the normal evaluation order.
@@ -85,7 +95,7 @@ impl Program {
                         }
                         "hole"
                             if extruded
-                                && matches!(&a.pos[..],[Expr::Name(n)] if n.ends_with(".top"))
+                                && matches!(&a.pos[..],[Expr::Name(n)] if plate_face(n).is_some())
                                 && a.named.len() == 2
                                 && a.opt("at").is_some()
                                 && a.opt("d").is_some() => {}
