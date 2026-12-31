@@ -229,13 +229,13 @@ impl Raster {
         for y in (0..H).step_by(2) {
             for x in (0..W).step_by(2) {
                 let i = y * W + x;
-                for channel in 0..3 {
-                    let sum: u16 = [i, i + 1, i + W, i + W + 1]
-                        .into_iter()
-                        .map(|j| self.pixels[j][channel] as u16)
-                        .sum();
-                    data.push((sum / 4) as u8);
+                let mut sum = [0u16; 3];
+                for j in [i, i + 1, i + W, i + W + 1] {
+                    for (total, value) in sum.iter_mut().zip(self.pixels[j]) {
+                        *total += u16::from(value);
+                    }
                 }
+                data.extend(sum.map(|value| (value / 4) as u8));
             }
         }
         let mut out = Vec::new();
