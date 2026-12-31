@@ -532,6 +532,9 @@ impl Part {
                 return f.plane();
             }
             if let Some((part, face)) = id.split_once('.') {
+                if let Some(plate) = &self.plate {
+                    return plate.cap(id);
+                }
                 let feature = self.features.get(part).ok_or_else(|| {
                     Diagnostic::new(format!("unknown feature '{part}'"))
                         .choices(self.features.keys())

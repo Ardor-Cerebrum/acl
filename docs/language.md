@@ -142,4 +142,5 @@ The [ACL](../examples/jig.acl), [Partdown 2](../examples/jig-v2.part) and [Partd
 
 - `extrude(plan, height)` grows from Z = 0 towards positive Z. With `both: true` it spans from −height/2 to +height/2.
 - `hole(plate.top, at: points, d: diameter)` accepts a point or list of XY points. On `plate.bottom` the local Y axis is reversed. Every bore must clear the outer contour, including rounded corners, and all earlier bores from either face by more than 0.000001 mm. A simple plate supports up to 64 holes and dimensions from 0.001 to 1,000,000 mm.
+- A frame on either cap, such as `frame seat = place(plate.top)`, preserves the through-hole checks and count. The general feature path handles selections that need intermediate geometry. When the final bore count is unknown, `info --json` reports `holes: null`.
 - STEP keeps planar faces and cylindrical walls. Binary STL uses 32-bit coordinates. The plate mesh limits chord error using the smallest radius and the narrowest wall. If rounding would use up the available precision, request STEP instead. Keep the source for parametric edits.

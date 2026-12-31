@@ -19,7 +19,7 @@ fn stack(parts: Vec<Brep>) -> Result<Brep> {
     }
     Ok(out)
 }
-fn caps(p: Plane, h: f64) -> Result<(Plane, Plane)> {
+pub(super) fn caps(p: Plane, h: f64) -> Result<(Plane, Plane)> {
     // Look at each cap from outside. A reversed vertical face keeps
     // world up, so horizontal coordinates flip. The underside of an
     // XY sketch keeps X, and its local Y points the other way.

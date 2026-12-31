@@ -79,13 +79,12 @@ fn lengths_and_ranges_use_millimetres() {
     assert_eq!(changed.solid.size_mm(), [15., 15., 2.]);
     let expr = PAD.replace("24 mm", "(1 inch + 2 * 1 cm) / 2");
     near(model(&expr).solid.size_mm()[0], 22.7);
-    // A frame requires the general feature path. Neither it nor colour
-    // metadata can change which expressions count as lengths.
-    for extra in ["", "color \"#456782\"", "frame end = place(body.top)"] {
-        let source = PAD.replace(
-            "body = extrude(plan, 4 mm)",
-            &format!("body = extrude(plan, 4 mm) {extra}"),
-        );
+    // An explicit sketch centre takes the general feature path.
+    for source in [
+        PAD.to_owned(),
+        PAD.replace("sketch plan", "color \"#456782\" sketch plan"),
+        PAD.replace("12 mm)", "12 mm, center: [0,0])"),
+    ] {
         let rect = |width: &str| source.replace("rect(width", &format!("rect({width}"));
         for width in ["width + 2", "2 + width", "width + 2 mm"] {
             near(model(&rect(width)).solid.size_mm()[0], 26.);
@@ -242,7 +241,12 @@ fn multiple_rows_of_bores_produce_a_closed_mesh() {
     let reverse = part.replace("second = hole(plate.top", "second = hole(plate.bottom");
     reject(&reverse, "overlap");
     reject(&reverse.replace(",4]", ",-0.5]"), "touch");
-    let other_side = reverse.replace(",4]", ",-4]");
+    let framed = reverse.replace("second =", "frame seat = place(plate.top) second =");
+    reject(&framed.replace(",4]", ",-0.5]"), "touch");
+    let other_side = framed.replace(",4]", ",-4]");
+    let centred = model(&other_side.replace("plan, height)", "plan, height, both: true)"));
+    assert_eq!(centred.solid.drilled_holes(), Some(6));
+    assert_eq!(centred.details.frames["seat"].origin_mm, [0., 0., 3.]);
     let from_below = model(&other_side);
     let model = model(&part);
     assert_eq!(from_below.step().unwrap(), model.step().unwrap());

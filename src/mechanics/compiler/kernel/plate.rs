@@ -1,7 +1,9 @@
 //! Put disjoint through holes in the extrusion profile. This keeps the
 //! cylindrical walls analytic without a separate boolean cut per bore.
 use super::super::{Kind, Program};
-use super::{Args, Diagnostic, Expr, Geometry, Result, Sketch, Transform, Vec2, axes, profile};
+use super::{
+    Args, Diagnostic, Expr, Geometry, Plane, Result, Sketch, Transform, Vec2, features, profile,
+};
 use springrep::{
     profile::{NamedSegment, Profile},
     sweep,
@@ -30,13 +32,24 @@ pub(in super::super) fn can_sweep_plate(program: &Program) -> bool {
     let mut operations = program
         .body
         .iter()
-        .map(|s| &s.kind)
-        .filter(|kind| match kind {
-            Kind::Material(..) | Kind::Param(..) => false,
+        .filter(|s| match &s.kind {
+            Kind::Material(..)
+            | Kind::Param(..)
+            | Kind::Designation(_)
+            | Kind::Mass(_)
+            | Kind::Com(_)
+            | Kind::Bought
+            | Kind::BuyOption
+            | Kind::Route { .. } => false,
             Kind::Let(value) => !plain_value(value),
             Kind::Color(targets, _) => !targets.is_empty(),
+            Kind::Frame(Expr::Call(op, args)) if op == "place" && s.name != "xy" => {
+                !args.pos.is_empty() && !on_cap(args)
+            }
+            Kind::Check(Expr::Binary(_, left, _)) => !plain_value(left),
             _ => true,
-        });
+        })
+        .map(|s| &s.kind);
     let Some(Kind::Sketch(Expr::Name(plane), items)) = operations.next() else {
         return false;
     };
@@ -64,11 +77,15 @@ pub(in super::super) fn can_sweep_plate(program: &Program) -> bool {
             return false;
         };
         op == "hole"
-            && matches!(&args.pos[..], [Expr::Name(n)] if plate_face(n).is_some())
+            && on_cap(args)
             && args.named.len() == 2
             && args.opt("at").is_some_and(plain_value)
             && args.opt("d").is_some()
     })
+}
+
+fn on_cap(args: &Args) -> bool {
+    matches!(&args.pos[..], [Expr::Name(n)] if plate_face(n).is_some())
 }
 
 // On a positive XY extrusion each cap has both a world and a feature name.
@@ -157,14 +174,22 @@ impl Plate {
         self.extrusion = Some((id.into(), sketch, h));
     }
 
-    pub(super) fn drill(&mut self, id: &str, a: &Args) -> Result<()> {
-        let Some((base, sketch, _)) = &mut self.extrusion else {
-            return Err(Diagnostic::new("extrude before drilling"));
+    // End planes are known before the sweep. Use the same outward axes
+    // for a frame and a bore, including the lower face of a centred part.
+    pub(super) fn cap(&self, selector: &str) -> Result<Plane> {
+        let Some((base, sketch, h)) = &self.extrusion else {
+            return Err(Diagnostic::new("extrude before selecting a plate face"));
         };
-        let (_, face) = plate_face(a.pos[0].name()?)
+        let (_, face) = plate_face(selector)
             .filter(|(name, _)| *name == base.as_str())
             .ok_or_else(|| Diagnostic::new(format!("expected '{base}' top or bottom face")))?;
-        let plane = axes(face, 0.)?;
+        let (start, end) = features::caps(sketch.plane, *h)?;
+        Ok(if face == "top" { end } else { start })
+    }
+
+    pub(super) fn drill(&mut self, id: &str, a: &Args) -> Result<()> {
+        let plane = self.cap(a.pos[0].name()?)?;
+        let (_, sketch, _) = self.extrusion.as_mut().expect("cap requires an extrusion");
         let radius = dimension(a.get("d")?, "hole diameter")? * 0.5;
         for p in profile::locations(a.get("at")?)? {
             // Both bores and walls use the sketch axes. In particular,
