@@ -10,6 +10,7 @@ mod paths;
 mod profile;
 mod rim;
 mod scene;
+mod sculpt;
 pub(super) use scene::FaceColors;
 mod sheet;
 mod surface;
@@ -34,6 +35,7 @@ impl From<springrep::Error> for Diagnostic {
 #[derive(Debug, Clone, Default)]
 pub(super) struct Geometry {
     body: Arc<Brep>,
+    samples: Vec<sculpt::Sample>,
     groups: BTreeMap<String, Self>,
     measurements: OnceLock<(Aabb, f64, usize)>,
     threads: Vec<threads::Thread>,
@@ -59,6 +61,17 @@ impl Geometry {
             .into_iter()
             .chain(self.groups.values())
     }
+    pub fn sampled(&self) -> bool {
+        self.bodies().any(|g| !g.samples.is_empty())
+    }
+    fn require_analytic(&self) -> Result<()> {
+        if self.sampled() {
+            return Err(Diagnostic::new(
+                "this check requires analytic solids and cannot test a sampled surface",
+            ));
+        }
+        Ok(())
+    }
     pub fn measure(&self) -> Result<([f64; 3], f64, usize)> {
         let mut b = Aabb::EMPTY;
         let mut n = 0;
@@ -66,11 +79,17 @@ impl Geometry {
         for group in self.bodies() {
             let (bounds, volume, count) = group.measurements.get_or_init(|| {
                 let body = &group.body;
-                (
-                    measure::bbox(body),
-                    measure::volume(body),
-                    body.solid_ids().count(),
-                )
+                let mut bounds = measure::bbox(body);
+                let mut volume = measure::volume(body);
+                let mut count = body.solid_ids().count();
+                for sample in &group.samples {
+                    for p in sample.positions() {
+                        bounds.add(p);
+                    }
+                    count += sample.surface.solids;
+                    volume += sample.surface.volume;
+                }
+                (bounds, volume, count)
             });
             b.union(bounds);
             n += count;
@@ -83,6 +102,11 @@ impl Geometry {
         Ok((size, v, n))
     }
     pub fn step(&self, name: &str) -> Result<String> {
+        if self.sampled() {
+            return Err(Diagnostic::export(
+                "STEP export requires analytic solids. A sampled sculpt is available as STL or scene geometry.",
+            ));
+        }
         if self.groups.is_empty() {
             return step::write(&self.body, name).map_err(Diagnostic::export);
         }
@@ -116,6 +140,21 @@ impl Geometry {
         let mut faces = Vec::new();
         let options = mesh::MeshOptions::new(chord, angle);
         for group in self.bodies() {
+            for sample in &group.samples {
+                if faces.len() + sample.surface.triangles.len() > 3_000_000 {
+                    return Err("excessive tessellation".into());
+                }
+                let base = points.len();
+                points.extend(
+                    sample
+                        .positions()
+                        .map(|p| p.to_array().map(|n| n as f32 as f64)),
+                );
+                faces.extend(sample.faces().map(|f| f.map(|n| base + n)));
+            }
+            if group.body.solid_ids().next().is_none() {
+                continue;
+            }
             let m = mesh::tessellate(&group.body, &options).map_err(|e| e.to_string())?;
             if m.triangles.is_empty() || faces.len() + m.triangles.len() > 3_000_000 {
                 return Err("empty or excessive tessellation".into());
@@ -141,6 +180,12 @@ impl Geometry {
         };
         let mut matrix = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
         matrix[index][index] = -1.;
+        for sample in &mut self.samples {
+            sample.pose = sample.pose.then(&Transform {
+                r: matrix,
+                t: Vec3::ZERO,
+            });
+        }
         Arc::make_mut(&mut self.body).transform_similar(matrix, Vec3::ZERO)?;
         for (_, local) in &mut self.leaves {
             local.r = matrix;
@@ -195,6 +240,13 @@ impl Geometry {
             Arc::new(joined)
         };
         let mut threads = self.threads.clone();
+        let mut samples = Vec::new();
+        for g in self.bodies() {
+            samples.extend(g.samples.iter().cloned().map(|mut s| {
+                s.pose = s.pose.then(&t);
+                s
+            }));
+        }
         if t != Transform::IDENTITY {
             Arc::make_mut(&mut body).transform(&t);
             for thread in &mut threads {
@@ -203,6 +255,7 @@ impl Geometry {
         }
         Self {
             body,
+            samples,
             threads,
             leaves,
             ..Self::default()
@@ -232,6 +285,8 @@ impl Geometry {
         b.center().dist(Vec3::from_array(axis.origin_mm)) + (b.max - b.min).norm() * 0.5
     }
     pub fn clearance(&self, b: &Self) -> Result<f64> {
+        self.require_analytic()?;
+        b.require_analytic()?;
         Ok(match overlap::between(&self.body, &b.body)? {
             overlap::Meeting::Shared(_) | overlap::Meeting::Touching => 0.,
             overlap::Meeting::Apart(d) => d,
@@ -336,6 +391,7 @@ struct Feature {
 }
 #[derive(Default)]
 pub(super) struct Part {
+    sampled: Option<sculpt::Stock>,
     pub frames: BTreeMap<String, Frame>,
     sketches: BTreeMap<String, Sketch>,
     cuts: BTreeMap<String, Brep>,
@@ -512,16 +568,24 @@ impl Part {
         warnings: &mut Vec<Warning>,
     ) -> Result<()> {
         let plane = self.plane(plane)?;
-        let profiles = profile::sketch(items, warnings)?;
+        let profiles = profile::sketch(items, warnings, self.sampled.is_some())?;
         self.sketches.insert(id.into(), Sketch { plane, profiles });
         Ok(())
     }
     fn body(&self) -> Result<&Brep> {
+        if self.sampled.is_some() {
+            return Err(Diagnostic::new(
+                "this operation requires an analytic solid, found a sampled surface",
+            ));
+        }
         self.solid
             .as_ref()
             .ok_or_else(|| Diagnostic::new("operation requires a solid"))
     }
     pub fn finish(self) -> Result<Geometry> {
+        if let Some(s) = self.sampled {
+            return s.finish();
+        }
         Ok(Geometry {
             body: self
                 .solid

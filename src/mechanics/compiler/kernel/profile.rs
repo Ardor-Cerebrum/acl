@@ -591,6 +591,7 @@ pub(super) fn locations(e: &Expr) -> Result<Vec<Vec2>> {
 
 #[derive(Default)]
 struct SketchBuilder {
+    sampled: bool,
     shapes: BTreeMap<String, Region>,
     used: BTreeSet<String>,
 }
@@ -627,15 +628,20 @@ impl SketchBuilder {
         let (k, a) = e.call()?;
         match k {
             "rect" => {
-                a.validate(2..=2, &["center", "corner"])?;
+                a.validate(2..=2, &["center", "corner", "turn"])?;
                 let (width, height) = (a.pos[0].positive()?, a.pos[1].positive()?);
-                let mut r = Region::of(&Profile::rect(center(a)?, width, height))?;
+                let o = center(a)?;
+                let mut r = Region::of(&Profile::rect(o, width, height))?;
                 if let Some(c) = a.opt("corner") {
                     let radii = match c {
                         Expr::List(v) => v.iter().map(Expr::mm).collect::<Result<Vec<_>>>()?,
                         _ => vec![c.mm()?],
                     };
                     round(&mut r, &radii)?
+                }
+                if let Some(angle) = a.opt("turn") {
+                    let angle = angle.angle()?;
+                    r = map(r, |p| turn(p, o, angle), false);
                 }
                 Ok(r)
             }
@@ -690,6 +696,9 @@ impl SketchBuilder {
                 a.validate(2..=2, &[])?;
                 let mut r = self.region(&a.pos[0], w)?;
                 let d = a.pos[1].mm()?;
+                if k == "round" && self.sampled && d > 0. {
+                    return super::sculpt::round_profile(&r, d);
+                }
                 if k == "round" {
                     round(&mut r, &[d])?
                 } else if d != 0. {
@@ -859,6 +868,7 @@ fn ellipse(id: &str, a: &Args, clip: Option<(&str, &Args)>) -> Result<Vec<Profil
 pub(super) fn sketch(
     items: Vec<(String, Expr)>,
     warnings: &mut Vec<Warning>,
+    sampled: bool,
 ) -> Result<Vec<Profile>> {
     if let [(id, Expr::Call(k, a))] = items.as_slice()
         && k == "path"
@@ -880,14 +890,18 @@ pub(super) fn sketch(
                     && k == "ellipse"
                     && let Expr::Call(m, b) = right.as_ref()
                     && m == "rect"
-                    && b.opt("corner").is_none() =>
+                    && b.opt("corner").is_none()
+                    && b.opt("turn").is_none() =>
             {
                 return ellipse(id, a, Some((op, b)));
             }
             _ => {}
         }
     }
-    let mut s = SketchBuilder::default();
+    let mut s = SketchBuilder {
+        sampled,
+        ..SketchBuilder::default()
+    };
     let mut ids = Vec::new();
     for (id, e) in items {
         let mut r = s.region(&e, warnings)?;

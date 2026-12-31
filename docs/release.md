@@ -54,6 +54,8 @@ The Rust packager builds a ZIP in `target/dist`, extracts it, exercises the shel
 | --- | --- | --- |
 | [SpringRep, in-tree fork](../vendor/springrep/UPSTREAM.md) | Optional B-rep geometry, STEP, tessellation | MIT or Apache-2.0 |
 | [base64 0.22.1](https://crates.io/crates/base64/0.22.1) | Optional decoding of binary STL assets stored as text | MIT or Apache-2.0 |
+| [boolmesh 0.2.3](https://crates.io/crates/boolmesh/0.2.3) | Triangle booleans on sampled surfaces ([unmodified source](https://crates.io/api/v1/crates/boolmesh/0.2.3/download)) | MPL-2.0 |
+| [clipper2-rust 2.0.4](https://crates.io/crates/clipper2-rust/2.0.4) | Polygon offsets for rounding sampled profiles | BSL-1.0 |
 | tempfile | Rust tests only | MIT or Apache-2.0 |
 | earcutr | STL cap triangulation | ISC |
 | serde | Serialization | MIT or Apache-2.0 |

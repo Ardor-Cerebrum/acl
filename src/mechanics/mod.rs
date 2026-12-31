@@ -43,6 +43,14 @@ pub enum Body {
 }
 
 impl Body {
+    /// True if any part is represented by a sampled mesh and cannot be exported to STEP.
+    pub fn is_sampled(&self) -> bool {
+        match self {
+            Self::Prism(_) => false,
+            #[cfg(feature = "brep")]
+            Self::Brep(b) => b.is_sampled(),
+        }
+    }
     pub fn size_mm(&self) -> [f64; 3] {
         match self {
             Self::Prism(p) => p.size_mm(),
@@ -86,6 +94,7 @@ const BREP_OPERATIONS: &[&str] = &[
     "loft",
     "split",
     "skin",
+    "sculpt",
     "mirror",
     "flange",
     "unfold",

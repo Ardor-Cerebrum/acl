@@ -2,7 +2,7 @@ use super::super::{
     Design, Details, Expr, Result,
     scene::{Edge, Face, Mesh, Source, Transform},
 };
-use super::{Geometry, Part};
+use super::{Geometry, Part, Vec3, sculpt::Sample};
 use springrep::topo::FaceId;
 use std::collections::BTreeMap;
 
@@ -45,17 +45,61 @@ impl Geometry {
     }
 }
 
+impl Sample {
+    fn scene_face(&self) -> Face {
+        // A sampled surface has no persistent analytic edges or face names.
+        let points = self.positions().collect::<Vec<_>>();
+        let mut normals = vec![Vec3::ZERO; points.len()];
+        let mut triangles = Vec::with_capacity(self.surface.triangles.len());
+        for face in self.faces() {
+            let [a, b, c] = face.map(|i| points[i]);
+            let normal = (b - a).cross(c - a);
+            for i in face {
+                normals[i] += normal;
+            }
+            triangles.push(face.map(|i| i as u32));
+        }
+        let float = |p: Vec3| p.to_array().map(|v| v as f32);
+        Face {
+            features: vec![],
+            color: None,
+            positions_mm: points.into_iter().map(float).collect(),
+            normals: normals
+                .into_iter()
+                .map(|n| float(n.unit().unwrap_or(Vec3::Z)))
+                .collect(),
+            triangles,
+        }
+    }
+}
+
 impl Design {
     pub(in crate::mechanics::compiler) fn scene_mesh(&self) -> Result<Mesh> {
+        let mut mesh = Mesh {
+            file: self.file.clone(),
+            color: self.details.metadata["color"].as_str().map(str::to_owned),
+            material: self.material.clone(),
+            sampled: self.geometry.sampled(),
+            features: BTreeMap::new(),
+            faces: vec![],
+            edges: vec![],
+        };
+        if mesh.sampled {
+            mesh.faces = self
+                .geometry
+                .samples
+                .iter()
+                .map(Sample::scene_face)
+                .collect();
+            return Ok(mesh);
+        }
         let display = springrep::mesh::display::display(&self.geometry.body)?;
-        let meta = &self.details.metadata;
-        let mut features = BTreeMap::new();
-        let mut faces = Vec::with_capacity(display.faces.len());
+        mesh.faces.reserve(display.faces.len());
         for (id, face) in display.ids.into_iter().zip(display.faces) {
             let mut names = Vec::new();
             for name in &self.geometry.body.face(id).names {
                 if let Some(&(line, column)) = self.features.get(&name.feature) {
-                    features
+                    mesh.features
                         .entry(name.feature.clone())
                         .or_insert_with(|| Source {
                             file: self.file.clone(),
@@ -66,7 +110,7 @@ impl Design {
                 }
             }
             names.dedup();
-            faces.push(Face {
+            mesh.faces.push(Face {
                 features: names,
                 color: self.face_colors.get(&id).cloned(),
                 positions_mm: face.positions,
@@ -74,7 +118,7 @@ impl Design {
                 triangles: face.triangles,
             });
         }
-        let edges = display
+        mesh.edges = display
             .edges
             .into_iter()
             .zip(display.edge_faces)
@@ -88,13 +132,6 @@ impl Design {
                 split,
             })
             .collect();
-        Ok(Mesh {
-            file: self.file.clone(),
-            color: meta["color"].as_str().map(str::to_owned),
-            material: self.material.clone(),
-            features,
-            faces,
-            edges,
-        })
+        Ok(mesh)
     }
 }

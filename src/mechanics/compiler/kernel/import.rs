@@ -121,6 +121,9 @@ impl Part {
         mut g: Geometry,
         a: &Args,
     ) -> Result<()> {
+        if g.sampled() {
+            return self.import_sample(g, a);
+        }
         let cut = a.opt("import").is_some();
         if cut {
             // A cutter's origin is given in its own coordinates. Bring that

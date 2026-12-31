@@ -64,6 +64,27 @@ In `partdown 2` files, an unmarked offset added to or subtracted from a length u
 - `fit seat = pressed(pin, sleeve, by: 0.1 mm)` records the specified interference in the assembly metadata. Collision checks still test the two solids.
 - With `fit threads = threaded(screw, receiver)`, `check no_collisions()` can recognize interference confined to a coaxial shank and pilot. The pilot radius must be at least 75% of the shank radius and smaller than it. ACL tests the remaining geometry on a temporary copy and reports the original overlap in `thread_engagements` with a warning. Misalignment, a head fouling the part or contact beyond the bore can still fail. The ratio is a modelling heuristic. Use thread tables and material-specific constraints for design.
 
+### Sampled sculpt
+
+Use `sculpt` as the first stock for a soft shape. This example leaves a 2 mm wall around the centre of a grip.
+
+```text
+acl 1 part "Grip" {
+  grip = sculpt([
+    limb([[0,0,0],[0,0,25]], d: [14,18]),
+    ball([0,0,24], d: [22,20,16])
+  ], blend: 3, detail: 0.5)
+  hollow = cut(where: [inside > 2, z > 0, z < 25])
+}
+```
+
+- A ball takes a diameter or three axis diameters. A limb takes one diameter or a list of diameters per station. Three or more stations follow a sampled Catmull–Rom curve. A `slab(polygon(points), height, on: xy, round: 1)` extends equally above and below its plane. A closed `spline(points)` also works.
+- Elements blend in order. Use `group([...], turn: [0 deg, 0 deg, 30 deg], at: [5,0,0])` to rotate about X, Y and Z in sequence, then translate. A nested `cut(element)` removes material.
+- `cut(where: [...])` removes points meeting every inequality. It accepts `x`, `y`, `z`, `inside`, parameters, arithmetic, `min` and `max`. Positive `inside` approximates depth in the original field. Successive cuts share that field, including after an untransformed part import. Apply them before plane trims, extrusions and drilling. These operations convert the field to triangles.
+- `detail` requests a grid spacing in mm (default 1). The grid targets at most 950,000 cells and 320 intervals along its longest axis before padding. Check the actual spacing in diagnostics. Changing the cut spacing only resamples the original field. Small features can disappear. On sampled stock, `round(profile, radius)` uses polygon offsets. A rectangle's `turn` rotates around its centre.
+
+Inspect with `acl info grip.acl --json` and preview with `acl build grip.acl -o grip.stl`. A `sampled_surface` diagnostic blocks strict mode. STEP export and solid collision or clearance checks fail if they need a sampled body. Compare sections and feature positions before relying on mesh dimensions or volume.
+
 ### Sheet development
 
 ```acl

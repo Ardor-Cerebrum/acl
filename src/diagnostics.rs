@@ -108,6 +108,7 @@ pub enum WarningCode {
     SplineChords,
     SplineTangent,
     GridInterpolation,
+    SampledSurface,
     TrimmedStroke,
     ThreadPilot,
     ThreadProfile,
@@ -145,8 +146,10 @@ impl Warning {
                 Severity::Risk
             }
             ArcProjection | EllipseChords | SplineChords | SplineTangent | GridInterpolation
-            | TrimmedStroke | ThreadPilot | ThreadProfile | GearProfile | SpringPitch
-            | BendDefaults | ChamferEnds | RoundEnds | RoundIntersection => Severity::Review,
+            | SampledSurface | TrimmedStroke | ThreadPilot | ThreadProfile | GearProfile
+            | SpringPitch | BendDefaults | ChamferEnds | RoundEnds | RoundIntersection => {
+                Severity::Review
+            }
         };
         Self {
             file: None,

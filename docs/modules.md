@@ -5,11 +5,13 @@ An ACL 1 file starts with a version, an optional module selector and one named d
 | Cargo features | Design kinds | Output |
 | --- | --- | --- |
 | None | Simple mechanical `part` | STEP and STL with ACL's analytic writers |
-| `brep` | Mechanical `part` and `assembly` | STEP and STL, including general solids and assemblies with SpringRep |
+| `brep` | Mechanical `part` and `assembly` | STEP and STL for SpringRep solids, STL for sampled surfaces |
 | `electronics` | Simple mechanical `part` and electronic `board` | Simple part exports and KiCad or JSON for boards |
 | Both (default) | `part`, `assembly`, `board` | All of the above, plus 3D board envelopes and board imports |
 
 ## Inspect and export
+
+For [sculpted parts](language.md#sampled-sculpt) and assemblies containing them, `model.solid.is_sampled()` returns true and `details.metadata.representation` is `"sampled"`. Check `scene.mesh(path).is_some_and(|mesh| mesh.sampled)` to identify each affected instance. A sampled mesh has one indexed surface without analytic face names or selectable edges. Exporting a mixed assembly as STEP returns an error for the whole assembly.
 
 `acl modules --json` and `ardor_cad::MODULES` describe the same build. Each module keeps its 0.1 `name` and `kinds`. Use `inputs` for accepted source headers, `operations` for modelling capabilities, `checks` for available validations and `outputs` for file extensions. An operation can have restrictions on shapes and parameters. The [compatibility results](compatibility.md) cover tested Partdown inputs.
 
