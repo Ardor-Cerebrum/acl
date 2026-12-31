@@ -1045,6 +1045,49 @@ fn assembly_failure_cannot_be_hidden_by_a_fit_name() {
 }
 
 #[test]
+fn assembly_compares_dimensions_of_its_components() {
+    let tmp = tempfile::tempdir().unwrap();
+    for f in ["body.acl", "shuttle.part"] {
+        fs::copy(Path::new("examples/slider").join(f), tmp.path().join(f)).unwrap();
+    }
+    let entry = tmp.path().join("test.asm");
+    let run = |check: &str| {
+        let source = include_str!("../examples/slider/main.asm");
+        fs::write(
+            &entry,
+            source.replace("check no_collisions()", &format!("check {check}")),
+        )
+        .unwrap();
+        compile_file(&entry, &Overrides::new(), None)
+    };
+    let model = run("base.width - 10 mm >= 5 cm").unwrap();
+    let check = &model.details.checks[1];
+    assert_eq!(check["kind"], "comparison");
+    assert_eq!(check["measured"], 50.);
+    assert_eq!(check["limit"], 50.);
+    assert_eq!(check["status"], "passed");
+
+    let failed = run("base.width < z0").unwrap_err();
+    assert_eq!(failed.code, ardor_cad::ErrorCode::CheckFailed);
+    assert_eq!((failed.line, failed.column), (12, 3));
+    let check = failed.check.unwrap();
+    assert_eq!(check["status"], "failed");
+    assert_eq!(check["measured"], 60.);
+    assert_eq!(check["limit"], 7.);
+
+    let units = run("base.width >= 20 deg").unwrap_err();
+    assert_eq!(units.check.unwrap()["status"], "not_run");
+    let unknown = run("base.widht >= 20 mm").unwrap_err();
+    assert!(unknown.message.contains("base.widht"), "{unknown}");
+    for unsupported in ["clearance(base, slider) < 5 mm", "base", "touching()"] {
+        let err = run(unsupported).unwrap_err();
+        assert!(err.message.contains("no_collisions()"), "{err}");
+        assert_eq!(err.code, ardor_cad::ErrorCode::UnavailableCapability);
+        assert_eq!(err.check.unwrap()["status"], "unsupported");
+    }
+}
+
+#[test]
 fn board_and_chip_envelope_enforce_lid_clearance() {
     let path = Path::new("examples/pcb-fit/main.acl");
     let at = |h, pose| compile_file(path, &Overrides::from([("lid_height".into(), h)]), pose);

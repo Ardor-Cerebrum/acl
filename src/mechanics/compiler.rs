@@ -192,6 +192,26 @@ fn record_check(
     details.checks.push(check);
 }
 
+fn compare(kind: &str, op: &str, (a, unit): (f64, Unit), limit: &Expr) -> Result<Value> {
+    let b = limit.value(unit)?;
+    let passed = match op {
+        "<" => a < b,
+        "<=" => a <= b,
+        ">" => a > b,
+        ">=" => a >= b,
+        _ => return Err(Diagnostic::new("unknown comparison")),
+    };
+    let mut check = json!({"kind":kind,"measured":a,"limit":b,
+        "unit":format!("{unit:?}"),"name":op,"symbol":unit.symbol()});
+    if !passed {
+        check["status"] = "failed".into();
+        return Err(
+            Diagnostic::new(format!("design check failed: {a} {op} {b}")).with_check(check),
+        );
+    }
+    Ok(check)
+}
+
 fn material(name: &str, a: &Args) -> Result<Value> {
     a.validate(0..=0, &["density", "modulus", "yield", "ultimate"])?;
     let prop = |k, u| a.opt(k).map(|v| v.value(u)).transpose();

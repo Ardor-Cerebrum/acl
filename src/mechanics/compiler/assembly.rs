@@ -7,6 +7,13 @@ use crate::{Warning, WarningCode};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+fn unsupported_check() -> Diagnostic {
+    Diagnostic::new(
+        "an assembly check supports clearance(a, b) >= limit, no_collisions() or a comparison of dimensions",
+    )
+    .code(crate::ErrorCode::UnavailableCapability)
+}
+
 #[derive(Default)]
 pub(super) struct Motion<'a> {
     pub pose: Option<&'a str>,
@@ -820,14 +827,14 @@ impl Mechanism {
         for (line, column, e) in &plan.checks {
             let start = details.diagnostics.len();
             let mut check = || -> Result<Value> {
-                if let Expr::Binary(op, test, limit) = e
-                    && op == ">="
-                {
-                    let (k, a) = test.call()?;
-                    a.validate(2..=2, &[])?;
-                    if k != "clearance" {
-                        return Err(Diagnostic::new("expected a clearance check"));
+                if let Expr::Binary(op, test, limit) = e {
+                    let Expr::Call(k, a) = test.as_ref() else {
+                        return super::compare("comparison", op, test.number()?, limit);
+                    };
+                    if k != "clearance" || op != ">=" {
+                        return Err(unsupported_check());
                     }
+                    a.validate(2..=2, &[])?;
                     let (left, right) = (a.pos[0].name()?, a.pos[1].name()?);
                     let get = |id: &str| {
                         placed
@@ -846,9 +853,11 @@ impl Mechanism {
                     }
                     Ok(result)
                 } else {
-                    let (k, a) = e.call()?;
+                    let Expr::Call(k, a) = e else {
+                        return Err(unsupported_check());
+                    };
                     if k != "no_collisions" {
-                        return Err(Diagnostic::new("unknown assembly check"));
+                        return Err(unsupported_check());
                     }
                     a.validate(0..=0, &["sweep", "continuous"])?;
                     let continuous = a.flag("continuous")?;
@@ -974,7 +983,9 @@ impl Mechanism {
                         "not_run"
                     };
                     let kind = match e {
-                        Expr::Binary(_, test, _) => test.call().ok().map(|(k, _)| k),
+                        Expr::Binary(_, test, _) => {
+                            Some(test.call().map_or("comparison", |(k, _)| k))
+                        }
                         _ => e.call().ok().map(|(k, _)| k),
                     };
                     err = err.with_check(json!({"kind":kind, "status":status}));
