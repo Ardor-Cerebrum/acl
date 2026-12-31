@@ -1,0 +1,75 @@
+document ::= "acl" "1" design
+design ::= mechanical | board
+mechanical ::= mechanicsModule? kind string "{" statement* "}"
+mechanicsModule ::= "module" "mechanics"
+kind ::= "part" | "assembly"
+statement ::= parameter | sketch | binding | pose | "check" expr | metadata | assignment
+parameter ::= "param" id annotation? "=" expr bounds? string?
+annotation ::= ":" id
+bounds ::= "in" expr
+sketch ::= "sketch" id "on" expr "{" assignment* "}"
+binding ::= bindingKind assignment
+bindingKind ::= "let" | "use" | "frame" | "joint" | "fit"
+assignment ::= id "=" expr
+pose ::= "pose" id "=" "[" coordinates? "]"
+coordinates ::= coordinate moreCoordinates* ","?
+coordinate ::= reference ":" expr
+moreCoordinates ::= "," coordinate
+
+metadata ::= material | color | "designation" string | "mass" expr | "com" expr | "or"? sourcing
+material ::= "material" string arguments?
+color ::= "color" targets? string
+targets ::= target nextTarget*
+target ::= reference arguments?
+nextTarget ::= "+" target
+sourcing ::= "bought" | "made" "by" process nextProcess* routeOptions?
+process ::= processName arguments?
+processName ::= id | string
+nextProcess ::= "then" process
+routeOptions ::= routeMaterial routeWarning? | routeWarning routeMaterial?
+routeMaterial ::= "," material
+routeWarning ::= "," "warning" string
+
+board ::= "module" "electronics" "board" string "{" boardStatement* "}"
+boardStatement ::= "param" assignment bounds? | "let" assignment | outline | mounts | component | net
+outline ::= "outline" "=" "rect" arguments
+mounts ::= "mounts" "=" "holes" arguments
+component ::= "component" id "=" "package" arguments "{" member* "}"
+member ::= "port" id "=" "opening" arguments | id "=" "pad" arguments
+net ::= "net" id "=" "connect" arguments
+
+expr ::= range comparison*
+comparison ::= relation "="? range
+relation ::= "<" | ">"
+range ::= sum nextBound*
+nextBound ::= ".." sum
+sum ::= intersection nextTerm*
+nextTerm ::= sign intersection
+sign ::= "+" | "-"
+intersection ::= product nextIntersection*
+nextIntersection ::= "&" product
+product ::= unary nextFactor*
+nextFactor ::= multiply unary
+multiply ::= "*" | "/"
+unary ::= "-" unary | reference call? | primary subscript*
+primary ::= number unit? | string | "(" expr ")" | "[" elements? "]"
+elements ::= expr nextElement* ","?
+nextElement ::= "," expr
+reference ::= id selector*
+selector ::= "." id | "[" integer "]"
+call ::= arguments subscript*
+subscript ::= "[" expr "]"
+arguments ::= "(" items? ")"
+items ::= named nextNamed* ","? | expr rest?
+rest ::= "," items?
+named ::= id ":" expr
+nextNamed ::= "," named
+
+unit ::= length perAngle? | angle rate? | mass perVolume? | "V" | "mV" | "Nm" | "MPa" | "GPa"
+length ::= "mm" | "cm" | "m" | "inch"
+angle ::= "deg" | "rad"
+mass ::= "g" | "kg"
+perAngle ::= "/" angle
+rate ::= "/" "s" | "/" length
+perVolume ::= "/" volume
+volume ::= "mm3" | "cm3" | "m3"

@@ -1,6 +1,8 @@
 //! Expressions, dimensions and bounded constant evaluation shared by ACL modules.
 //! A module consumes its own statements and leaves expressions to this cursor.
 pub(crate) mod eval;
+#[cfg(all(test, feature = "brep", feature = "electronics"))]
+mod grammar;
 use crate::{Diagnostic, lexer::Token};
 use std::collections::BTreeMap;
 type Result<T> = std::result::Result<T, Diagnostic>;

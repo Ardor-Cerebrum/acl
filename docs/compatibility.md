@@ -144,7 +144,7 @@ For [#12](https://github.com/Ardor-Cerebrum/acl/issues/12), the former standalon
 
 The 51 cases include those defaults, 35 single-parameter range endpoints, two more settings for each jig, two rows of bores, mixed diameters, 64 bores and zero corner radius. All sizes and hole counts matched. Relative volume differences stayed below 10⁻¹². Open Cascade read back one valid solid per STEP with the expected dimensions and volume. Both sets of STL meshes passed the oriented edge and triangle checks. Maximum relative STL volume error fell from 0.0714% to 0.0283%.
 
-The [single sweep](language.md#plates-and-through-holes) costs more for small parts. On macOS arm64 with Rust 1.97.1, median in-memory compile time for the ACL jig rose from 0.003 to 0.243 ms across nine batches of 30 calls. Median CLI times in ms include startup and file I/O over 31 alternating release runs per version after warmup.
+The [single sweep](language.md#plates-and-through-holes) costs more for small parts. On macOS arm64 with Rust 1.97.1 at [0fbed43](https://github.com/Ardor-Cerebrum/acl/commit/0fbed4304b58511c87ae689006a26d7940c5a911), median in-memory compile time for the ACL jig rose from 0.003 to 0.243 ms across nine batches of 30 calls. Median CLI times in ms include startup and file I/O over 31 alternating release runs per version after warmup.
 
 | Jig command with `--strict --json` | e28fb51 | SpringRep |
 | --- | ---: | ---: |

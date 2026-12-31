@@ -25,6 +25,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --release
 ```
 
+For ACL 1 syntax changes, update the [grammar](acl.ebnf) and the [language reference](language.md#syntax-and-dimensions) together. `cargo test --locked --release --lib acl_grammar` checks the grammar and compiler on ACL examples and malformed inputs.
+
 CI also tests each [feature combination](modules.md) and [packages the CLI](release.md). To reproduce an isolated build, add `--no-default-features --features brep` or `--no-default-features --features electronics` to the test command.
 
 For the [browser worker](browser.md), run the Chrome comparison with the default features. It reads the native reference from the same example files on each run.

@@ -16,6 +16,19 @@ part "Sleeve" {
 }
 ```
 
+## Syntax and dimensions
+
+The [ACL 1 token grammar](acl.ebnf) covers mechanical parts, assemblies and electronic boards. Start at `document`. Each line defines one rule. Quoted tokens match exactly, juxtaposition means sequence, `|` separates alternatives, `?` marks an optional item and `*` allows zero or more repetitions. Read alternatives from left to right. Binary operators at the same precedence associate to the left.
+
+- `id` starts with an ASCII letter or underscore and continues with ASCII letters, digits or underscores. Statement keywords take precedence over feature names.
+- `integer` is a nonnegative decimal index. A `number` starts with one or more digits and may end with a decimal point and fractional digits. The two dots in `12..50` form a single range token. A leading minus is a separate operator.
+- `string` is a double-quoted JSON string on one line. Whitespace and `//` comments to the end of a line separate tokens.
+- The compiler checks names, argument lists, dimensions and the operations available for each design kind. A syntactically valid call can still fail these checks.
+
+In `param width = 24 mm in 12..50 mm`, the default width is 24 mm. The default and any override must lie within the inclusive bounds. A trailing unit on a pair of literal bounds applies to both, so the [washer](../examples/washer.part) allows 10 to 40 mm with `2 cm in 1..4 cm`. Give each computed bound its own unit. Overrides use the parameter's normalized unit.
+
+A number without a unit can supply millimetres in a length argument or an offset. For the width above, `width + 2` and `width + 2 mm` both give 26 mm, even after adding a colour or frame. A parameter inferred from a unitless value is a ratio. A ratio such as `width / 2 mm` can scale a length, but cannot serve as a length. A dimensionless zero is valid as an additive identity, including in expressions such as `width + 0 * cos(angle)`. Write `param width: length = 24` or `param width = 24 mm` for a dimension.
+
 ## Mechanical projects
 
 - A local `use base = part("body.acl")` binds one sibling. Use `use tile = part("tile.acl", edge: 3 cm)` to override a parameter or `use pair = part("pin.acl", copies: 2)` to place multiple instances in an assembly. The referenced file owns its header. An imported child may also be a `.part` or `.asm`. If the named part or assembly is missing, a matching `.part.txt` or `.asm.txt` is tried. A project can mix ACL and Partdown files. See [slider](../examples/slider/).
@@ -129,5 +142,4 @@ The [ACL](../examples/jig.acl), [Partdown 2](../examples/jig-v2.part) and [Partd
 
 - `extrude(plan, height)` grows from Z = 0 towards positive Z. With `both: true` it spans from −height/2 to +height/2.
 - `hole(plate.top, at: points, d: diameter)` accepts a point or list of XY points. On `plate.bottom` the local Y axis is reversed. Every bore must clear the outer contour, including rounded corners, and all earlier bores from either face by more than 0.000001 mm. A simple plate supports up to 64 holes and dimensions from 0.001 to 1,000,000 mm.
-- Lengths and overrides use mm. The [washer](../examples/washer.part) uses `2 cm in 1..4 cm` for a 10 to 40 mm range. Bounds are inclusive. Check both the default and any override. For compatibility, a literal offset such as `width + 2` in a simple plate uses mm. A ratio such as `width / height` cannot serve as a length. Write explicit units when adding general features.
 - STEP keeps planar faces and cylindrical walls. Binary STL uses 32-bit coordinates. The plate mesh limits chord error using the smallest radius and the narrowest wall. If rounding would use up the available precision, request STEP instead. Keep the source for parametric edits.
