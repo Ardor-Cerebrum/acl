@@ -5,7 +5,7 @@ use crate::language::{Args, Expr, Unit, eval};
 use crate::{Warning, WarningCode};
 mod kernel;
 mod preview;
-pub use preview::Preview;
+pub use preview::{Preview, View};
 mod project;
 mod session;
 mod syntax;

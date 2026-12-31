@@ -13,6 +13,59 @@ const H: usize = HEIGHT * 2;
 type Point = [f64; 3];
 type Color = [u8; 3];
 
+/// A named orthographic camera. `from` points from the model towards the viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct View {
+    #[serde(rename = "camera")]
+    pub name: &'static str,
+    pub from: [i8; 3],
+    pub up: [i8; 3],
+}
+
+const VIEWS: [View; 7] = [
+    View::new("isometric", [1, -1, 1], [0, 0, 1]),
+    View::new("front", [0, -1, 0], [0, 0, 1]),
+    View::new("back", [0, 1, 0], [0, 0, 1]),
+    View::new("left", [-1, 0, 0], [0, 0, 1]),
+    View::new("right", [1, 0, 0], [0, 0, 1]),
+    View::new("top", [0, 0, 1], [0, 1, 0]),
+    View::new("bottom", [0, 0, -1], [0, -1, 0]),
+];
+
+impl Default for View {
+    fn default() -> Self {
+        VIEWS[0]
+    }
+}
+
+impl View {
+    const fn new(name: &'static str, from: [i8; 3], up: [i8; 3]) -> Self {
+        Self { name, from, up }
+    }
+
+    pub fn find(name: &str) -> Result<Self> {
+        VIEWS.into_iter().find(|v| v.name == name).ok_or_else(|| {
+            Diagnostic::new(format!("unknown view '{name}'")).choices(VIEWS.map(|v| v.name))
+        })
+    }
+
+    fn axes(self) -> [Point; 3] {
+        let cross = |a: Point, b: Point| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let from = self.from.map(f64::from);
+        let right = cross(self.up.map(f64::from), from);
+        [right, cross(right, from), from].map(|v| {
+            let length = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            v.map(|x| x / length)
+        })
+    }
+}
+
 pub enum Preview {
     Assembly(Scene),
     Part(Mesh),
@@ -40,15 +93,15 @@ impl Preview {
         })
     }
 
-    pub fn metadata(pose: Option<&str>) -> serde_json::Value {
-        serde_json::json!({"camera":"isometric","from":[1,-1,1],"up":[0,0,1],
+    pub fn metadata(view: View, pose: Option<&str>) -> serde_json::Value {
+        serde_json::json!({"camera":view.name,"from":view.from,"up":view.up,
             "units":"mm", "pose":pose,"width_px":WIDTH,"height_px":HEIGHT})
     }
 
-    pub fn png(&self) -> Result<Vec<u8>> {
+    pub fn png(&self, view: View) -> Result<Vec<u8>> {
         match self {
-            Self::Assembly(scene) => scene.preview_png(),
-            Self::Part(mesh) => render(&[(mesh, IDENTITY)]),
+            Self::Assembly(scene) => scene.preview_png(view),
+            Self::Part(mesh) => render(&[(mesh, IDENTITY)], view),
         }
     }
 }
@@ -62,7 +115,7 @@ const IDENTITY: Transform = [
 
 impl Scene {
     /// Draw what's in this snapshot, including nested and reflected placements.
-    pub fn preview_png(&self) -> Result<Vec<u8>> {
+    pub fn preview_png(&self, view: View) -> Result<Vec<u8>> {
         let mut parts = Vec::with_capacity(self.assets.instances.len());
         for path in self.assets.instances.keys() {
             let (Some(mesh), Some(&matrix)) = (self.mesh(path), self.transforms.get(path)) else {
@@ -70,7 +123,7 @@ impl Scene {
             };
             parts.push((mesh, matrix));
         }
-        render(&parts)
+        render(&parts, view)
     }
 }
 
@@ -86,17 +139,12 @@ fn part_mesh(model: &crate::Model) -> Result<Mesh> {
     Ok(mesh)
 }
 
-// Camera at (+X, -Y, +Z). Screen Y points down and nearer depths are larger.
-fn project(m: &Transform, p: [f32; 3]) -> Point {
+fn project(axes: &[Point; 3], m: &Transform, p: [f32; 3]) -> Point {
     let [x, y, z] = std::array::from_fn(|i| {
         let [a, b, c, d] = m[i];
         a * p[0] as f64 + b * p[1] as f64 + c * p[2] as f64 + d
     });
-    [
-        (x + y) / 2f64.sqrt(),
-        (x - y - 2. * z) / 6f64.sqrt(),
-        (x - y + z) / 3f64.sqrt(),
-    ]
+    axes.map(|a| a[0] * x + a[1] * y + a[2] * z)
 }
 
 fn color(hex: &str) -> Option<Color> {
@@ -108,12 +156,13 @@ fn color(hex: &str) -> Option<Color> {
     Some([r, g, b])
 }
 
-fn render(parts: &[(&Mesh, Transform)]) -> Result<Vec<u8>> {
+fn render(parts: &[(&Mesh, Transform)], view: View) -> Result<Vec<u8>> {
+    let axes = view.axes();
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     for (mesh, matrix) in parts {
         for &p in mesh.faces.iter().flat_map(|f| &f.positions_mm) {
-            let q = project(matrix, p);
+            let q = project(&axes, matrix, p);
             if !q.iter().all(|v| v.is_finite()) {
                 return Err(Diagnostic::export("non-finite preview vertex"));
             }
@@ -149,7 +198,7 @@ fn render(parts: &[(&Mesh, Transform)]) -> Result<Vec<u8>> {
                 .positions_mm
                 .iter()
                 .map(|&p| {
-                    let q = project(matrix, p);
+                    let q = project(&axes, matrix, p);
                     std::array::from_fn(|i| {
                         (q[i] - (lo[i] + hi[i]) * 0.5) * scale + [WIDTH, HEIGHT, 0][i] as f64
                     })
@@ -162,6 +211,10 @@ fn render(parts: &[(&Mesh, Transform)]) -> Result<Vec<u8>> {
                 image.triangle(a, b, c, tint);
             }
         }
+    }
+    // Parallel faces share one shade when seen head-on, which hides pockets and lettering.
+    if view != View::default() {
+        image.outline();
     }
     image.encode()
 }
@@ -203,6 +256,23 @@ impl Raster {
                 if z > self.depth[i] {
                     self.depth[i] = z;
                     self.pixels[i] = rgb;
+                }
+            }
+        }
+    }
+
+    // A slope changes depth evenly. Only a step or a sharp crease bends the profile.
+    fn outline(&mut self) {
+        const BEND_PX: f32 = 1.5;
+        for y in 1..H - 1 {
+            for x in 1..W - 1 {
+                let i = y * W + x;
+                let z = self.depth[i];
+                let bends = |step: usize| {
+                    (self.depth[i - step] - z + self.depth[i + step] - z).abs() > BEND_PX
+                };
+                if z.is_finite() && (bends(1) || bends(W)) {
+                    self.pixels[i] = self.pixels[i].map(|channel| channel / 2);
                 }
             }
         }

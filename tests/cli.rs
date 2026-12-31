@@ -245,6 +245,58 @@ fn strict_mode_exports_a_checked_assembly_pose() {
 
 #[cfg(feature = "brep")]
 #[test]
+fn named_views_reveal_a_shallow_pocket_on_a_hidden_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = r#"acl 1 part "Plate" {
+        sketch plan on xy { outline = rect(60 mm, 30 mm) }
+        body = extrude(plan, 4 mm)
+    }"#;
+    let engraved = plain.replace(
+        "4 mm)",
+        "4 mm)
+        sketch mark on body.bottom { slot = rect(20 mm, 5 mm) }
+        pocket = cut(mark, depth: 0.5 mm)",
+    );
+    fs::write(dir.path().join("plain.acl"), plain).unwrap();
+    fs::write(dir.path().join("engraved.acl"), engraved).unwrap();
+    let run = |file: &str, args: &[&str]| {
+        json(
+            acl()
+                .current_dir(dir.path())
+                .args(["preview", file, "-o", "view.png"])
+                .args(args),
+        )
+    };
+    let image = |file: &str, args: &[&str]| {
+        let report = run(file, args).unwrap();
+        let out = dir.path().join("view.png");
+        let bytes = fs::read(&out).unwrap();
+        fs::remove_file(out).unwrap();
+        (report["preview"].clone(), bytes)
+    };
+    for hidden in [&[][..], &["--view", "top"], &["--view", "front"]] {
+        assert!(image("engraved.acl", hidden).1 == image("plain.acl", hidden).1);
+    }
+    let (camera, bottom) = image("engraved.acl", &["--view", "bottom"]);
+    assert!(bottom != image("plain.acl", &["--view", "bottom"]).1);
+    assert_eq!(camera["camera"], "bottom");
+    assert_eq!(camera["from"], serde_json::json!([0, 0, -1]));
+    assert_eq!(camera["up"], serde_json::json!([0, -1, 0]));
+
+    let err = run("plain.acl", &["--view", "rear"]).unwrap_err();
+    assert_eq!(err["code"], "invalid_selection");
+    assert!(
+        err["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "back")
+    );
+    assert!(!dir.path().join("view.png").exists());
+}
+
+#[cfg(feature = "brep")]
+#[test]
 fn offline_preview_renders_the_checked_pose_and_rejects_a_failed_edit() {
     let dir = tempfile::tempdir().unwrap();
     let render = |file: &str, args: &[&str]| {

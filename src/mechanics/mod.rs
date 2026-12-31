@@ -14,7 +14,7 @@ mod compiler;
 pub(crate) use compiler::Project;
 #[cfg(feature = "brep")]
 pub use compiler::{
-    AssemblySession, AssemblyState, Brep, Dependencies, Dependency, Preview, scene,
+    AssemblySession, AssemblyState, Brep, Dependencies, Dependency, Preview, View, scene,
 };
 
 #[derive(Clone, Debug, Serialize)]

@@ -14,7 +14,7 @@ const HELP: &str = "ACL • Agent CAD Language
   acl sweep FILE [--json]
   acl check FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
   acl info  FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
-  acl preview FILE -o VIEW.png [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
+  acl preview FILE -o VIEW.png [--view NAME] [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
   acl build FILE -o OUTPUT [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
 
 Use acl modules --json for available modules and output formats.
@@ -84,12 +84,16 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     let mut overrides = Overrides::new();
     let mut output = None;
     let mut pose = None;
+    let mut camera = None;
     let mut strict = false;
     while let Some(flag) = args.next() {
         match flag {
             "--strict" if !strict => strict = true,
             "--pose" if pose.is_none() => {
                 pose = Some(args.next().ok_or_else(|| error("expected pose name"))?);
+            }
+            "--view" if command == "preview" && camera.is_none() => {
+                camera = Some(args.next().ok_or_else(|| error("expected view name"))?);
             }
             "--set" => {
                 let (name, value) = args
@@ -124,6 +128,11 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     let located = |mut error: Diagnostic| {
         error.file.get_or_insert_with(|| input.into());
         json!(error)
+    };
+    #[cfg(feature = "brep")]
+    let camera = match camera {
+        Some(name) => ardor_cad::mechanics::View::find(name).map_err(|e| json!(e))?,
+        None => Default::default(),
     };
     #[cfg(feature = "brep")]
     let mut image = None;
@@ -179,7 +188,7 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     }
     #[cfg(feature = "brep")]
     if let (Some(path), Some(image)) = (output, image) {
-        write_output(path, &image.png().map_err(located)?)?;
+        write_output(path, &image.png(camera).map_err(located)?)?;
     }
     if as_json {
         let mut report = view.report();
@@ -187,7 +196,7 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         report["output"] = json!(output);
         #[cfg(feature = "brep")]
         if preview {
-            report["preview"] = ardor_cad::mechanics::Preview::metadata(pose);
+            report["preview"] = ardor_cad::mechanics::Preview::metadata(camera, pose);
         }
         println!("{report}");
         return Ok(());
