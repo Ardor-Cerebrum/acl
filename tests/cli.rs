@@ -261,7 +261,8 @@ fn offline_preview_renders_the_checked_pose_and_rejects_a_failed_edit() {
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
         let frame = reader.next_frame(&mut pixels).unwrap();
         assert_eq!((frame.width, frame.height), (1024, 768));
-        assert!(pixels.chunks_exact(3).any(|pixel| pixel != &pixels[..3]));
+        let (rgb, _) = pixels.as_chunks::<3>();
+        assert!(rgb.iter().any(|pixel| *pixel != rgb[0]));
         (report, bytes)
     };
     let slider = "examples/slider/main.asm";
