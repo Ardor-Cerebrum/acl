@@ -1,4 +1,4 @@
-# ACL · Ardor CAD Language
+# ACL · Agent CAD Language
 
 ACL is a parametric CAD language designed first for AI agents. An agent can discover the available operations, edit a design in text, read a failed check with its source location and verify the correction without opening an editor.
 

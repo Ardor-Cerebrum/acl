@@ -14,7 +14,7 @@ pub(super) enum Kind {
     Let(Expr),
     Use(Expr),
     Sketch(Expr, Vec<(String, Expr)>),
-    Feature(Expr),
+    Feature(Expr, (usize, usize)),
     Frame(Expr),
     Joint(Expr),
     Fit(Expr),
@@ -38,6 +38,7 @@ pub(super) struct Program {
     pub title: String,
     pub body: Vec<Statement>,
 }
+
 pub(super) fn parse(tokens: &[Token], header: &crate::SourceHeader) -> Result<Program> {
     let mut p = Parser::new(tokens, header);
     let title = p.string()?;
@@ -152,7 +153,8 @@ pub(super) fn parse(tokens: &[Token], header: &crate::SourceHeader) -> Result<Pr
             _ => {
                 name = kw;
                 p.need("=")?;
-                Kind::Feature(p.expr()?)
+                let op = p.current();
+                Kind::Feature(p.expr()?, (op.line, op.column))
             }
         };
         body.push(Statement {

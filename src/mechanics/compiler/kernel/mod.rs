@@ -7,6 +7,8 @@ mod font;
 mod import;
 mod outlines;
 mod paths;
+mod plate;
+pub(super) use plate::can_sweep_plate;
 mod profile;
 mod rim;
 mod scene;
@@ -34,6 +36,7 @@ impl From<springrep::Error> for Diagnostic {
 }
 #[derive(Debug, Clone, Default)]
 pub(super) struct Geometry {
+    drilling: Option<plate::Drilling>,
     body: Arc<Brep>,
     samples: Vec<sculpt::Sample>,
     groups: Arc<BTreeMap<String, Self>>,
@@ -160,8 +163,30 @@ impl Geometry {
             .collect::<Vec<_>>();
         step::write_assembly(name, &parts, &instances).map_err(Diagnostic::export)
     }
+    pub fn drilled_holes(&self) -> Option<usize> {
+        self.drilling.as_ref().map(|plate| plate.holes)
+    }
+
     pub fn stl(&self, size: [f64; 3]) -> std::result::Result<Vec<u8>, String> {
         let chord = (size.into_iter().fold(0., f64::max) / 5000.).clamp(0.0001, 0.05);
+        if let Some(plate) = &self.drilling {
+            // A binary32 coordinate can move by half a step on each axis.
+            // Reserve that much of the error budget before tessellating.
+            let rounding = size[..2]
+                .iter()
+                .map(|&span| {
+                    let x = (span / 2.) as f32;
+                    f64::from(x.next_up() - x) / 2.
+                })
+                .fold(0.0, f64::hypot);
+            let remaining = plate.deflection - rounding;
+            if remaining <= 0. {
+                return Err(
+                    "insufficient precision for the requested radius or wall in STL".into(),
+                );
+            }
+            return self.tessellate(chord.min(remaining), plate::ANGLE);
+        }
         // A valid face may have a sliver triangle that collapses on conversion
         // to STL floats. Retessellate more finely and validate the whole mesh.
         self.tessellate(chord, 0.08).or_else(|err| {
@@ -205,7 +230,13 @@ impl Geometry {
             );
             faces.extend(m.triangles.iter().map(|t| t.map(|n| base + n as usize)));
         }
-        crate::mesh::write_quantized(&points, &mut faces)
+        // A collapsed edge on a drilled profile can erase a specified corner
+        // or thin wall. Refuse that loss even if the shell could stay closed.
+        if self.drilling.is_some() {
+            crate::mesh::write_mesh(&points, &faces)
+        } else {
+            crate::mesh::write_quantized(&points, &mut faces)
+        }
     }
     /// Reflect a private copy. Keep the two declared frame axes and derive
     /// the third from their cross product when solving a mate.
@@ -449,6 +480,7 @@ struct Feature {
 }
 #[derive(Default)]
 pub(super) struct Part {
+    plate: Option<plate::Plate>,
     sampled: Option<sculpt::Stock>,
     pub frames: BTreeMap<String, Frame>,
     sketches: BTreeMap<String, Sketch>,
@@ -500,6 +532,9 @@ impl Part {
                 return f.plane();
             }
             if let Some((part, face)) = id.split_once('.') {
+                if let Some(plate) = &self.plate {
+                    return plate.cap(id);
+                }
                 let feature = self.features.get(part).ok_or_else(|| {
                     Diagnostic::new(format!("unknown feature '{part}'"))
                         .choices(self.features.keys())
@@ -623,9 +658,13 @@ impl Part {
         id: &str,
         plane: &Expr,
         items: Vec<(String, Expr)>,
+        drill_profile: bool,
         warnings: &mut Vec<Warning>,
     ) -> Result<()> {
         let plane = self.plane(plane)?;
+        if drill_profile {
+            self.plate = Some(plate::Plate::from_outline(&items[0].1)?);
+        }
         let profiles = profile::sketch(items, warnings, self.sampled.is_some())?;
         self.sketches.insert(id.into(), Sketch { plane, profiles });
         Ok(())
@@ -643,6 +682,9 @@ impl Part {
     pub fn finish(self) -> Result<Geometry> {
         if let Some(s) = self.sampled {
             return s.finish();
+        }
+        if let Some(plate) = self.plate {
+            return plate.finish();
         }
         Ok(Geometry {
             body: self

@@ -19,7 +19,7 @@ fn stack(parts: Vec<Brep>) -> Result<Brep> {
     }
     Ok(out)
 }
-fn caps(p: Plane, h: f64) -> Result<(Plane, Plane)> {
+pub(super) fn caps(p: Plane, h: f64) -> Result<(Plane, Plane)> {
     // Look at each cap from outside. A reversed vertical face keeps
     // world up, so horizontal coordinates flip. The underside of an
     // XY sketch keeps X, and its local Y points the other way.
@@ -155,8 +155,9 @@ impl Part {
         k: &str,
         a: &Args,
         d: &mut Details,
+        operation: (usize, usize),
     ) -> Result<()> {
-        let result = self.apply_feature(id, k, a, d);
+        let result = self.apply_feature(id, k, a, d, operation);
         if result.is_ok() {
             self.history.push(id.to_owned())
         }
@@ -195,7 +196,14 @@ impl Part {
         self.solid = Some(kept);
         Ok(())
     }
-    fn apply_feature(&mut self, id: &str, k: &str, a: &Args, d: &mut Details) -> Result<()> {
+    fn apply_feature(
+        &mut self,
+        id: &str,
+        k: &str,
+        a: &Args,
+        d: &mut Details,
+        operation: (usize, usize),
+    ) -> Result<()> {
         match k {
             "sculpt" => self.sculpt(a, d),
             "split" => {
@@ -324,6 +332,8 @@ impl Part {
                 }
                 let mut h = if remove {
                     -a.get("depth")?.positive()?
+                } else if self.plate.is_some() {
+                    super::plate::dimension(&a.pos[1], "extrusion")?
                 } else {
                     a.pos[1].positive()?
                 };
@@ -334,6 +344,10 @@ impl Part {
                     sketch.plane = sketch.plane.translated(sketch.plane.z * (-h * 0.5));
                 } else if a.flag("down")? {
                     h = -h
+                }
+                if let Some(plate) = &mut self.plate {
+                    plate.defer_extrusion(id, sketch, h);
+                    return Ok(());
                 }
                 self.linear(id, sketch, h, remove)
             }
@@ -438,9 +452,10 @@ impl Part {
                 self.apply(id, shape, false, None)
             }
             "thread" => self.thread(id, a, d),
-            _ => Err(Diagnostic::new(format!(
-                "unsupported solid operation '{k}'"
-            ))),
+            _ => Err(
+                Diagnostic::new(format!("unsupported solid operation '{k}'"))
+                    .at_statement(operation.0, operation.1),
+            ),
         }
     }
 
@@ -483,6 +498,9 @@ impl Part {
                 "countersink_angle",
             ],
         )?;
+        if let Some(plate) = &mut self.plate {
+            return plate.drill(id, a);
+        }
         let f = self.plane(&a.pos[0])?;
         let at = a.get("at")?;
         let coords = at.list().ok();

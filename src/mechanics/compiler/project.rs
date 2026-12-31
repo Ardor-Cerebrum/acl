@@ -1,6 +1,6 @@
 //! Only referenced sibling files are read. Resolving a project does not
 //! create, modify or execute files. Each child retains its own dialect.
-use super::{Design, Diagnostic, Parameter, Result, Unit, eval::Scope, syntax};
+use super::{Design, Diagnostic, Expr, Parameter, Result, Unit, eval::Scope, syntax};
 use crate::{SourceHeader, document};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -58,8 +58,10 @@ impl Binding {
         let settings = vars
             .iter()
             .map(|(key, value)| {
-                let (n, unit) = value.number().ok()?;
-                Some((key.clone(), unit, n.to_bits()))
+                let Expr::Num(n, unit) = value else {
+                    return None;
+                };
+                Some((key.clone(), *unit, n.to_bits()))
             })
             .collect::<Option<_>>()?;
         Some(Self::Arguments {

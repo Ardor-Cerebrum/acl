@@ -1,4 +1,5 @@
 use serde_json::Value;
+#[cfg(feature = "brep")]
 use std::fs;
 use std::process::Command;
 
@@ -53,14 +54,17 @@ fn info_is_machine_readable() {
         acl().arg("--version").output().unwrap().stdout,
         format!("acl {version}\n").as_bytes()
     );
-    let report = json(acl().args(["info", "examples/jig.acl", "--set", "pitch=24"])).unwrap();
-    assert_eq!(report["size_mm"][0], 38.);
-    assert_eq!(report["holes"], 2);
-    let status = &report["verification"];
-    assert_eq!(status["geometry"], "passed");
-    assert_eq!(status["no_collisions"], "not_run");
-    assert_eq!(status["strength"], "unsupported");
-    assert_eq!(status["thermal"], "unsupported");
+    #[cfg(feature = "brep")]
+    {
+        let report = json(acl().args(["info", "examples/jig.acl", "--set", "pitch=24"])).unwrap();
+        assert_eq!(report["size_mm"][0], 38.);
+        assert_eq!(report["holes"], 2);
+        let status = &report["verification"];
+        assert_eq!(status["geometry"], "passed");
+        assert_eq!(status["no_collisions"], "not_run");
+        assert_eq!(status["strength"], "unsupported");
+        assert_eq!(status["thermal"], "unsupported");
+    }
 }
 
 #[test]
@@ -70,32 +74,28 @@ fn linked_modules_export_their_guide_examples() {
     let modules = report["modules"].as_array().unwrap();
     assert_eq!(
         modules.len(),
-        if cfg!(feature = "electronics") { 2 } else { 1 }
-    );
-    assert_eq!(modules[0]["name"], "mechanics");
-    let kinds = if cfg!(feature = "brep") {
-        serde_json::json!(["part", "assembly"])
-    } else {
-        serde_json::json!(["part"])
-    };
-    assert_eq!(modules[0]["kinds"], kinds);
-    let mechanics = &ardor_cad::MODULES[0];
-    assert_eq!(
-        mechanics.operations.contains(&"joint"),
-        cfg!(feature = "brep")
+        usize::from(cfg!(feature = "brep")) + usize::from(cfg!(feature = "electronics"))
     );
     assert_eq!(
-        mechanics.checks.contains(&"no_collisions"),
-        cfg!(feature = "brep")
+        json(acl().arg("guide")).unwrap()["module"],
+        modules[0]["name"]
     );
-    assert_eq!(
-        mechanics.operations.contains(&"board_import"),
-        cfg!(all(feature = "brep", feature = "electronics"))
-    );
-    assert_eq!(mechanics.format("STP").unwrap(), ardor_cad::Format::Step);
+    if cfg!(feature = "brep") {
+        let mechanics = &ardor_cad::MODULES[0];
+        assert_eq!(mechanics.name, "mechanics");
+        assert_eq!(mechanics.kinds, ["part", "assembly"]);
+        assert!(mechanics.operations.contains(&"joint"));
+        assert!(mechanics.checks.contains(&"no_collisions"));
+        assert_eq!(
+            mechanics.operations.contains(&"board_import"),
+            cfg!(feature = "electronics")
+        );
+        assert_eq!(mechanics.format("STP").unwrap(), ardor_cad::Format::Step);
+    }
     if cfg!(feature = "electronics") {
-        assert_eq!(modules[1]["name"], "electronics");
-        assert_eq!(modules[1]["kinds"], serde_json::json!(["board"]));
+        let board = modules.last().unwrap();
+        assert_eq!(board["name"], "electronics");
+        assert_eq!(board["kinds"], serde_json::json!(["board"]));
     }
     for m in modules {
         let name = m["name"].as_str().unwrap();
@@ -115,16 +115,18 @@ fn linked_modules_export_their_guide_examples() {
 
 #[test]
 fn check_reports_errors_on_stderr() {
-    let err = json(acl().args(["check", "examples/washer.part", "--set", "bore=0"])).unwrap_err();
-    assert_eq!(err["code"], "invalid_parameter");
-    assert_eq!(err["line"], 4);
-    assert_eq!(err["file"], "examples/washer.part");
-    if !cfg!(feature = "brep") {
+    if cfg!(feature = "brep") {
+        let err =
+            json(acl().args(["check", "examples/washer.part", "--set", "bore=0"])).unwrap_err();
+        assert_eq!(err["code"], "invalid_parameter");
+        assert_eq!(err["line"], 4);
+        assert_eq!(err["file"], "examples/washer.part");
+    } else {
         let err = json(acl().args(["preview", "examples/jig.acl", "-o", "jig.png"])).unwrap_err();
         assert_eq!(err["code"], "unavailable_capability");
         let err = json(acl().args(["check", "examples/slider/main.asm"])).unwrap_err();
         assert_eq!(err["code"], "unavailable_capability");
-        assert_eq!(err["choices"], serde_json::json!(["part"]));
+        assert_eq!(err["choices"], serde_json::json!(["electronics"]));
     }
     if !cfg!(feature = "electronics") {
         let err = json(acl().args(["check", "examples/xiao/carrier.acl"])).unwrap_err();
@@ -138,6 +140,7 @@ fn check_reports_errors_on_stderr() {
     }
 }
 
+#[cfg(feature = "brep")]
 #[test]
 fn builds_do_not_clobber_existing_files_or_write_invalid_parts() {
     let dir = tempfile::tempdir().unwrap();
@@ -170,6 +173,7 @@ fn builds_do_not_clobber_existing_files_or_write_invalid_parts() {
     }
 }
 
+#[cfg(feature = "brep")]
 #[test]
 fn stl_precision_failure_keeps_the_model_inspectable() {
     let dir = tempfile::tempdir().unwrap();

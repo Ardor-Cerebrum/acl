@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "ACL • Ardor CAD Language
+const HELP: &str = "ACL • Agent CAD Language
   acl modules [--json]
   acl guide [MODULE] [--json]
   acl sweep FILE [--json]

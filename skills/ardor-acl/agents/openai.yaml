@@ -1,4 +1,4 @@
 interface:
-  display_name: "Ardor CAD Language"
+  display_name: "Agent CAD Language"
   short_description: "Design and check ACL parts, boards and assemblies"
   default_prompt: "Use $ardor-acl to inspect the design, make the requested change, and verify it with the ACL compiler."

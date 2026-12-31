@@ -217,7 +217,7 @@ pub fn run(acl: &Path, out: &Path) -> Result<()> {
         add(&mut zip, Path::new(name), Path::new(name))?;
     }
     include(&mut zip, Path::new("examples"), &["acl", "asm", "part"])?;
-    include(&mut zip, Path::new("docs"), &["md", "txt"])?;
+    include(&mut zip, Path::new("docs"), &["md", "txt", "ebnf"])?;
     include(&mut zip, Path::new("skills/ardor-acl"), &["md", "yaml"])?;
     notices(&mut zip)?;
     zip.finish()?;

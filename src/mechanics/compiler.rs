@@ -12,7 +12,7 @@ mod syntax;
 pub use assembly::scene;
 pub use session::{AssemblySession, AssemblyState};
 
-use super::{Body, Details, Frame};
+use super::{Details, Frame};
 use crate::{Diagnostic, Model, Parameter, SourceHeader, document::Input};
 use eval::{Scope, resolve};
 use kernel::Geometry;
@@ -30,8 +30,8 @@ type Result<T> = std::result::Result<T, Diagnostic>;
 
 #[derive(Debug, Serialize)]
 pub struct Brep {
-    pub(super) size: [f64; 3],
-    pub(super) volume: f64,
+    size: [f64; 3],
+    volume: f64,
     pub solids: usize,
     #[serde(skip)]
     geometry: Geometry,
@@ -40,6 +40,20 @@ pub struct Brep {
 }
 
 impl Brep {
+    pub fn size_mm(&self) -> [f64; 3] {
+        self.size
+    }
+    pub fn volume_mm3(&self) -> f64 {
+        self.volume
+    }
+    pub fn solids(&self) -> usize {
+        self.solids
+    }
+    /// Only a profile with checked, disjoint through holes has an exact count.
+    pub fn drilled_holes(&self) -> Option<usize> {
+        self.geometry.drilled_holes()
+    }
+
     pub fn is_sampled(&self) -> bool {
         self.geometry.sampled()
     }
@@ -96,13 +110,13 @@ fn model(mut d: Design, header: SourceHeader) -> Result<Model> {
     // One-shot callers can release unplaced components before export.
     d.mechanism = None;
     let (size, volume, solids) = d.geometry.measure()?;
-    let solid = Body::Brep(Box::new(Brep {
+    let solid = Box::new(Brep {
         size,
         volume,
         solids,
         geometry: d.geometry,
         face_colors: d.face_colors,
-    }));
+    });
     Ok(Model {
         domain: header.domain,
         dialect: header.dialect,
@@ -131,7 +145,7 @@ fn load(input: &mut Input<'_>, drives: Option<&Args>) -> Result<Design> {
     let vars = input
         .overrides
         .iter()
-        .map(|(k, v)| (k.clone(), Expr::Num(*v, Unit::Scalar)))
+        .map(|(k, v)| (k.clone(), Expr::Num(*v, Unit::Bare)))
         .collect();
     let mut d = evaluate(
         project,
@@ -211,6 +225,7 @@ fn step_info((name, a): &(String, Args)) -> Result<Value> {
         "stock":a.opt("stock").map(Expr::text).transpose()?}),
     )
 }
+
 fn evaluate(
     project: &mut Project,
     program: Program,
@@ -219,6 +234,7 @@ fn evaluate(
     motion: assembly::Motion<'_>,
     path: Option<&Path>,
 ) -> Result<Design> {
+    let drill_profile = kernel::can_sweep_plate(&program);
     let mut d = Design {
         title: program.title,
         file: path
@@ -251,11 +267,13 @@ fn evaluate(
             let meta = &mut d.details.metadata;
             match stmt.kind {
                 Kind::Param(ty, value, range, label) => {
+                    let value = val(&value)?;
+                    let range = range.as_ref().map(val).transpose()?;
                     let (p, v) = eval::parameter(
                         &id,
                         ty.as_deref(),
-                        &val(&value)?,
-                        range.as_ref().map(val).transpose()?.as_ref(),
+                        &value,
+                        range.as_ref(),
                         label.as_deref(),
                         vars.get(&id),
                     )?;
@@ -388,9 +406,15 @@ fn evaluate(
                         .iter()
                         .map(|(k, e)| Ok((k.clone(), val(e)?)))
                         .collect::<Result<Vec<_>>>()?;
-                    part.sketch(&id, &val(&p)?, items, &mut d.details.diagnostics)?;
+                    part.sketch(
+                        &id,
+                        &val(&p)?,
+                        items,
+                        drill_profile,
+                        &mut d.details.diagnostics,
+                    )?;
                 }
-                Kind::Feature(e) if !asm => {
+                Kind::Feature(e, operation) if !asm => {
                     d.features.insert(id.clone(), (stmt.line, stmt.column));
                     if let Expr::Call(op, a) = &e
                         && op == "cut"
@@ -432,7 +456,7 @@ fn evaluate(
                         };
                         part.import_stock(&id, g, a)?;
                     } else {
-                        part.feature(&id, op, a, &mut d.details)?;
+                        part.feature(&id, op, a, &mut d.details, operation)?;
                     }
                 }
                 Kind::Joint(e) if asm => plan.joints.push(assembly::Joint::new(
@@ -456,6 +480,9 @@ fn evaluate(
                     record_check(&mut d.details, check, path, stmt.line, stmt.column);
                 }
                 Kind::Material(s, a) if !asm => {
+                    if d.material.is_some() {
+                        return Err(Diagnostic::new("duplicate material"));
+                    }
                     meta["material"] = material(&s, &a)?;
                     d.material = Some(s)
                 }

@@ -16,6 +16,19 @@ part "Sleeve" {
 }
 ```
 
+## Syntax and dimensions
+
+The [ACL 1 token grammar](acl.ebnf) covers mechanical parts, assemblies and electronic boards. Start at `document`. Each line defines one rule. Quoted tokens match exactly, juxtaposition means sequence, `|` separates alternatives, `?` marks an optional item and `*` allows zero or more repetitions. Read alternatives from left to right. Binary operators at the same precedence associate to the left.
+
+- `id` starts with an ASCII letter or underscore and continues with ASCII letters, digits or underscores. Statement keywords take precedence over feature names.
+- `integer` is a nonnegative decimal index. A `number` starts with one or more digits and may end with a decimal point and fractional digits. The two dots in `12..50` form a single range token. A leading minus is a separate operator.
+- `string` is a double-quoted JSON string on one line. Whitespace and `//` comments to the end of a line separate tokens.
+- The compiler checks names, argument lists, dimensions and the operations available for each design kind. A syntactically valid call can still fail these checks.
+
+In `param width = 24 mm in 12..50 mm`, the default width is 24 mm. The default and any override must lie within the inclusive bounds. A trailing unit on a pair of literal bounds applies to both, so the [washer](../examples/washer.part) allows 10 to 40 mm with `2 cm in 1..4 cm`. Give each computed bound its own unit. Overrides use the parameter's normalized unit.
+
+A number without a unit can supply millimetres in a length argument or an offset. For the width above, `width + 2` and `width + 2 mm` both give 26 mm, even after adding a colour or frame. A parameter inferred from a unitless value is a ratio. A ratio such as `width / 2 mm` can scale a length, but cannot serve as a length. A dimensionless zero is valid as an additive identity, including in expressions such as `width + 0 * cos(angle)`. Write `param width: length = 24` or `param width = 24 mm` for a dimension.
+
 ## Mechanical projects
 
 - A local `use base = part("body.acl")` binds one sibling. Use `use tile = part("tile.acl", edge: 3 cm)` to override a parameter or `use pair = part("pin.acl", copies: 2)` to place multiple instances in an assembly. The referenced file owns its header. An imported child may also be a `.part` or `.asm`. If the named part or assembly is missing, a matching `.part.txt` or `.asm.txt` is tried. A project can mix ACL and Partdown files. See [slider](../examples/slider/).
@@ -123,50 +136,11 @@ part "Threaded plate" {
 - Use `class: "6g"` on an external thread and `class: "6H"` on a modelled bore. ACL supports the coarse M4, M5, M6, M8, M10 and M12 [metric limits](https://www.elesa-ganter.com/siteassets/technical/DIN13_ISO_Metric_Threads_EN.pdf#page=1). At maximum material the external diameters are reduced by 22, 24, 26, 28, 32 and 34 µm respectively. The bore uses the basic profile. ACL models one limit, without process variation, coatings or gauge certification.
 - With two directly named helical parts, `fit threads = threaded(bolt, nut, min_engagement: 3 mm)` checks coaxiality, diameter, pitch, hand, axial overlap and relative phase in the evaluated pose. The minimum defaults to one full pitch. The axial phase tolerance for the 60° flanks is the diametral allowance divided by 2√3. ACL also samples both flanks of each finished solid at four stations per turn. Read `details.metadata.relationships.threads.engagement`. Use `check no_collisions()` separately to test the full shapes. Explicit `min_engagement` requires two modelled threads. Smooth shanks and pilot drills use the envelope test described above.
 
-## Original stock grammar
+## Plates and through holes
 
-Simple centred profiles retain ACL's original analytic exporter. The grammar below describes only this fast path. General parts use the feature compiler. Both paths accept the optional module selector.
+The [ACL](../examples/jig.acl), [Partdown 2](../examples/jig-v2.part) and [Partdown 3](../examples/jig-v3.part) jigs use one centred XY sketch, one extrusion and two through holes. For this form the compiler builds the solid in one sweep. Use a rectangle with an optional uniform corner radius or a circle specified by diameter. A positive corner radius must be less than half the shorter side.
 
-```ebnf
-file      = "acl" "1" [ "module" "mechanics" ] "part" string "{" { statement } "}" ;
-statement = material | param | binding | sketch | extrusion | drilling ;
-material  = "material" string ;
-param     = "param" id [ ":" ("length" | "count" | "ratio") ] "=" expr
-            [ "in" expr ".." expr ] [ string ] ;
-binding   = "let" id "=" ( expr | point | points ) ;
-sketch    = "sketch" id "on" "xy" "{" id "=" profile "}" ;
-profile   = "rect" "(" expr "," expr [ "," "corner" ":" expr ] ")"
-          | "circle" "(" "d" ":" expr ")" ;
-extrusion = id "=" "extrude" "(" id "," expr [ "," "both" ":" ("true" | "false") ] ")" ;
-drilling  = id "=" "hole" "(" id "." "top" "," "at" ":" ( id | point | points )
-            "," "d" ":" expr ")" ;
-points    = "[" point { "," point } "]" ;
-point     = "[" expr "," expr "]" ;
-expr      = product { ("+" | "-") product } ;
-product   = atom { ("*" | "/") atom } ;
-atom      = number [ "mm" | "cm" | "m" | "inch" ] | id | "-" atom | "(" expr ")" ;
-```
-
-Identifiers begin with an ASCII letter or underscore and continue with letters, digits or underscores. Numeric literals are decimal with a leading digit. Strings use JSON quoting. The profile name inside the sketch is local. Material is optional descriptive text only.
-
-### Stock parameters and arithmetic
-
-- Lengths normalize to mm. A bare numeric literal in a geometric argument or an explicit length parameter uses mm.
-- An inferred parameter with a length value has type `length`. An inferred unitless parameter has type `ratio`. Counts must be integers. Counts and ratios act as dimensionless factors.
-- Use `param width = 2 cm in 1..4 cm` for a range from 10 to 40 mm. Prefer explicit units on both bounds of computed expressions. Range endpoints are inclusive. Overrides must reference a declared parameter. Both the default and override must satisfy the range.
-- Multiplying two lengths, adding a ratio to a length, dividing by zero or producing a non-finite value fails. Length divided by length gives a ratio.
-
-### Stock geometry
-
-All profiles are centred at the origin. `rect(width, height, corner: r)` uses a circular radius at each corner. A nonzero radius must be less than half the shorter side. `circle(d: diameter)` takes a diameter.
-
-An extrusion grows from z = 0 towards positive Z. With `both: true` it spans from −height/2 to +height/2. Each hole uses the extrusion's top face and passes through the entire thickness. Positions are XY offsets from the origin. Holes cannot touch each other or the outer contour. The compiler uses a clearance tolerance of 0.000001 mm. A successful compile makes no manufacturing or load-bearing guarantees.
-
-The current limits are 1 MiB of source, 100,000 tokens, 64 levels of expression nesting and 64 holes. Profile dimensions, height, diameters and positive corner radii must be within 0.001 to 1,000,000 mm.
-
-### Stock output
-
-- Volume comes from analytic profile area minus hole areas, multiplied by height.
-- STEP uses AP214 advanced B-rep with planar and cylindrical surfaces, shared edges and a closed shell. The header uses a fixed timestamp for reproducible builds.
-- STL uses mm coordinates, 32-bit floats and 96 chords per full circle. Very thin walls may be unrepresentable. The exporter rejects degenerate facets, invalid cap winding and unpaired edges. Use STEP to retain curves.
-- Keep the source file for parametric edits. Exports capture a resolved shape.
+- `extrude(plan, height)` grows from Z = 0 towards positive Z. With `both: true` it spans from −height/2 to +height/2.
+- `hole(plate.top, at: points, d: diameter)` accepts a point or list of XY points. On `plate.bottom` the local Y axis is reversed. Every bore must clear the outer contour, including rounded corners, and all earlier bores from either face by more than 0.000001 mm. A simple plate supports up to 64 holes and dimensions from 0.001 to 1,000,000 mm.
+- A frame on either cap, such as `frame seat = place(plate.top)`, preserves the through-hole checks and count. The general feature path handles selections that need intermediate geometry. When the final bore count is unknown, `info --json` reports `holes: null`.
+- STEP keeps planar faces and cylindrical walls. Binary STL uses 32-bit coordinates. The plate mesh limits chord error using the smallest radius and the narrowest wall. If rounding would use up the available precision, request STEP instead. Keep the source for parametric edits.

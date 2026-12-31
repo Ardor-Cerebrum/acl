@@ -6,16 +6,15 @@ mod document;
 #[cfg(feature = "electronics")]
 pub mod electronics;
 mod export;
-mod geometry;
-#[cfg(any(feature = "brep", feature = "electronics"))]
+#[cfg(not(any(feature = "brep", feature = "electronics")))]
+compile_error!("Select at least one ACL module with --features brep or --features electronics.");
 #[cfg_attr(not(feature = "brep"), allow(dead_code))]
 mod language;
 mod lexer;
 pub mod mechanics;
+#[cfg(feature = "brep")]
 mod mesh;
-mod parser;
 mod session;
-mod step;
 #[cfg(all(feature = "brep", target_arch = "wasm32", target_os = "unknown"))]
 mod web;
 
@@ -24,9 +23,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 pub use diagnostics::{Diagnostic, ErrorCode, Severity, Warning, WarningCode};
-pub use document::{DEFAULT_MODULE, Domain, MODULES, ModuleInfo, SourceHeader};
+#[cfg(any(feature = "brep", feature = "electronics"))]
+pub use document::DEFAULT_MODULE;
+pub use document::{Domain, MODULES, ModuleInfo, SourceHeader};
 pub use export::{Format, Inspection, PreparedExport};
-pub use mechanics::{Body as Solid, Details, Frame};
+#[cfg(feature = "brep")]
+pub use mechanics::Body as Solid;
+pub use mechanics::{Details, Frame};
 pub use session::DesignSession;
 
 pub type Overrides = BTreeMap<String, f64>;
@@ -40,6 +43,7 @@ pub struct Parameter {
     pub label: Option<String>,
 }
 
+#[cfg(feature = "brep")]
 #[derive(Debug, Serialize)]
 pub struct Model {
     pub domain: Domain,
@@ -51,28 +55,22 @@ pub struct Model {
     pub details: Details,
 }
 
+#[cfg(feature = "brep")]
 impl Model {
     /// Serialize the evaluated geometry only when STEP is requested.
     pub fn step(&self) -> Result<String, Diagnostic> {
-        match &self.solid {
-            Solid::Prism(p) => Ok(step::encode(&self.title, p)),
-            #[cfg(feature = "brep")]
-            Solid::Brep(b) => b.step(&self.title),
-        }
+        self.solid.step(&self.title)
     }
 
     pub fn stl(&self) -> Result<Vec<u8>, String> {
-        match &self.solid {
-            Solid::Prism(p) => mesh::encode(p),
-            #[cfg(feature = "brep")]
-            Solid::Brep(b) => b.stl(),
-        }
+        self.solid.stl()
     }
 }
 
 /// A compiled ACL document. Electrical checks do not require a solid.
 #[derive(Debug)]
 pub enum Design {
+    #[cfg(feature = "brep")]
     Mechanics(Box<Model>),
     #[cfg(feature = "electronics")]
     Board(electronics::Board),
@@ -80,13 +78,24 @@ pub enum Design {
 
 impl Design {
     pub fn parameters(&self) -> &[Parameter] {
-        match self {
-            Self::Mechanics(m) => &m.parameters,
+        match *self {
+            #[cfg(feature = "brep")]
+            Self::Mechanics(ref m) => &m.parameters,
             #[cfg(feature = "electronics")]
-            Self::Board(b) => &b.parameters,
+            Self::Board(ref b) => &b.parameters,
         }
     }
 
+    #[cfg(feature = "electronics")]
+    pub fn board(&self) -> Option<&electronics::Board> {
+        match self {
+            Self::Board(board) => Some(board),
+            #[cfg(feature = "brep")]
+            Self::Mechanics(_) => None,
+        }
+    }
+
+    #[cfg(feature = "brep")]
     fn mechanics(self) -> Result<Model, Diagnostic> {
         match self {
             Self::Mechanics(m) => Ok(*m),
@@ -114,10 +123,12 @@ pub fn compile_design_file(
         .map_err(|e| e.in_file(path))
 }
 
+#[cfg(feature = "brep")]
 pub fn compile(source: &str, overrides: &Overrides) -> Result<Model, Diagnostic> {
     compile_design(source, overrides)?.mechanics()
 }
 
+#[cfg(feature = "brep")]
 pub fn compile_file(
     path: &Path,
     overrides: &Overrides,

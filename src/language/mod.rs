@@ -1,6 +1,8 @@
 //! Expressions, dimensions and bounded constant evaluation shared by ACL modules.
 //! A module consumes its own statements and leaves expressions to this cursor.
 pub(crate) mod eval;
+#[cfg(all(test, feature = "brep", feature = "electronics"))]
+mod grammar;
 use crate::{Diagnostic, lexer::Token};
 use std::collections::BTreeMap;
 type Result<T> = std::result::Result<T, Diagnostic>;
@@ -8,8 +10,10 @@ type Result<T> = std::result::Result<T, Diagnostic>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Unit {
     Scalar,
-    /// A unitless literal from Partdown 2, before its length context is known.
+    /// A literal in an implicit millimetre context, before its unit is known.
     Bare,
+    /// Partdown 2 also permits implicit offsets scaled by a factor.
+    LegacyBare,
     Length,
     Angle,
     Mass,
@@ -26,7 +30,7 @@ impl Unit {
     #[cfg(feature = "brep")]
     pub(crate) fn symbol(self) -> &'static str {
         match self {
-            Self::Scalar | Self::Bare => "1",
+            Self::Scalar | Self::Bare | Self::LegacyBare => "1",
             Self::Length => "mm",
             Self::Area => "mm²",
             Self::Angle => "deg",
@@ -108,9 +112,9 @@ pub(crate) struct Parser<'a> {
 impl<'a> Parser<'a> {
     pub(crate) fn new(tokens: &'a [Token<'a>], header: &crate::SourceHeader) -> Self {
         let literal = if header.dialect == "partdown 2" {
-            Unit::Bare
+            Unit::LegacyBare
         } else {
-            Unit::Scalar
+            Unit::Bare
         };
         Self {
             tokens,
@@ -191,7 +195,7 @@ impl<'a> Parser<'a> {
     }
     fn args(&mut self, end: &str, depth: usize) -> Result<Args> {
         let mut a = Args {
-            partdown2: self.literal == Unit::Bare,
+            partdown2: self.literal == Unit::LegacyBare,
             ..Args::default()
         };
         while !self.eat(end) {
@@ -229,7 +233,7 @@ impl<'a> Parser<'a> {
         let mut a = if self.eat("-") {
             Expr::Binary(
                 "*".into(),
-                Box::new(Expr::Num(-1., Unit::Scalar)),
+                Box::new(Expr::Num(-1., Unit::Bare)),
                 Box::new(self.binary(6, depth + 1)?),
             )
         } else if self.eat("(") {
@@ -333,12 +337,12 @@ impl<'a> Parser<'a> {
                 && self.i == begin + 2
                 && let Some((unit, scale)) = Unit::read(self.tokens[begin + 1].text)
             {
-                if let Expr::Num(x, Unit::Scalar | Unit::Bare) = a {
+                if let Expr::Num(x, Unit::Bare | Unit::LegacyBare) = a {
                     a = Expr::Num(x * scale, unit)
                 } else if let Expr::Binary(operator, l, r) = &mut a
                     && operator == "*"
-                    && matches!(**l, Expr::Num(-1., Unit::Scalar))
-                    && let Expr::Num(x, Unit::Scalar | Unit::Bare) = **r
+                    && matches!(**l, Expr::Num(-1., Unit::Bare))
+                    && let Expr::Num(x, Unit::Bare | Unit::LegacyBare) = **r
                 {
                     **r = Expr::Num(x * scale, unit);
                 }

@@ -1,7 +1,7 @@
 //! Offline, orthographic views of a checked design. Retain the scene only on request.
 use super::{
-    Body, Result,
-    scene::{Assets, Face, Mesh, Scene, Transform},
+    Result,
+    scene::{Assets, Mesh, Scene, Transform},
 };
 use crate::{Design, Diagnostic, Overrides, document, session::Snapshot};
 use std::{path::Path, sync::Arc};
@@ -80,22 +80,9 @@ fn part_mesh(model: &crate::Model) -> Result<Mesh> {
         sampled: model.solid.is_sampled(),
         ..Mesh::default()
     };
-    match &model.solid {
-        Body::Brep(body) => {
-            body.geometry
-                .populate(&mut mesh, &body.face_colors, &Default::default())?
-        }
-        Body::Prism(solid) => {
-            let (vertices, faces) = crate::mesh::triangulate(solid).map_err(Diagnostic::export)?;
-            mesh.faces.push(Face {
-                features: vec![],
-                color: None,
-                normals: vec![],
-                positions_mm: vertices.into_iter().map(|p| p.map(|v| v as f32)).collect(),
-                triangles: faces.into_iter().map(|t| t.map(|v| v as u32)).collect(),
-            });
-        }
-    }
+    let body = &model.solid;
+    body.geometry
+        .populate(&mut mesh, &body.face_colors, &Default::default())?;
     Ok(mesh)
 }
 

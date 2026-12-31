@@ -12,7 +12,7 @@ impl Expr {
     #[cfg(feature = "brep")]
     pub(crate) fn resolve_bare_literals(&mut self) {
         match self {
-            Self::Num(n, Bare) => *self = Self::Num(*n, Scalar),
+            Self::Num(n, LegacyBare) => *self = Self::Num(*n, Scalar),
             Self::List(values) => values.iter_mut().for_each(Self::resolve_bare_literals),
             _ => {}
         }
@@ -42,9 +42,12 @@ impl Expr {
             _ => Err(Diagnostic::new("expected a function call")),
         }
     }
+    fn is_bare(&self) -> bool {
+        matches!(self, Self::Num(_, Bare | LegacyBare))
+    }
     pub fn number(&self) -> Result<(f64, Unit)> {
         match self {
-            Self::Num(n, Bare) if n.is_finite() => Ok((*n, Scalar)),
+            Self::Num(n, Bare | LegacyBare) if n.is_finite() => Ok((*n, Scalar)),
             Self::Num(n, u) if n.is_finite() => Ok((*n, *u)),
             Self::Name(n) => Err(Diagnostic::new(format!("unknown dimension '{n}'"))),
             _ => Err(Diagnostic::new("expected a finite number")),
@@ -52,12 +55,15 @@ impl Expr {
     }
     pub fn value(&self, expected: Unit) -> Result<f64> {
         let (v, u) = self.number()?;
-        if u == expected || (u == Scalar && matches!(expected, Length | Angle | Mass)) {
-            Ok(v)
-        } else {
-            Err(Diagnostic::new(format!(
+        match (u, expected) {
+            (Scalar, Length) if !self.is_bare() => Err(Diagnostic::new(
+                "incompatible units, expected a length, found a ratio",
+            )),
+            (Scalar, Length | Angle | Mass) => Ok(v),
+            _ if u == expected => Ok(v),
+            _ => Err(Diagnostic::new(format!(
                 "incompatible units, expected {expected:?}, got {u:?}"
-            )))
+            ))),
         }
     }
     pub fn scalar(&self) -> Result<f64> {
@@ -150,12 +156,11 @@ impl Args {
 fn calculate(op: &str, left: &Expr, right: &Expr) -> Result<Expr> {
     let (a, u) = left.number()?;
     let (b, v) = right.number()?;
-    let l_bare = matches!(left, Expr::Num(_, Bare));
-    let r_bare = matches!(right, Expr::Num(_, Bare));
     if op == "/" && b == 0. {
         return Err(Diagnostic::new("division by zero"));
     }
-    let same_dimension = u == v || (l_bare && v == Length) || (r_bare && u == Length);
+    let same_dimension =
+        u == v || (left.is_bare() && v == Length) || (right.is_bare() && u == Length);
     let common = if u == Scalar { v } else { u };
     let (n, unit) = match op {
         "+" | "-" if same_dimension || (a == 0. && u == Scalar) || (b == 0. && v == Scalar) => {
@@ -183,15 +188,16 @@ fn calculate(op: &str, left: &Expr, right: &Expr) -> Result<Expr> {
             )));
         }
     };
-    // A literal scaled by a dimensionless factor (e.g. 1.524 / tan(60 deg))
-    // can still supply an offset. A ratio of two lengths cannot.
-    let bare = unit == Scalar
-        && match op {
-            "*" => l_bare || r_bare,
-            "/" => l_bare,
-            _ => l_bare && r_bare,
-        };
-    finite(n, if bare { Bare } else { unit })
+    // Literal arithmetic can still supply an offset. Only Partdown 2
+    // extends this to scaled offsets such as 1.524 / tan(60 deg).
+    let unit = match (unit, left, op, right) {
+        (Scalar, Expr::Num(_, LegacyBare), "*" | "/", _)
+        | (Scalar, _, "*", Expr::Num(_, LegacyBare))
+        | (Scalar, Expr::Num(_, LegacyBare), _, Expr::Num(_, LegacyBare)) => LegacyBare,
+        (Scalar, _, _, _) if left.is_bare() && right.is_bare() => Bare,
+        _ => unit,
+    };
+    finite(n, unit)
 }
 fn finite(n: f64, u: Unit) -> Result<Expr> {
     if n.is_finite() {
@@ -260,7 +266,12 @@ fn math(name: &str, a: Args) -> Result<Expr> {
             // ACL 1 and Partdown 3 take the second argument in the first's unit.
             let (x, u) = a.pos[0].number()?;
             let y = a.pos[1].value(u)?;
-            finite(if name == "min" { x.min(y) } else { x.max(y) }, u)
+            let unit = if a.pos.iter().all(Expr::is_bare) {
+                Bare
+            } else {
+                u
+            };
+            finite(if name == "min" { x.min(y) } else { x.max(y) }, unit)
         }
         _ => Ok(Expr::Call(name.into(), a)),
     }
@@ -299,8 +310,15 @@ fn expand(e: &Expr, scope: &Scope, budget: &mut usize, depth: usize) -> Result<E
             // The body is evaluated in the scope of each sample, never at the call site.
             a.validate(1..=1, &["from", "to", "at", "count"])?;
             let key = a.pos[0].name()?;
-            let (lo, unit) = sub(a.get("from")?, budget)?.number()?;
-            let hi = sub(a.get("to")?, budget)?.value(unit)?;
+            let from = sub(a.get("from")?, budget)?;
+            let to = sub(a.get("to")?, budget)?;
+            let (lo, unit) = from.number()?;
+            let hi = to.value(unit)?;
+            let unit = if from.is_bare() && to.is_bare() {
+                Bare
+            } else {
+                unit
+            };
             let n = sub(a.get("count")?, budget)?.count()?;
             if n < 2 || key.contains(['.', '[']) {
                 return Err(Diagnostic::new(
@@ -413,6 +431,11 @@ pub(crate) fn parameter(
         Angle => "angle",
         Mass => "mass",
         Scalar => "ratio",
+        Area => {
+            return Err(Diagnostic::new(
+                "an area is not a supported parameter dimension",
+            ));
+        }
         _ => return Err(Diagnostic::new("unsupported parameter dimension")),
     });
     let u = match kind {

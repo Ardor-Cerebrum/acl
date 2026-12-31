@@ -689,6 +689,16 @@ fn cross_version_imports_load_original_text_and_check_units() {
     let err = compile_file(&entry, &Overrides::new(), None).unwrap_err();
     assert!(err.message.contains("incompatible units"), "{err}");
 
+    // An unmarked override and a ratio share a numeric value but have
+    // different length validity, even if the first import was cached.
+    let ratio = main.replace("3 cm", "30").replace(
+        "body =",
+        r#"use bad = part("pad.part", width: 30 mm / 1 mm) body ="#,
+    );
+    fs::write(&entry, ratio).unwrap();
+    let err = compile_file(&entry, &Overrides::new(), None).unwrap_err();
+    assert!(err.message.contains("ratio"), "{err}");
+
     let legacy = src
         .replace("partdown 3", "partdown 2")
         .replace("param width =", "param width: length =")
