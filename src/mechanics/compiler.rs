@@ -289,12 +289,13 @@ fn evaluate(
                     } else {
                         1
                     };
-                    let mirror = if asm && kind == "part" {
+                    let mirror = if asm && matches!(kind, "part" | "assembly") {
                         settings
                             .remove("mirror")
                             .as_ref()
                             .map(Expr::name)
                             .transpose()?
+                            .filter(|plane| *plane != "none")
                             .map(str::to_owned)
                     } else {
                         None

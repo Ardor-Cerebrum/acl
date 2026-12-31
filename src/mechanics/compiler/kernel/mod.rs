@@ -180,15 +180,19 @@ impl Geometry {
         };
         let mut matrix = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
         matrix[index][index] = -1.;
+        let reflection = Transform {
+            r: matrix,
+            t: Vec3::ZERO,
+        };
+        if !self.groups.is_empty() {
+            *self = self.placed(None, None);
+        }
         for sample in &mut self.samples {
-            sample.pose = sample.pose.then(&Transform {
-                r: matrix,
-                t: Vec3::ZERO,
-            });
+            sample.pose = sample.pose.then(&reflection);
         }
         Arc::make_mut(&mut self.body).transform_similar(matrix, Vec3::ZERO)?;
         for (_, local) in &mut self.leaves {
-            local.r = matrix;
+            *local = local.then(&reflection);
         }
         for thread in &mut self.threads {
             let mirror = |v: Vec3| {
@@ -320,13 +324,23 @@ impl Frame {
         same: bool,
         travel: f64,
         angle: f64,
+        [x, y]: [f64; 2],
     ) -> Result<Placement> {
         let p = parent.plane()?;
-        let f = Plane::new(
+        let mut f = Plane::new(
             p.origin + p.z * travel,
             if same { p.z } else { -p.z },
             p.radial(angle.to_radians()),
         )?;
+        // The two components describe one rotation in the parent's tangent plane.
+        let tilt = x.hypot(y);
+        if tilt > 0. {
+            f = f.transformed(&Transform::rotation(
+                f.origin,
+                p.x * x + p.y * y,
+                tilt.to_radians(),
+            ));
+        }
         Ok(Placement(
             self.plane()?
                 .to_transform()
