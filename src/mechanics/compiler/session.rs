@@ -50,6 +50,21 @@ impl AssemblySession {
         Self::from_snapshot(Snapshot::open(path, overrides)?, pose, None)
     }
 
+    /// Resolve a text assembly exclusively from the supplied sibling files.
+    /// The entry name must match a key. Imports also accept .part.txt and .asm.txt.
+    pub fn from_sources(
+        entry: &str,
+        sources: std::collections::BTreeMap<String, String>,
+        overrides: &Overrides,
+        pose: Option<&str>,
+    ) -> Result<Self> {
+        Self::from_snapshot(
+            Snapshot::from_sources(entry, sources, overrides)?,
+            pose,
+            None,
+        )
+    }
+
     fn from_snapshot(
         mut snapshot: Snapshot,
         pose: Option<&str>,

@@ -82,6 +82,8 @@ assert_eq!(assembly.solid.solids(), 2);
 
 For either domain, use `compile_design` or `compile_design_file`. Check [available operations and outputs](docs/modules.md#inspect-and-export) with `design.module()`. To [edit parameters in memory](docs/modules.md#edit-parameters-in-a-session), open a `DesignSession` or an `AssemblySession`. Both keep the last valid design if an edit fails.
 
+The [browser example](docs/browser.md) runs the Rust assembly session in a WebAssembly worker and draws the moving parts with WebGL.
+
 STEP generation runs on request. When upgrading from 0.1.0, handle the `Result` returned by `Model::step()`.
 
 ## Contributing

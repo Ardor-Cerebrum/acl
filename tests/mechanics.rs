@@ -92,7 +92,17 @@ fn assembly_uses_dimensions_and_rechecks_named_poses() {
     close(raised.solid.volume_mm3(), rest.solid.volume_mm3());
     assert_ne!(rest.step().unwrap(), raised.step().unwrap());
     assert_eq!(at(Some("nowhere")).unwrap_err().choices, ["raised"]);
-    let mut session = AssemblySession::open(Path::new(SLIDER), &Overrides::new(), None).unwrap();
+    let files = [
+        ("main.asm.txt".into(), fs::read_to_string(SLIDER).unwrap()),
+        ("body.acl".into(), BASE.into()),
+        (
+            "shuttle.part.txt".into(),
+            include_str!("../examples/slider/shuttle.part").into(),
+        ),
+    ];
+    let mut session =
+        AssemblySession::from_sources("main.asm.txt", files.into(), &Overrides::new(), None)
+            .unwrap();
     let state = session.set_pose(Some("raised")).unwrap();
     assert_eq!(state.size_mm, raised.solid.size_mm());
     assert_eq!(state.solids, 2);
@@ -751,6 +761,12 @@ fn imports_cannot_escape_or_loop() {
         let src = format!(r#"acl 1 part "Demo" {{ use b=part("{name}") body=import(b) }}"#);
         fs::write(&entry, src).unwrap();
         let err = compile_file(&entry, &Overrides::new(), None).unwrap_err();
+        assert!(err.message.contains(error), "{err}");
+        let assembly = format!(r#"acl 1 assembly "Demo" {{ use b=assembly("{name}") }}"#);
+        let files = [("a.part".into(), assembly)];
+        let err = AssemblySession::from_sources("a.part", files.into(), &Overrides::new(), None)
+            .err()
+            .unwrap();
         assert!(err.message.contains(error), "{err}");
     }
     #[cfg(unix)]
