@@ -46,7 +46,7 @@ cargo xtask verify examples
 cargo xtask package
 ```
 
-The Rust packager builds a ZIP in `target/dist`, extracts it, exercises the shell installer in a temporary home and runs the agent skill against the packaged examples. It publishes the ZIP to the output directory only after a successful test. The optional `--out DIR` selects another destination. CI repeats this on Linux and tests the four feature combinations. See the [0.1 contract](acl-0.1.md).
+The Rust packager builds a ZIP in `target/dist`, extracts it, exercises the shell installer in a temporary home and runs the agent skill against the packaged examples. It publishes the ZIP to the output directory only after a successful test. The optional `--out DIR` selects another destination. CI packages the default build on macOS and Linux and tests each [module](modules.md) separately on Linux. See the [0.1 contract](acl-0.1.md).
 
 ## Dependencies
 
