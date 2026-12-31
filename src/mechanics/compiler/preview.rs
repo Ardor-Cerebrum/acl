@@ -20,7 +20,7 @@ pub enum Preview {
 
 impl Preview {
     /// Return the report source and display mesh from one evaluation, before encoding.
-    /// Motion sweeps cover other poses, so their checks are reported as `not_run`.
+    /// Motion sweeps are `not_run`. Compile the design before exporting it.
     pub fn open(path: &Path, settings: &Overrides, pose: Option<&str>) -> Result<(Design, Self)> {
         let mut snapshot = Snapshot::open(path, settings)?;
         snapshot.project.pose_only = true;

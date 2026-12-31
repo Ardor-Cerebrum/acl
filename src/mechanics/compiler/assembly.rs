@@ -937,7 +937,7 @@ impl Mechanism {
                     if !engagements.is_empty() {
                         details.diagnostics.push(Warning::new(WarningCode::ThreadFit, "Threaded fits account for interference confined to coaxial shank and pilot envelopes. Verify the thread form and material before manufacture."));
                     }
-                    if plan.pose_only && (continuous || !drives.is_empty()) {
+                    if plan.pose_only && !drives.is_empty() {
                         return Ok(json!({"kind":k,"name":"no_collisions()","status":"not_run",
                             "continuous":continuous,"drivers":drives.keys().collect::<Vec<_>>(),
                             "detail":"no component collisions at the selected pose. The motion sweep was not run",

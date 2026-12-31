@@ -1,6 +1,9 @@
 #![cfg(feature = "brep")]
 
-use ardor_cad::{Model, Overrides, compile, compile_file, mechanics::AssemblySession};
+use ardor_cad::{
+    Model, Overrides, compile, compile_file,
+    mechanics::{AssemblySession, Preview},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{f64::consts::PI, fs};
 
@@ -376,6 +379,10 @@ fn collision_inside_travel_is_reported_even_when_both_endpoints_clear() {
         pose high=[motion:10 mm]
         check no_collisions(sweep:[motion])
     }"#;
+    let previewed = |file: &str| {
+        let (design, _) = Preview::open(&dir.path().join(file), &Overrides::new(), None)?;
+        Ok::<_, ardor_cad::Diagnostic>(design.inspect().report()["details"]["checks"][0].clone())
+    };
     for pose in [None, Some("high")] {
         fs::write(&path, asm.replace("sweep:[motion]", "sweep:[]")).unwrap();
         compile_file(&path, &Overrides::new(), pose).unwrap();
@@ -383,6 +390,15 @@ fn collision_inside_travel_is_reported_even_when_both_endpoints_clear() {
         let err = compile_file(&path, &Overrides::new(), pose).unwrap_err();
         assert!(err.message.contains("motion="), "{err}");
     }
+    assert_eq!(previewed("travel.asm").unwrap()["status"], "not_run");
+    let outer = r#"partdown 3 assembly "Outer" { use inner=assembly("travel.asm") }"#;
+    fs::write(dir.path().join("outer.asm"), outer).unwrap();
+    assert_eq!(previewed("outer.asm").unwrap()["status"], "not_run");
+    fs::write(&path, asm.replace("xy(-5 mm)", "xy(0 mm)")).unwrap();
+    assert_eq!(
+        previewed("travel.asm").unwrap_err().check.unwrap()["status"],
+        "failed"
+    );
     fs::write(&path, asm.replace("xy(-5 mm)", "xy(3 mm)")).unwrap();
     let clear = compile_file(&path, &Overrides::new(), None).unwrap();
     assert_eq!(clear.details.checks[0]["samples"]["motion"], 21);
@@ -399,6 +415,7 @@ fn collision_inside_travel_is_reported_even_when_both_endpoints_clear() {
     let continuous = short.replace("sweep:[motion]", "sweep:[motion],continuous:true");
     let err = run(&continuous).unwrap_err();
     assert!(err.message.contains("path t="), "{err}");
+    assert_eq!(previewed("travel.asm").unwrap()["status"], "not_run");
     let clear = run(&continuous.replace("xy(-2 mm)", "xy(3 mm)")).unwrap();
     assert!(clear.details.checks[0]["intervals"].as_u64().unwrap() > 0);
     assert!(run(&continuous.replace("[motion]", "[]")).is_err());
