@@ -8,7 +8,9 @@ Follow the [agent walkthrough](docs/guide.md#fix-a-clearance-failure) to find a 
 
 ## Try ACL
 
-Download the [latest release](https://github.com/Ardor-Cerebrum/acl/releases/latest) for macOS arm64 or Linux x86_64. Extract the ZIP into an empty directory and run these commands there.
+Download [0.2.0-alpha.1](https://github.com/Ardor-Cerebrum/acl/releases/tag/v0.2.0-alpha.1) for macOS arm64 or Linux x86_64 to try the agent walkthrough and offline previews. The [latest stable release](https://github.com/Ardor-Cerebrum/acl/releases/latest) also supports the drilling jig below.
+
+Extract the ZIP into an empty directory and run these commands there.
 
 ```sh
 ./bin/acl --version

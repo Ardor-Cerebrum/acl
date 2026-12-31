@@ -10,6 +10,7 @@ Each [CI run](https://github.com/Ardor-Cerebrum/acl/actions/workflows/ci.yml) ke
 
 - A pull request build such as `0.2.0-pr.42+gabcdef012345` identifies the PR and its head commit.
 - A push to `main` produces a build such as `0.2.0-dev.57+gabcdef012345` with the workflow run number and commit.
+- A published prerelease such as `0.2.0-alpha.1` has its own tag and archives. [Latest stable](https://github.com/Ardor-Cerebrum/acl/releases/latest) continues to point to the stable release.
 - Local builds use the Cargo package version by default. To reproduce a CI build from a full checkout with tags, run `ACL_BUILD_VERSION="$(cargo xtask release --build pr.42)" cargo build --release --locked`.
 
 `acl --version`, `acl --version --json` and the ZIP name report the same compiler version. The language header stays `acl 1`.
@@ -20,16 +21,16 @@ Run `cargo xtask release` from an up-to-date `main` to preview the next version 
 
 Before 1.0, `feat:` and breaking changes bump the minor version. Other changes bump the patch. Scoped subjects such as `feat(scene):`, a `!` before the colon and a `BREAKING CHANGE:` footer are recognized. Review the proposal and choose the actual version when the milestone is ready.
 
-For example, to prepare 0.2.0 from a clean checkout, use
+To prepare a prerelease from a clean checkout, use
 
 ```sh
-git switch -c release/v0.2.0
-cargo xtask release --prepare 0.2.0
+git switch -c release/v0.2.0-alpha.1
+cargo xtask release --prepare 0.2.0-alpha.1
 ```
 
-Edit `docs/releases/v0.2.0.md` for users. Commit it with `Cargo.toml` and `Cargo.lock` and open a pull request against `main`. The preparation command runs locally and creates no tag.
+Edit `docs/releases/v0.2.0-alpha.1.md` for users. Commit it with `Cargo.toml` and `Cargo.lock` and open a pull request against `main`. The preparation command runs locally and creates no tag. Use the same steps for a later prerelease or the final `0.2.0`. Each version must advance from the one in `Cargo.toml`. Reserve `+build` metadata for CI.
 
-After merging the release PR, run **Actions → Rust → Run workflow** on `main`. Enter the reviewed tag, for example `v0.2.0`. Leave **Publish** off for a dry run. Check both native archives, then run again with **Publish** enabled on the same revision. Every run tests the selected revision and checks the tag against the compiler version, notes and archives.
+After merging the release PR, run **Actions → Rust → Run workflow** on `main`. Enter the reviewed tag, for example `v0.2.0-alpha.1`. Leave **Publish** off for a dry run. Check both native archives, then run again with **Publish** enabled on the same revision. Every run tests the selected revision and checks the tag against the compiler version, notes and archives. The workflow marks versions with a prerelease suffix as GitHub prereleases.
 
 Publication creates a tag only if it is missing. A tag at a different commit stops the run. Retrying a published version at the same commit leaves its files intact. If an upload left a draft, inspect it before retrying.
 

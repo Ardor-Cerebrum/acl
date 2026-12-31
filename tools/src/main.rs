@@ -39,7 +39,7 @@ struct Cli {
 enum Task {
     /// Preview a release, prepare a review branch, or identify a development build.
     Release {
-        /// Write the selected stable version and draft notes in a clean worktree.
+        /// Write a release or prerelease version and draft notes in a clean worktree.
         #[arg(long)]
         prepare: Option<semver::Version>,
         /// Print a prerelease version for this checkout, e.g. --build pr.42.

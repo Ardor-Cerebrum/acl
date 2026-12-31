@@ -32,6 +32,19 @@ fn proposal(previous: &Version, log: &str) -> Option<Version> {
     })
 }
 
+fn check_release(previous: &Version, current: &Version, next: &Version) -> Result<()> {
+    // A prerelease can already be on main while the last stable tag stays put.
+    ensure!(
+        current == previous || (current > previous && !current.pre.is_empty()),
+        "expected v{previous} or a newer prerelease in Cargo.toml"
+    );
+    ensure!(
+        next > current && next.build.is_empty(),
+        "select a version newer than {current} without build metadata"
+    );
+    Ok(())
+}
+
 pub fn run(prepare: Option<Version>, build: Option<Prerelease>) -> Result<()> {
     let tag = git(&[
         "describe",
@@ -89,16 +102,12 @@ pub fn run(prepare: Option<Version>, build: Option<Prerelease>) -> Result<()> {
         return Ok(());
     };
     let version = prepare.as_ref().unwrap_or(&suggested);
-    ensure!(
-        version > &previous && version.pre.is_empty() && version.build.is_empty(),
-        "select a stable version newer than {tag}"
-    );
     let mut notes = format!("## ACL {version}\n\n");
     for subject in log.split_terminator('\0').filter_map(|s| s.lines().next()) {
         notes.push_str(&format!("- {subject}\n"));
     }
     if prepare.is_some() {
-        ensure!(current == previous, "Cargo.toml already differs from {tag}");
+        check_release(&previous, &current, version)?;
         write_release(&manifest, &current, version, &notes)?;
     }
     print!("{notes}");
@@ -152,5 +161,21 @@ mod tests {
         ] {
             assert_eq!(proposal(&base, log), Some(Version::new(0, 2, 0)));
         }
+
+        let alpha = Version::parse("0.2.0-alpha.1").unwrap();
+        let beta = Version::parse("0.2.0-beta.1").unwrap();
+        let stable = Version::new(0, 2, 0);
+        for (from, to) in [
+            (&base, &alpha),
+            (&alpha, &beta),
+            (&beta, &stable),
+            (&base, &stable),
+        ] {
+            check_release(&base, from, to).unwrap();
+        }
+        for invalid in ["0.2.0-alpha.1", "0.2.0-beta.1", "0.2.0-rc.1+local"] {
+            assert!(check_release(&base, &beta, &Version::parse(invalid).unwrap()).is_err());
+        }
+        assert!(check_release(&base, &stable, &Version::new(0, 2, 1)).is_err());
     }
 }
