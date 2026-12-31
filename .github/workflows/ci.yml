@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Reviewed version on main (vX.Y.Z)
+        description: Reviewed tag on main (e.g. v0.2.0-alpha.1 or v0.2.0)
         required: true
         type: string
       publish:
@@ -77,7 +77,8 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             test "$GITHUB_REF" = refs/heads/main
-            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+            version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
+            [[ "$TAG" == "v$version" && "$version" != *+* ]] || exit 1
             test -s "docs/releases/$TAG.md"
           else
             label="dev.$GITHUB_RUN_NUMBER"
@@ -158,5 +159,7 @@ jobs:
             echo "Already released $TAG at $GITHUB_SHA"
             exit 0
           fi
-          gh release create "$TAG" --verify-tag --title "ACL ${TAG#v}" \
+          flags=()
+          if [[ "$TAG" == *-* ]]; then flags=(--prerelease --latest=false); fi
+          gh release create "$TAG" --verify-tag "${flags[@]}" --title "ACL ${TAG#v}" \
             --notes-file "docs/releases/$TAG.md" dist/*.zip dist/*-SHA256SUMS.txt
