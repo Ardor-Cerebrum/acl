@@ -465,9 +465,9 @@ impl super::Geometry {
                 if phase.abs() > screw.allowance / (2. * 3f64.sqrt()) + 1e-7 {
                     return Err(Diagnostic::new("thread flanks out of phase"));
                 }
-                screw.verify_flanks(&self.body, lo, hi)?;
+                screw.verify_flanks(self.brep(), lo, hi)?;
                 let (u, v) = ((lo - offset.z) * sign, (hi - offset.z) * sign);
-                hole.verify_flanks(&nut.body, u.min(v), u.max(v))?;
+                hole.verify_flanks(nut.brep(), u.min(v), u.max(v))?;
                 if found.is_some() {
                     return Err(Diagnostic::new("ambiguous threaded engagement"));
                 }
