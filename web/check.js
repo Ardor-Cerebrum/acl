@@ -37,6 +37,7 @@ async function verify() {
     () => { throw new Error("invalid lift accepted"); },
     error => equal(error, native.invalid, "diagnostic"),
   );
+  equal((await send("state")).result, native.state, "last accepted state");
   check((await send("scene")).result, native.moved);
   await send("pose", { pose: "raised" });
   check((await send("scene")).result, native.raised);

@@ -40,11 +40,12 @@ fn reference() -> Value {
     let lift = |n| Overrides::from([("lift".into(), n)]);
     s.set_joints(&lift(4.5)).unwrap();
     let moved = frame(&s);
+    let state = json!(s.state());
     let mut error = s.set_joints(&lift(31.)).unwrap_err();
     error.file = error.file.and_then(|p| p.file_name().map(PathBuf::from));
     s.set_pose(Some("raised")).unwrap();
     json!({
-        "rest": rest, "moved": moved, "raised": frame(&s), "invalid": error,
+        "rest": rest, "moved": moved, "state": state, "raised": frame(&s), "invalid": error,
         "xiao": project("examples/xiao", &["main.asm", "carrier.acl", "tray.acl"]),
         "board": frame(&open("examples/xiao/main.asm")),
     })

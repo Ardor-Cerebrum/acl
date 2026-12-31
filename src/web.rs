@@ -19,6 +19,10 @@ impl Assembly {
         self.frame(self.0.scene().map_err(error)?)
     }
 
+    pub fn state(&self) -> Result<String, JsValue> {
+        encode(self.0.state())
+    }
+
     pub fn set_joints(&mut self, values: &str) -> Result<String, JsValue> {
         let values = decode(values)?;
         self.update(|session| session.set_joints(&values).map(|_| ()))
@@ -50,14 +54,17 @@ impl Assembly {
             scene: T,
         }
         let state = self.0.state();
-        serde_json::to_string(&Frame {
+        encode(&Frame {
             size_mm: state.size_mm,
             volume_mm3: state.volume_mm3,
             solids: state.solids,
             scene,
         })
-        .map_err(|e| error(Diagnostic::new(e)))
     }
+}
+
+fn encode(value: &impl Serialize) -> Result<String, JsValue> {
+    serde_json::to_string(value).map_err(|e| error(Diagnostic::new(e)))
 }
 
 fn decode<T: DeserializeOwned>(text: &str) -> Result<T, JsValue> {

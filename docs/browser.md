@@ -75,9 +75,16 @@ and the import chain when available. Protocol errors use `worker_error`.
 | --- | --- | --- |
 | `open` | `entry`, `files` | Full [scene](modules.md#draw-an-assembly-and-update-its-pose) with local meshes, joints and transforms |
 | `scene` | | Full current scene |
+| `state` | | Native `AssemblyState` with joint values, frames, named poses and checks, without meshes |
 | `move` | `values` keyed by independent joint path in mm or degrees | Pose changes |
 | `pose` | `pose` as a name or `null` for rest | Pose changes |
 | `close` | | Releases the Rust session and returns `null` |
+
+For controls, request `state` and match `details.metadata.joints` to
+`scene.assets.joints` by name. The records include `position` and `rest` for
+scalar drives and `tilt_deg` for ball joints. Look up the joint's parent and
+child in `details.frames` for their current origins and axes. The worker
+leaves this data out of pose updates so a drag can reuse the same meshes.
 
 Each scene or update includes `size_mm`, `volume_mm3` and `solids`. Apply
 changed transform entries by instance path. Replace `checks` and `diagnostics`

@@ -25,6 +25,7 @@ function run({ op, entry, files, values, pose }) {
   if (!session) throw new Error("Open an assembly first");
   switch (op) {
     case "scene": return JSON.parse(session.scene());
+    case "state": return JSON.parse(session.state());
     case "move":
       if (!values) throw new Error("Expected joint values");
       return JSON.parse(session.set_joints(JSON.stringify(values)));
