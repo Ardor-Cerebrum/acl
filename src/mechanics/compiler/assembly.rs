@@ -280,7 +280,8 @@ impl Joint {
                     .map_or(Ok(0.), |v| v.value(Unit::Angle))
             };
             c.tilt = [axis("x")?, axis("y")?];
-            if c.tilt[0].hypot(c.tilt[1]) > limit {
+            // Resolving a point on the cone into two components can round its norm up by one ULP.
+            if c.tilt[0].hypot(c.tilt[1]) > limit.next_up() {
                 return Err(Diagnostic::new(format!(
                     "joint '{}' outside tilt limit {limit}",
                     self.name

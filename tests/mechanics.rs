@@ -412,17 +412,19 @@ fn mirrored_ball_joints_keep_their_pivot_and_share_one_tilt_limit() {
     let matrix = delta.transforms["left.rotor"];
     close(matrix[0][3], -80.);
     close(matrix[0][1], 1.);
+    // A valid point on the rim can round to 90.00000000000001 degrees.
+    let (sin, cos) = 8_f64.to_radians().sin_cos();
     session
         .set_joints(&Overrides::from([
-            ("left.roll.x".into(), 54.),
-            ("left.roll.y".into(), 72.),
+            ("left.roll.x".into(), 90. * cos),
+            ("left.roll.y".into(), 90. * sin),
         ]))
         .unwrap();
     let accepted = session.scene().unwrap();
     for path in ["left.roll.y", "left.roll.z", "left.lock"] {
         assert!(
             session
-                .set_joints(&Overrides::from([(path.into(), 73.)]))
+                .set_joints(&Overrides::from([(path.into(), 90. * sin + 1e-8)]))
                 .is_err()
         );
         assert_eq!(session.scene().unwrap().transforms, accepted.transforms);
