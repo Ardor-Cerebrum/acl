@@ -14,6 +14,7 @@ const HELP: &str = "ACL • Ardor CAD Language
   acl sweep FILE [--json]
   acl check FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
   acl info  FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
+  acl preview FILE -o VIEW.png [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
   acl build FILE -o OUTPUT [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
 
 Use acl modules --json for available modules and output formats.
@@ -74,7 +75,7 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
             }
             return Ok(());
         }
-        "info" | "check" | "build" => (),
+        "info" | "check" | "build" | "preview" => (),
         _ => {
             return Err(error("unknown command. See acl --help"));
         }
@@ -104,7 +105,7 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
                     return Err(error(format!("duplicate override '{name}'")));
                 }
             }
-            "-o" | "--output" if command == "build" && output.is_none() => {
+            "-o" | "--output" if matches!(command, "build" | "preview") && output.is_none() => {
                 output = Some(args.next().ok_or_else(|| error("missing output path"))?);
             }
             _ => return Err(error(format!("unexpected option '{flag}'"))),
@@ -113,11 +114,32 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     if command == "build" && output.is_none() {
         return Err(error("build requires -o FILE"));
     }
+    let preview = command == "preview";
+    let extension = output
+        .and_then(|path| Path::new(path).extension()?.to_str())
+        .unwrap_or("");
+    if preview && (input == "-" || !extension.eq_ignore_ascii_case("png")) {
+        return Err(error("preview requires a project file and -o VIEW.png"));
+    }
     let located = |mut error: Diagnostic| {
         error.file.get_or_insert_with(|| input.into());
         json!(error)
     };
-    let design = if input == "-" {
+    #[cfg(feature = "brep")]
+    let mut image = None;
+    let design = if preview {
+        #[cfg(not(feature = "brep"))]
+        return Err(
+            json!({"code":"unavailable_capability","message":"preview requires the brep feature"}),
+        );
+        #[cfg(feature = "brep")]
+        ardor_cad::mechanics::Preview::open(Path::new(input), &overrides, pose).map(
+            |(design, view)| {
+                image = Some(view);
+                design
+            },
+        )
+    } else if input == "-" {
         if pose.is_some() {
             return Err(error("pose requires a project file"));
         }
@@ -131,12 +153,8 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         compile_design_file(Path::new(input), &overrides, pose)
     }
     .map_err(located)?;
-    let export = output
-        .map(|path| {
-            let extension = Path::new(path)
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or("");
+    let export = (command == "build")
+        .then(|| {
             let format = design.module().format(extension)?;
             design.prepare_export(format)
         })
@@ -153,16 +171,24 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         return Err(
             json!({"code":"strict_warnings","file":first.file.as_deref().unwrap_or_else(||Path::new(input)),
             "line":first.line,"column":first.column, "message":first.message,
-            "warnings":details.warnings, "diagnostics":details.diagnostics}),
+            "warnings":details.warnings, "diagnostics":details.diagnostics, "verification":view.verification()}),
         );
     }
     if let (Some(path), Some(export)) = (output, &export) {
         write_output(path, &export.encode().map_err(located)?)?;
     }
+    #[cfg(feature = "brep")]
+    if let (Some(path), Some(image)) = (output, image) {
+        write_output(path, &image.png().map_err(located)?)?;
+    }
     if as_json {
         let mut report = view.report();
         report["ok"] = json!(true);
         report["output"] = json!(output);
+        #[cfg(feature = "brep")]
+        if preview {
+            report["preview"] = ardor_cad::mechanics::Preview::metadata(pose);
+        }
         println!("{report}");
         return Ok(());
     }

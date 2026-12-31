@@ -13,7 +13,9 @@ mod compiler;
 #[cfg(feature = "brep")]
 pub(crate) use compiler::Project;
 #[cfg(feature = "brep")]
-pub use compiler::{AssemblySession, AssemblyState, Brep, Dependencies, Dependency, scene};
+pub use compiler::{
+    AssemblySession, AssemblyState, Brep, Dependencies, Dependency, Preview, scene,
+};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Frame {
@@ -111,6 +113,7 @@ const BREP_OPERATIONS: &[&str] = &[
     "pose",
     "assembly_session",
     "scene",
+    "preview_png",
     #[cfg(feature = "electronics")]
     "board_import",
 ];

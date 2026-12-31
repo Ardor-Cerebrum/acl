@@ -1,5 +1,7 @@
 # ACL 0.1
 
+For offline previews and explicit check status in builds after 0.1.0, see the [agent walkthrough](guide.md#fix-a-clearance-failure).
+
 The compiler version is `0.1.0`. Keep the language header `acl 1`. Pin the compiler version for repeatable work. The following contract covers local files and the CLI. The Rust API and internal geometry representation can change.
 
 ## Documents and modules

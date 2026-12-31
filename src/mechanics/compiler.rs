@@ -4,6 +4,8 @@ mod assembly;
 use crate::language::{Args, Expr, Unit, eval};
 use crate::{Warning, WarningCode};
 mod kernel;
+mod preview;
+pub use preview::Preview;
 mod project;
 mod session;
 mod syntax;
@@ -33,6 +35,8 @@ pub struct Brep {
     pub solids: usize,
     #[serde(skip)]
     geometry: Geometry,
+    #[serde(skip)]
+    face_colors: kernel::FaceColors,
 }
 
 impl Brep {
@@ -84,7 +88,11 @@ struct Component {
 }
 
 pub(super) fn build(mut input: Input<'_>) -> Result<Model> {
-    let mut d = load(&mut input, None)?;
+    let d = load(&mut input, None)?;
+    model(d, input.header)
+}
+
+fn model(mut d: Design, header: SourceHeader) -> Result<Model> {
     // One-shot callers can release unplaced components before export.
     d.mechanism = None;
     let (size, volume, solids) = d.geometry.measure()?;
@@ -93,10 +101,11 @@ pub(super) fn build(mut input: Input<'_>) -> Result<Model> {
         volume,
         solids,
         geometry: d.geometry,
+        face_colors: d.face_colors,
     }));
     Ok(Model {
-        domain: input.header.domain,
-        dialect: input.header.dialect,
+        domain: header.domain,
+        dialect: header.dialect,
         title: d.title,
         parameters: d.params,
         material: d.material,
@@ -152,6 +161,21 @@ fn finish_diagnostics(details: &mut Details) {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+}
+
+fn record_check(
+    details: &mut Details,
+    mut check: Value,
+    file: Option<&Path>,
+    line: usize,
+    column: usize,
+) {
+    check["file"] = json!(file.and_then(Path::file_name).map(|s| s.to_string_lossy()));
+    check["line"] = line.into();
+    check["column"] = column.into();
+    check["status"] = "passed".into();
+    check["passed"] = true.into();
+    details.checks.push(check);
 }
 
 fn material(name: &str, a: &Args) -> Result<Value> {
@@ -423,9 +447,12 @@ fn evaluate(
                 }
                 Kind::Fit(e) if asm => plan.fits.push((id.clone(), val(&e)?)),
                 Kind::Check(e) if asm => plan.checks.push((stmt.line, stmt.column, val(&e)?)),
-                Kind::Check(e) => part
-                    .check(&val(&e)?, &mut d.details)
-                    .map_err(|e| e.code(crate::ErrorCode::CheckFailed))?,
+                Kind::Check(e) => {
+                    let check = part
+                        .check(&val(&e)?)
+                        .map_err(|e| e.code(crate::ErrorCode::CheckFailed))?;
+                    record_check(&mut d.details, check, path, stmt.line, stmt.column);
+                }
                 Kind::Material(s, a) if !asm => {
                     meta["material"] = material(&s, &a)?;
                     d.material = Some(s)

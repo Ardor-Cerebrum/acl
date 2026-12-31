@@ -135,12 +135,11 @@ impl AssemblySession {
                 assets
             }
         };
-        Ok(Scene {
+        Ok(Scene::placed(
             assets,
-            transforms: self.state.placement.geometry.transforms(),
-            checks: self.state.details.checks.clone(),
-            diagnostics: self.state.details.diagnostics.clone(),
-        })
+            &self.state.placement.geometry,
+            &self.state.details,
+        ))
     }
 
     /// Replace all manual drives with a named pose, or restore rest with `None`.

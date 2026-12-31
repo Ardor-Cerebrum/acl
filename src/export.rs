@@ -150,10 +150,32 @@ impl<'a> Inspection<'a> {
         }
     }
 
+    /// Results apply to the root design only. A nested check cannot clear the whole assembly.
+    pub fn verification(&self) -> Value {
+        let mut status = json!({"strength":"unsupported", "thermal":"unsupported"});
+        if let Some(model) = self.model {
+            status["geometry"] = "passed".into();
+            for kind in ["clearance", "no_collisions"] {
+                let ran = model.details.checks.iter().any(|check| {
+                    check["kind"] == kind
+                        && check.get("instance").is_none()
+                        && check["passed"] == true
+                });
+                status[kind] = if ran { "passed" } else { "not_run" }.into();
+            }
+        }
+        #[cfg(feature = "electronics")]
+        if let Design::Board(_) = self.source {
+            status["electrical"] = "passed".into();
+            status["layout"] = "passed".into();
+        }
+        status
+    }
+
     /// The same fields as `acl info --json`, without the CLI status or output path.
     pub fn report(&self) -> Value {
         let mut report = json!({"module":self.source.module().name, "title":self.title(),
-            "parameters":self.source.parameters()});
+            "parameters":self.source.parameters(),"verification":self.verification()});
         if let Some(model) = self.model {
             report["dialect"] = json!(model.dialect);
             report["material"] = json!(model.material);

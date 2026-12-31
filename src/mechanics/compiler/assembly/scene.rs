@@ -1,5 +1,5 @@
 //! A renderer can keep one set of local meshes and apply successive world transforms.
-use super::super::{Design, Result};
+use super::super::{Design, Details, Geometry, Result};
 use super::Mechanism;
 use crate::{Diagnostic, Warning};
 use serde::Serialize;
@@ -33,6 +33,19 @@ pub struct Delta<'a> {
 }
 
 impl Scene {
+    pub(in crate::mechanics::compiler) fn placed(
+        assets: Arc<Assets>,
+        geometry: &Geometry,
+        details: &Details,
+    ) -> Self {
+        Self {
+            assets,
+            transforms: geometry.transforms(),
+            checks: details.checks.clone(),
+            diagnostics: details.diagnostics.clone(),
+        }
+    }
+
     /// Look up the local mesh of a picked instance. Face and edge indices are local to it.
     pub fn mesh(&self, path: &str) -> Option<&Mesh> {
         self.assets
@@ -111,7 +124,7 @@ pub struct Joint {
     pub source: Source,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct Mesh {
     pub file: String,
     /// True for a sampled surface with no underlying analytic faces.

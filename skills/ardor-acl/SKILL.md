@@ -21,6 +21,8 @@ Use the CLI directly. Prefer a trusted `acl` on PATH or `$HOME/.local/bin/acl`. 
 - Read `details.diagnostics` on mechanical success and `error.diagnostics` on strict rejection. Report the code, location and effect of each relevant approximation. Use `--strict` for the final check and export. If blocked, explain the limitation before offering a non-strict preview.
 - Treat `sampled_surface` as a mesh preview. Check the grid spacing, sections and thin features. STEP export and solid collision or clearance checks are unavailable for sampled geometry.
 - For boards check electrical connectivity and layout, then verify the enclosure and connector clearance separately at the same settings. Keep access gauges out of the product export.
+- Read `verification` for the root design, `details.checks` for scope and measurements, and `error.check` on rejection. Only claim a pass for the checks that ran. Identify failed, unrun and unsupported checks separately. Keep strength and thermal behaviour unverified unless independently tested.
+- When `acl modules --json` lists `preview_png`, run `acl preview FILE --strict --json -o view.png` offline with the same overrides and pose as the export. Inspect the image for unexpected placement. Use measured clearances for fit. See `acl guide mechanics` for a failed check and correction.
 
 ## Example using the bundled XIAO project
 
@@ -33,6 +35,7 @@ acl sweep examples/xiao/access.asm --json
 acl check examples/xiao/carrier.acl --set shift=4 --strict --json
 acl check examples/xiao/main.asm --set shift=4 --strict --json
 acl check examples/xiao/access.asm --set shift=4 --strict --json
+acl preview examples/xiao/main.asm --set shift=4 --strict --json -o assembly.png
 acl build examples/xiao/carrier.acl --set shift=4 --strict --json -o carrier.kicad_pcb
 acl build examples/xiao/main.asm --set shift=4 --strict --json -o assembly.step
 ```

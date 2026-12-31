@@ -31,6 +31,8 @@ impl Module for Electronics {
             "net",
             #[cfg(feature = "brep")]
             "board_envelope",
+            #[cfg(feature = "brep")]
+            "preview_png",
         ],
         checks: &[
             "parameter_range",
@@ -51,7 +53,15 @@ impl Module for Electronics {
             return Err(Diagnostic::new("pose requires an assembly"));
         }
         let board = parse::parse(input)?;
-        check::validate(&board).map_err(|e| e.code(crate::ErrorCode::Layout))?;
+        check::validate(&board).map_err(|err| {
+            let err = err.code(crate::ErrorCode::Layout);
+            let kind = if err.code == crate::ErrorCode::Electrical {
+                "electrical"
+            } else {
+                "layout"
+            };
+            err.with_check(serde_json::json!({"kind":kind,"status":"failed"}))
+        })?;
         Ok(board)
     }
 }

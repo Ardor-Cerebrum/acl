@@ -23,9 +23,10 @@ required-features = ["brep", "electronics"]
 [features]
 default = ["brep", "electronics"]
 electronics = []
-brep = ["dep:springrep", "dep:base64", "dep:boolmesh", "dep:clipper2-rust", "serde/rc"]
+brep = ["dep:springrep", "dep:base64", "dep:boolmesh", "dep:clipper2-rust", "dep:png", "serde/rc"]
 
 [dependencies]
+png = { version = "0.18", optional = true }
 base64 = { version = "0.22", optional = true }
 boolmesh = { version = "0.2.3", optional = true }
 clipper2-rust = { version = "2.0.4", optional = true }

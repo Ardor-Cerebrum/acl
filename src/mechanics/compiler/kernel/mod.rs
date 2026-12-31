@@ -91,7 +91,8 @@ impl Geometry {
         if self.sampled() {
             return Err(Diagnostic::new(
                 "this check requires analytic solids and cannot test a sampled surface",
-            ));
+            )
+            .code(crate::ErrorCode::UnavailableCapability));
         }
         Ok(())
     }
