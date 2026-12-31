@@ -197,18 +197,20 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         for warning in &details.diagnostics {
             print_warning(&json!(warning));
         }
-        if command == "info" {
-            if !details.poses.is_empty() {
-                println!("  poses: {}", details.poses.join(", "));
-            }
-            for c in &details.checks {
-                if let Some(text) = c["detail"].as_str() {
-                    match c["instance"].as_str() {
-                        Some(path) => println!("  [{path}] {text}"),
-                        None => println!("  {text}"),
-                    }
+        if command == "info" && !details.poses.is_empty() {
+            println!("  poses: {}", details.poses.join(", "));
+        }
+        for c in &details.checks {
+            if (command == "info" || c["status"] == "not_run")
+                && let Some(text) = c["detail"].as_str()
+            {
+                match c["instance"].as_str() {
+                    Some(path) => println!("  [{path}] {text}"),
+                    None => println!("  {text}"),
                 }
             }
+        }
+        if command == "info" {
             for p in design.parameters() {
                 let unit = match p.kind.as_str() {
                     "length" => " mm",
