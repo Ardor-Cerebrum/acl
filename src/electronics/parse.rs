@@ -224,7 +224,7 @@ pub(super) fn parse(input: Input<'_>) -> Result<Board> {
                         let setting = input
                             .overrides
                             .get(&id)
-                            .map(|v| Expr::Num(*v, Unit::Scalar));
+                            .map(|v| Expr::Num(*v, Unit::Length));
                         let (p, v) = eval::parameter(
                             &id,
                             None,

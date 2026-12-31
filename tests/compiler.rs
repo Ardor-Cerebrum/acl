@@ -79,12 +79,29 @@ fn lengths_and_ranges_use_millimetres() {
     assert_eq!(changed.solid.size_mm(), [15., 15., 2.]);
     let expr = PAD.replace("24 mm", "(1 inch + 2 * 1 cm) / 2");
     near(model(&expr).solid.size_mm()[0], 22.7);
-    near(
-        model(&PAD.replace("rect(width", "rect(width + 2"))
-            .solid
-            .size_mm()[0],
-        26.,
-    );
+    // A frame requires the general feature path. Neither it nor colour
+    // metadata can change which expressions count as lengths.
+    for extra in ["", "color \"#456782\"", "frame end = place(body.top)"] {
+        let source = PAD.replace(
+            "body = extrude(plan, 4 mm)",
+            &format!("body = extrude(plan, 4 mm) {extra}"),
+        );
+        let rect = |width: &str| source.replace("rect(width", &format!("rect({width}"));
+        for width in ["width + 2", "2 + width", "width + 2 mm"] {
+            near(model(&rect(width)).solid.size_mm()[0], 26.);
+        }
+        near(
+            model(&rect("width + 0 * cos(30 deg)")).solid.size_mm()[0],
+            24.,
+        );
+        reject(&rect("width / 2 mm"), "ratio");
+        reject(&rect("width + width / 2 mm"), "incompatible units");
+        reject(
+            &source.replace("width = 24 mm", "width: length = 24 mm / 1 mm"),
+            "ratio",
+        );
+        reject(&source.replace("12..50", "(12 mm / 1 mm)..50"), "ratio");
+    }
 }
 
 #[test]
@@ -98,12 +115,6 @@ fn invalid_values_do_not_silently_change_the_design() {
         assert!(compile(PAD, &Overrides::from([(key.into(), value)])).is_err());
     }
     reject(&PAD.replace("24 mm", "24 mm / 0"), "division by zero");
-    reject(&PAD.replace("rect(width", "rect(width / 2 mm"), "ratio");
-    reject(
-        &PAD.replace("width = 24 mm", "width: length = 24 mm / 1 mm"),
-        "ratio",
-    );
-    reject(&PAD.replace("12..50", "(12 mm / 1 mm)..50"), "ratio");
     reject(
         &PAD.replace(
             "param width = 24 mm in 12..50 mm",

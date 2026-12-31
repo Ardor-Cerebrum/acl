@@ -1,12 +1,84 @@
 //! Put disjoint through holes in the extrusion profile. This keeps the
 //! cylindrical walls analytic without a separate boolean cut per bore.
-use super::super::{check_plate_length, syntax::plate_face};
+use super::super::{Kind, Program};
 use super::{Args, Diagnostic, Expr, Geometry, Result, Sketch, Transform, Vec2, axes, profile};
 use springrep::{
     profile::{NamedSegment, Profile},
     sweep,
 };
 use std::f64::consts::PI;
+
+// Keep 3D drill points, per-corner radii and generated patterns on the
+// general path. A name can refer to a list introduced by a prior let.
+fn plain_value(e: &Expr) -> bool {
+    match e {
+        Expr::Num(..) | Expr::Name(_) => true,
+        Expr::Binary(op, a, b) if matches!(op.as_str(), "+" | "-" | "*" | "/") => {
+            plain_value(a) && plain_value(b)
+        }
+        Expr::List(items) => {
+            (items.len() == 2 || items.iter().all(|e| matches!(e, Expr::List(_))))
+                && items.iter().all(plain_value)
+        }
+        _ => false,
+    }
+}
+
+// Only fuse a centred XY extrusion and plain through holes. References
+// to intermediate geometry need the normal feature evaluation order.
+pub(in super::super) fn can_sweep_plate(program: &Program) -> bool {
+    let mut operations = program
+        .body
+        .iter()
+        .map(|s| &s.kind)
+        .filter(|kind| match kind {
+            Kind::Material(..) | Kind::Param(..) => false,
+            Kind::Let(value) => !plain_value(value),
+            Kind::Color(targets, _) => !targets.is_empty(),
+            _ => true,
+        });
+    let Some(Kind::Sketch(Expr::Name(plane), items)) = operations.next() else {
+        return false;
+    };
+    let [(_, Expr::Call(shape, args))] = items.as_slice() else {
+        return false;
+    };
+    let supported = match shape.as_str() {
+        "rect" => {
+            args.named.keys().all(|k| k == "corner")
+                && args
+                    .opt("corner")
+                    .is_none_or(|r| !matches!(r, Expr::List(_)) && plain_value(r))
+        }
+        "circle" => args.named.len() == 1 && args.opt("d").is_some(),
+        _ => false,
+    };
+    let Some(Kind::Feature(Expr::Call(op, extrusion), _)) = operations.next() else {
+        return false;
+    };
+    if plane != "xy" || !supported || op != "extrude" || extrusion.opt("down").is_some() {
+        return false;
+    }
+    operations.all(|statement| {
+        let Kind::Feature(Expr::Call(op, args), _) = statement else {
+            return false;
+        };
+        op == "hole"
+            && matches!(&args.pos[..], [Expr::Name(n)] if plate_face(n).is_some())
+            && args.named.len() == 2
+            && args.opt("at").is_some_and(plain_value)
+            && args.opt("d").is_some()
+    })
+}
+
+// On a positive XY extrusion each cap has both a world and a feature name.
+fn plate_face(selector: &str) -> Option<(&str, &str)> {
+    match selector.split_once('.')? {
+        (base, "top" | "xy" | "end") => Some((base, "top")),
+        (base, "bottom" | "start") => Some((base, "bottom")),
+        _ => None,
+    }
+}
 
 const CLEARANCE: f64 = 1e-6;
 
@@ -28,7 +100,6 @@ pub(super) struct Plate {
 }
 
 pub(super) fn dimension(e: &Expr, name: &str) -> Result<f64> {
-    check_plate_length(e)?;
     let n = e.mm()?;
     if n < 0.001 {
         return Err(Diagnostic::new(format!("{name} must be at least 0.001 mm")));
@@ -55,9 +126,6 @@ impl Plate {
                     dimension(&a.pos[0], "width")?,
                     dimension(&a.pos[1], "height")?,
                 ) * 0.5;
-                if let Some(r) = a.opt("corner") {
-                    check_plate_length(r)?;
-                }
                 let r = a.length("corner", 0.)?;
                 if r != 0. && (r < 0.001 || 2. * r >= 2. * half.x.min(half.y) - CLEARANCE) {
                     return Err(Diagnostic::new(
@@ -98,9 +166,7 @@ impl Plate {
             .ok_or_else(|| Diagnostic::new(format!("expected '{base}' top or bottom face")))?;
         let plane = axes(face, 0.)?;
         let radius = dimension(a.get("d")?, "hole diameter")? * 0.5;
-        let at = a.get("at")?;
-        check_plate_length(at)?;
-        for p in profile::locations(at)? {
+        for p in profile::locations(a.get("at")?)? {
             // Both bores and walls use the sketch axes. In particular,
             // positive Y on the bottom face is negative Y in the sketch.
             let local = sketch.plane.to_local(plane.at(p.x, p.y));

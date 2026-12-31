@@ -8,6 +8,7 @@ mod import;
 mod outlines;
 mod paths;
 mod plate;
+pub(super) use plate::can_sweep_plate;
 mod profile;
 mod rim;
 mod scene;

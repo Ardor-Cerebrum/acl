@@ -162,7 +162,7 @@ impl AssemblySession {
         for (name, value) in changes {
             active
                 .named
-                .insert(name.clone(), Expr::Num(*value, Unit::Scalar));
+                .insert(name.clone(), Expr::Num(*value, Unit::Bare));
         }
         self.apply(active, None)
     }
