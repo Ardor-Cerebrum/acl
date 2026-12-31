@@ -36,10 +36,10 @@ impl From<springrep::Error> for Diagnostic {
 pub(super) struct Geometry {
     body: Arc<Brep>,
     samples: Vec<sculpt::Sample>,
-    groups: BTreeMap<String, Self>,
-    measurements: OnceLock<(Aabb, f64, usize)>,
+    groups: Arc<BTreeMap<String, Self>>,
+    joined: OnceLock<Arc<Brep>>,
+    bounds: OnceLock<Aabb>,
     threads: Vec<threads::Thread>,
-    // Keep leaf placements even when a parent needs the bodies joined for checks.
     leaves: Vec<(String, Transform)>,
 }
 pub(super) struct Placement(Transform);
@@ -61,8 +61,31 @@ impl Geometry {
             .into_iter()
             .chain(self.groups.values())
     }
+    /// A joint edit needs placements and measurements. Only build a compound
+    /// when an export or geometric check asks for the entire component.
+    fn brep(&self) -> &Brep {
+        if self.groups.is_empty() {
+            return &self.body;
+        }
+        self.joined.get_or_init(|| {
+            let mut joined = Brep::new();
+            self.for_each_part(&mut |part| {
+                joined.append(&part.body);
+            });
+            Arc::new(joined)
+        })
+    }
+    fn for_each_part(&self, visit: &mut impl FnMut(&Self)) {
+        if self.groups.is_empty() {
+            visit(self);
+        } else {
+            for group in self.groups.values() {
+                group.for_each_part(visit);
+            }
+        }
+    }
     pub fn sampled(&self) -> bool {
-        self.bodies().any(|g| !g.samples.is_empty())
+        !self.samples.is_empty()
     }
     fn require_analytic(&self) -> Result<()> {
         if self.sampled() {
@@ -72,34 +95,47 @@ impl Geometry {
         }
         Ok(())
     }
-    pub fn measure(&self) -> Result<([f64; 3], f64, usize)> {
-        let mut b = Aabb::EMPTY;
-        let mut n = 0;
-        let mut v = 0.;
-        for group in self.bodies() {
-            let (bounds, volume, count) = group.measurements.get_or_init(|| {
-                let body = &group.body;
-                let mut bounds = measure::bbox(body);
-                let mut volume = measure::volume(body);
-                let mut count = body.solid_ids().count();
-                for sample in &group.samples {
-                    for p in sample.positions() {
-                        bounds.add(p);
-                    }
-                    count += sample.surface.solids;
-                    volume += sample.surface.volume;
+    fn bounds(&self) -> &Aabb {
+        self.bounds.get_or_init(|| {
+            if !self.groups.is_empty() {
+                let mut bounds = Aabb::EMPTY;
+                for group in self.groups.values() {
+                    bounds.union(group.bounds());
                 }
-                (bounds, volume, count)
-            });
-            b.union(bounds);
-            n += count;
-            v += volume;
-        }
+                return bounds;
+            }
+            let mut bounds = measure::bbox(&self.body);
+            for sample in &self.samples {
+                for p in sample.positions() {
+                    bounds.add(p);
+                }
+            }
+            bounds
+        })
+    }
+    pub fn size(&self) -> Result<[f64; 3]> {
+        let b = self.bounds();
         let size = (b.max - b.min).to_array();
-        if n == 0 || !v.is_finite() || v <= 0. || size.iter().any(|x| !x.is_finite() || *x <= 0.) {
+        if size.iter().any(|x| !x.is_finite() || *x <= 0.) {
             return Err(Diagnostic::new("invalid solid measurements"));
         }
-        Ok((size, v, n))
+        Ok(size)
+    }
+    pub fn measure(&self) -> Result<([f64; 3], f64, usize)> {
+        let mut volume = 0.;
+        let mut solids = 0;
+        self.for_each_part(&mut |part| {
+            volume += measure::volume(&part.body);
+            solids += part.body.solid_ids().count();
+        });
+        for sample in &self.samples {
+            volume += sample.surface.volume;
+            solids += sample.surface.solids;
+        }
+        if solids == 0 || !volume.is_finite() || volume <= 0. {
+            return Err(Diagnostic::new("invalid solid measurements"));
+        }
+        Ok((self.size()?, volume, solids))
     }
     pub fn step(&self, name: &str) -> Result<String> {
         if self.sampled() {
@@ -113,7 +149,7 @@ impl Geometry {
         let parts = self
             .groups
             .iter()
-            .map(|(id, group)| step::Part::new(id, &group.body, None))
+            .map(|(id, group)| step::Part::new(id, group.brep(), None))
             .collect::<Vec<_>>();
         let instances = self
             .groups
@@ -152,10 +188,11 @@ impl Geometry {
                 );
                 faces.extend(sample.faces().map(|f| f.map(|n| base + n)));
             }
-            if group.body.solid_ids().next().is_none() {
+            let body = group.brep();
+            if body.solid_ids().next().is_none() {
                 continue;
             }
-            let m = mesh::tessellate(&group.body, &options).map_err(|e| e.to_string())?;
+            let m = mesh::tessellate(body, &options).map_err(|e| e.to_string())?;
             if m.triangles.is_empty() || faces.len() + m.triangles.len() > 3_000_000 {
                 return Err("empty or excessive tessellation".into());
             }
@@ -171,7 +208,12 @@ impl Geometry {
     }
     /// Reflect a private copy. Keep the two declared frame axes and derive
     /// the third from their cross product when solving a mate.
-    pub fn reflect(&mut self, plane: &str, details: &mut Details) -> Result<()> {
+    pub fn reflect(
+        &mut self,
+        plane: &str,
+        details: &mut Details,
+        previous: Option<&Self>,
+    ) -> Result<()> {
         let index = match plane {
             "yz" => 0,
             "xz" => 1,
@@ -184,26 +226,7 @@ impl Geometry {
             r: matrix,
             t: Vec3::ZERO,
         };
-        if !self.groups.is_empty() {
-            *self = self.placed(None, None);
-        }
-        for sample in &mut self.samples {
-            sample.pose = sample.pose.then(&reflection);
-        }
-        Arc::make_mut(&mut self.body).transform_similar(matrix, Vec3::ZERO)?;
-        for (_, local) in &mut self.leaves {
-            *local = local.then(&reflection);
-        }
-        for thread in &mut self.threads {
-            let mirror = |v: Vec3| {
-                let mut p = v.to_array();
-                p[index] *= -1.;
-                Vec3::from_array(p)
-            };
-            let a = thread.axis;
-            thread.axis = Plane::new(mirror(a.origin), mirror(a.z), mirror(a.x))?;
-            thread.hand *= -1.;
-        }
+        *self = self.transformed(&reflection, true, previous)?;
         for frame in details
             .frames
             .values_mut()
@@ -219,51 +242,70 @@ impl Geometry {
         self.groups.get(id)
     }
 
-    /// Within a session the definitions are immutable. Reuse a checked body only
-    /// when every leaf has exactly the same placement, including nested drives.
-    pub fn placed(&self, placement: Option<&Placement>, previous: Option<&Self>) -> Self {
-        let t = placement.map_or(Transform::IDENTITY, |p| p.0);
-        let mut leaves = self.leaves.clone();
-        if t != Transform::IDENTITY {
-            for (_, local) in &mut leaves {
-                *local = local.then(&t);
-            }
+    pub fn placed(&self, placement: Option<&Placement>, previous: Option<&Self>) -> Result<Self> {
+        self.transformed(
+            &placement.map_or(Transform::IDENTITY, |p| p.0),
+            false,
+            previous,
+        )
+    }
+    fn transformed(&self, t: &Transform, mirror: bool, previous: Option<&Self>) -> Result<Self> {
+        if *t == Transform::IDENTITY && previous.is_none() {
+            return Ok(self.clone());
         }
+        // The same path within a parameter revision always has the same source.
+        // A changed group can still share all its stationary children.
         if let Some(previous) = previous
-            && previous.leaves == leaves
+            && previous.leaves.len() == self.leaves.len()
+            && self
+                .leaves
+                .iter()
+                .zip(&previous.leaves)
+                .all(|((name, local), (other, world))| name == other && local.then(t) == *world)
         {
-            return previous.clone();
+            return Ok(previous.clone());
         }
-        let mut body = if self.groups.is_empty() {
-            Arc::clone(&self.body)
+        if !self.groups.is_empty() {
+            let mut groups = BTreeMap::new();
+            for (id, group) in self.groups.iter() {
+                let cached = previous.and_then(|prev| prev.group(id));
+                groups.insert(id.clone(), group.transformed(t, mirror, cached)?);
+            }
+            return Self::assembly(groups);
+        }
+        if *t == Transform::IDENTITY {
+            return Ok(self.clone());
+        }
+        let mut leaves = self.leaves.clone();
+        for (_, local) in &mut leaves {
+            *local = local.then(t);
+        }
+        let mut body = Arc::clone(&self.body);
+        if mirror {
+            Arc::make_mut(&mut body).transform_similar(t.r, t.t)?;
         } else {
-            let mut joined = Brep::new();
-            for group in self.groups.values() {
-                joined.append(&group.body);
-            }
-            Arc::new(joined)
-        };
+            Arc::make_mut(&mut body).transform(t);
+        }
+        let mut samples = self.samples.clone();
+        for sample in &mut samples {
+            sample.pose = sample.pose.then(t);
+        }
         let mut threads = self.threads.clone();
-        let mut samples = Vec::new();
-        for g in self.bodies() {
-            samples.extend(g.samples.iter().cloned().map(|mut s| {
-                s.pose = s.pose.then(&t);
-                s
-            }));
-        }
-        if t != Transform::IDENTITY {
-            Arc::make_mut(&mut body).transform(&t);
-            for thread in &mut threads {
-                thread.axis = thread.axis.transformed(&t);
+        for thread in &mut threads {
+            thread.axis = thread.axis.transformed(t);
+            if mirror {
+                let a = thread.axis;
+                thread.axis = Plane::new(a.origin, a.z, a.x)?;
+                thread.hand *= -1.;
             }
         }
-        Self {
+        Ok(Self {
             body,
             samples,
             threads,
             leaves,
             ..Self::default()
-        }
+        })
     }
     pub fn assembly(placed: BTreeMap<String, Self>) -> Result<Self> {
         if placed.is_empty() {
@@ -280,18 +322,19 @@ impl Geometry {
                 result.leaves.push((path, *transform));
             }
             result.threads.extend_from_slice(&g.threads);
+            result.samples.extend_from_slice(&g.samples);
         }
-        result.groups = placed;
+        result.groups = Arc::new(placed);
         Ok(result)
     }
     pub fn reach(&self, axis: &Frame) -> f64 {
-        let b = measure::bbox(&self.body);
+        let b = measure::bbox(self.brep());
         b.center().dist(Vec3::from_array(axis.origin_mm)) + (b.max - b.min).norm() * 0.5
     }
     pub fn clearance(&self, b: &Self) -> Result<f64> {
         self.require_analytic()?;
         b.require_analytic()?;
-        Ok(match overlap::between(&self.body, &b.body)? {
+        Ok(match overlap::between(self.brep(), b.brep())? {
             overlap::Meeting::Shared(_) | overlap::Meeting::Touching => 0.,
             overlap::Meeting::Apart(d) => d,
         })

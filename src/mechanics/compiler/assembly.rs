@@ -410,7 +410,7 @@ fn place(
         for (name, f) in &d.details.frames {
             frames.insert(format!("{id}.{name}"), f.clone());
         }
-        placed.insert(id.clone(), d.geometry.placed(None, cached(id)));
+        placed.insert(id.clone(), d.geometry.placed(None, cached(id))?);
     }
     while placed.len() < instances.len() {
         let before = placed.len();
@@ -440,7 +440,7 @@ fn place(
             }
             placed.insert(
                 owner.clone(),
-                d.geometry.placed(Some(&transform), cached(owner)),
+                d.geometry.placed(Some(&transform), cached(owner))?,
             );
         }
         if before == placed.len() {
@@ -521,7 +521,7 @@ impl Mechanism {
                     details: c.design.details.clone(),
                     ..super::Design::default()
                 };
-                child.geometry.reflect(plane, &mut child.details)?;
+                child.geometry.reflect(plane, &mut child.details, None)?;
                 mirrored.insert(id.clone(), child);
             }
         }
@@ -647,14 +647,20 @@ impl Mechanism {
         let mut posed = BTreeMap::new();
         for (id, args) in children {
             let m = self.child(&id)?;
-            let (mut geometry, mut child_details) =
-                m.solve(&args, None, None)
-                    .map_err(|e| match &m.plan.source {
-                        Some(file) => e.in_file(file),
-                        None => e,
-                    })?;
-            if let Some(plane) = &components[&self.instance_owners[&id]].mirror {
-                geometry.reflect(plane, &mut child_details)?;
+            let owner = &self.instance_owners[&id];
+            let component = &components[owner];
+            let (mut geometry, mut child_details) = m
+                .solve(&args, None, Some(&component.design.geometry))
+                .map_err(|e| match &m.plan.source {
+                    Some(file) => e.in_file(file),
+                    None => e,
+                })?;
+            if let Some(plane) = &component.mirror {
+                geometry.reflect(
+                    plane,
+                    &mut child_details,
+                    Some(&self.mirrored[owner].geometry),
+                )?;
             }
             details
                 .diagnostics

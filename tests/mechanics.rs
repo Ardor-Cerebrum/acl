@@ -310,9 +310,10 @@ fn copies_accept_their_reported_joint_paths_independently() {
         &path,
         r#"acl 1 assembly "Pair" {
         use pair = assembly("main.asm", copies: 2)
-        frame end = place(xy, at: [100,0])
+        frame end = place(origin: [10,0,18], z: [0,0,1], x: [1,0,0])
         joint mount = fixed(end, pair[1].world, same_way: true)
         pose raised = [pair[1].lift: 4.5 mm]
+        check no_collisions()
     }"#,
     )
     .unwrap();
@@ -320,8 +321,8 @@ fn copies_accept_their_reported_joint_paths_independently() {
     let initial = session.scene().unwrap();
     assert_eq!(initial.assets.instances.len(), 4);
     assert_eq!(initial.assets.geometries.len(), 2);
-    assert_eq!(initial.transforms["pair[1].slider"][0][3], 100.);
-    assert_eq!(initial.transforms["pair[1].slider"][2][3], 11.5);
+    assert_eq!(initial.transforms["pair[1].slider"][0][3], 10.);
+    assert_eq!(initial.transforms["pair[1].slider"][2][3], 29.5);
     assert_eq!(
         initial.assets.joints["pair[1].lift"].connections[0].child,
         "pair[1].slider.origin"
@@ -334,6 +335,8 @@ fn copies_accept_their_reported_joint_paths_independently() {
         .map(|j| j["name"].as_str().unwrap())
         .collect();
     assert_eq!(drives, ["pair[0].lift", "pair[1].lift"]);
+    let volume = session.state().volume_mm3;
+    let raised = session.step().unwrap();
     let edit = Overrides::from([(drives[0].into(), 2.)]);
     let state = session.set_joints(&edit).unwrap();
     assert_eq!(
@@ -342,28 +345,39 @@ fn copies_accept_their_reported_joint_paths_independently() {
     );
     assert_eq!(
         state.details.frames["pair[1].slider.origin"].origin_mm,
-        [100., 0., 11.5]
+        [10., 0., 29.5]
     );
-    assert_eq!(state.details.checks.len(), 4);
-    assert_eq!(state.details.checks[0]["instance"], "pair[0]");
-    assert_eq!(state.details.checks[2]["instance"], "pair[1]");
-    assert_eq!(state.details.checks[0]["measured"], 3.);
-    assert_eq!(state.details.checks[2]["measured"], 5.5);
+    assert_eq!(state.volume_mm3, volume);
+    assert_eq!(state.details.checks.len(), 5);
+    assert_eq!(state.details.checks[1]["instance"], "pair[0]");
+    assert_eq!(state.details.checks[3]["instance"], "pair[1]");
+    assert_eq!(state.details.checks[1]["measured"], 3.);
+    assert_eq!(state.details.checks[3]["measured"], 5.5);
     let moved = session.scene().unwrap();
     let delta = moved.changes_since(&initial).unwrap();
     assert_eq!(delta.transforms.len(), 1);
     assert_eq!(delta.transforms["pair[0].slider"][2][3], 9.);
+    // The lower slider clears its own base, but hits the upper copy at 8 mm.
+    let accepted = session.step().unwrap();
+    assert!(accepted != raised);
+    let collision = session
+        .set_joints(&Overrides::from([("pair[0].lift".into(), 8.)]))
+        .unwrap_err();
+    assert_eq!(collision.code, ardor_cad::ErrorCode::CheckFailed);
+    assert!(collision.message.contains("no_collisions"));
+    assert_eq!(session.step().unwrap(), accepted);
     for invalid in ["pair.lift", "pair[2].lift", "pair[01].lift"] {
         let edit = Overrides::from([("pair[0].lift".into(), 6.), (invalid.into(), 1.)]);
         assert!(session.set_joints(&edit).is_err());
-        assert_eq!(session.state().details.checks[0]["measured"], 3.);
+        assert_eq!(session.state().details.checks[1]["measured"], 3.);
     }
     session.set_pose(Some("raised")).unwrap();
     let clean = compile_file(&path, &Overrides::new(), Some("raised")).unwrap();
     assert_eq!(session.step().unwrap(), clean.step().unwrap());
+    assert_eq!(session.stl().unwrap(), clean.stl().unwrap());
     assert_eq!(session.state().details.checks, clean.details.checks);
     let rest = session.set_pose(None).unwrap();
-    assert_eq!(rest.details.checks[2]["measured"], 1.);
+    assert_eq!(rest.details.checks[3]["measured"], 1.);
 }
 
 #[test]
