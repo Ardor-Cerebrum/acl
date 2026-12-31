@@ -19,6 +19,7 @@ Use the CLI directly. Prefer a trusted `acl` on PATH or `$HOME/.local/bin/acl`. 
 - Use `choices` only when the intended feature, pin or pose is clear. Check the actual declaration. After fixing a dependency rerun the entry with its original settings. Never weaken a clearance check, silently change a requested dimension or suppress a warning to obtain a pass.
 - For ranged parameters run `acl sweep FILE --json` without overrides. On failure inspect `error.trials` where `ok` is false. A `verified_value` is one checked alternative with other settings at default. It can be the default itself. Test the requested combination separately.
 - Read `details.diagnostics` on mechanical success and `error.diagnostics` on strict rejection. Report the code, location and effect of each relevant approximation. Use `--strict` for the final check and export. If blocked, explain the limitation before offering a non-strict preview.
+- Treat `sampled_surface` as a mesh preview. Check the grid spacing, sections and thin features. STEP export and solid collision or clearance checks are unavailable for sampled geometry.
 - For boards check electrical connectivity and layout, then verify the enclosure and connector clearance separately at the same settings. Keep access gauges out of the product export.
 
 ## Example using the bundled XIAO project

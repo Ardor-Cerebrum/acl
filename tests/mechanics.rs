@@ -437,6 +437,82 @@ fn failed_design_checks_block_export() {
 }
 
 #[test]
+fn successive_field_cuts_measure_depth_from_the_imported_surface() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(
+        dir.join("blank.part.txt"),
+        r#"partdown 2 part "Blank" {
+        stock = sculpt([ball([0,0,0], d: 12)], detail: 0.3)
+    }"#,
+    )
+    .unwrap();
+    let file = dir.join("skin.part.txt");
+    let skin = r#"partdown 2 part "Skin" {
+        param wall: length = 2 in 1..3
+        blank = import("blank.part")
+        peel = cut(where: [inside < 1])
+        core = cut(where: [inside > 1 + wall], detail: 0.25)
+    }"#;
+    fs::write(&file, skin).unwrap();
+    let model = compile_file(&file, &Overrides::new(), None).unwrap();
+    assert!(model.solid.is_sampled());
+    assert_eq!(model.solid.solids(), 1);
+    let expected = 4. * PI / 3. * (125. - 27.);
+    assert!((model.solid.volume_mm3() / expected - 1.).abs() < 0.01);
+    assert_eq!(
+        model.details.diagnostics[0].code,
+        WarningCode::SampledSurface
+    );
+    assert!(model.stl().unwrap().len() > 84);
+    assert_eq!(
+        model.step().unwrap_err().code,
+        ardor_cad::ErrorCode::ExportFailed
+    );
+    fs::write(&file, skin.replace("1 + wall", "1 / (x - x)")).unwrap();
+    let err = compile_file(&file, &Overrides::new(), None).unwrap_err();
+    assert!(err.message.contains("non-finite"), "{err}");
+}
+
+#[test]
+fn sampled_mesh_is_shared_across_reflections_and_kept_out_of_solid_checks() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("grip.acl"),
+        r#"acl 1 module mechanics part "Grip" {
+        stock = sculpt([group([limb([[0,0,0],[0,0,5]],d:[6,8])],at:[8,0,0])],detail:0.5)
+        flat = cut(below: xy(0))
+        sketch notch on xy(10) { slot = round(rect(3,1,center:[8,0],turn:30 deg),0.3) }
+        recess = cut(notch, depth:4)
+        frame pivot = place(origin:[0,0,0],z:[0,0,1],x:[0,1,0])
+    }"#,
+    )
+    .unwrap();
+    let entry = tmp.path().join("test.asm");
+    let pair = r#"acl 1 module mechanics assembly "Grips" {
+        use a=part("grip.acl")
+        use b=part("grip.acl",mirror:yz)
+        joint pivot=revolute(a.pivot,b.pivot,same_way:true,limit:-20..20 deg)
+        pose tilted=[pivot:10 deg]
+    }"#;
+    fs::write(&entry, pair).unwrap();
+    let mut session = AssemblySession::open(&entry, &Overrides::new(), None).unwrap();
+    assert_eq!(session.state().solids, 2);
+    let scene = session.scene().unwrap();
+    let mesh = scene.mesh("b").unwrap();
+    assert!(mesh.sampled && !mesh.faces[0].triangles.is_empty());
+    assert!(std::ptr::eq(mesh, scene.mesh("a").unwrap()));
+    assert_eq!(scene.transforms["b"][0][0], -1.);
+    assert!(session.stl().is_ok());
+    assert!(session.step().is_err());
+    let moved = session.set_pose(Some("tilted")).unwrap();
+    assert_eq!(moved.details.metadata["representation"], "sampled");
+    fs::write(&entry, pair.replace('}', "check no_collisions() }")).unwrap();
+    let err = compile_file(&entry, &Overrides::new(), None).unwrap_err();
+    assert!(err.message.contains("sampled"), "{err}");
+}
+
+#[test]
 fn cross_version_imports_load_original_text_and_check_units() {
     let tmp = tempfile::tempdir().unwrap();
     let src = include_str!("../examples/pad.acl").replace("acl 1", "partdown 3");

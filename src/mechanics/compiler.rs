@@ -36,6 +36,10 @@ pub struct Brep {
 }
 
 impl Brep {
+    pub fn is_sampled(&self) -> bool {
+        self.geometry.sampled()
+    }
+
     pub(crate) fn step(&self, name: &str) -> Result<String> {
         self.geometry.step(name)
     }
@@ -361,6 +365,12 @@ fn evaluate(
                 }
                 Kind::Feature(e) if !asm => {
                     d.features.insert(id.clone(), (stmt.line, stmt.column));
+                    if let Expr::Call(op, a) = &e
+                        && op == "cut"
+                        && a.opt("where").is_some()
+                    {
+                        return part.field_cut(a, &d.scope, &mut budget, &mut d.details);
+                    }
                     let v = val(&e)?;
                     let (op, a) = v.call()?;
                     if op == "import" || (op == "cut" && a.opt("import").is_some()) {
@@ -516,6 +526,9 @@ fn evaluate(
     }
     d.geometry = if asm {
         d.details.metadata = json!({"components":parts});
+        if components.values().any(|c| c.design.geometry.sampled()) {
+            d.details.metadata["representation"] = json!("sampled");
+        }
         let mechanism = assembly::Mechanism::new(plan, components, d.details)?;
         let (geometry, details) = mechanism.build(motion)?;
         d.details = details;
@@ -523,7 +536,11 @@ fn evaluate(
         geometry
     } else {
         d.face_colors = part.face_colors(&d.details);
-        part.finish()?
+        let geometry = part.finish()?;
+        if geometry.sampled() {
+            d.details.metadata["representation"] = json!("sampled");
+        }
+        geometry
     };
     Ok(d)
 }

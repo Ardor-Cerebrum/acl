@@ -109,6 +109,8 @@ pub struct Joint {
 #[derive(Debug, Serialize)]
 pub struct Mesh {
     pub file: String,
+    /// True for a sampled surface with no underlying analytic faces.
+    pub sampled: bool,
     pub color: Option<String>,
     pub material: Option<String>,
     pub features: BTreeMap<String, Source>,

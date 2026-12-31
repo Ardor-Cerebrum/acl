@@ -58,17 +58,21 @@ impl Part {
             .as_ref()
             .map(|(s, h, _)| caps(s.plane, *h))
             .transpose()?;
-        let new = if remove {
-            boolean::difference(self.body()?, &shape)?
-        } else if let Some(body) = &self.solid {
-            boolean::union(body, &shape)?
+        if let Some(stock) = self.sampled.take() {
+            self.sampled = Some(stock.apply(&shape, remove)?);
         } else {
-            shape
-        };
-        if new.solid_ids().next().is_none() {
-            return Err(Diagnostic::new(format!("'{id}' removed the entire part")));
+            let new = if remove {
+                boolean::difference(self.body()?, &shape)?
+            } else if let Some(body) = &self.solid {
+                boolean::union(body, &shape)?
+            } else {
+                shape
+            };
+            if new.solid_ids().next().is_none() {
+                return Err(Diagnostic::new(format!("'{id}' removed the entire part")));
+            }
+            self.solid = Some(new);
         }
-        self.solid = Some(new);
         self.features
             .insert(id.into(), Feature { bounds, caps, tool });
         Ok(())
@@ -159,6 +163,10 @@ impl Part {
         result
     }
     fn trim(&mut self, id: &str, plane: Plane, positive: bool, require_split: bool) -> Result<()> {
+        if !require_split && let Some(stock) = self.sampled.take() {
+            self.sampled = Some(stock.trim(plane, positive)?);
+            return Ok(());
+        }
         let (above, below) = boolean::split(self.body()?, plane.origin, plane.z)?;
         if require_split
             && (above.solid_ids().next().is_none() || below.solid_ids().next().is_none())
@@ -189,6 +197,7 @@ impl Part {
     }
     fn apply_feature(&mut self, id: &str, k: &str, a: &Args, d: &mut Details) -> Result<()> {
         match k {
+            "sculpt" => self.sculpt(a, d),
             "split" => {
                 a.validate(0..=0, &["by", "half"])?;
                 let positive = match a.get("half")?.scalar()? {

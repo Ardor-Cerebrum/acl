@@ -18,10 +18,12 @@ path = "src/main.rs"
 [features]
 default = ["brep", "electronics"]
 electronics = []
-brep = ["dep:springrep", "dep:base64", "serde/rc"]
+brep = ["dep:springrep", "dep:base64", "dep:boolmesh", "dep:clipper2-rust", "serde/rc"]
 
 [dependencies]
 base64 = { version = "0.22", optional = true }
+boolmesh = { version = "0.2.3", optional = true }
+clipper2-rust = { version = "2.0.4", optional = true }
 earcutr = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

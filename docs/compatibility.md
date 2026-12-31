@@ -133,6 +133,8 @@ For [lock_cam](https://github.com/quibueno/med_pill/blob/d96f7637a48ade7ea26ff73
 
 ## Supported paths and limits
 
+[Sampled sculpt](language.md#sampled-sculpt) is checked separately. Its scene meshes and STL previews do not count towards the STEP results above.
+
 | Area | Evidence and limitations |
 | --- | --- |
 | ACL, V2 and V3 | The [three jig programs](../examples/) have identical stock output. V2 parameters need explicit types. Use explicit units for V3 dimensional literals. |
