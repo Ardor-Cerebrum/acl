@@ -265,10 +265,16 @@ fn stl_stock_loads_in_three_encodings_and_rejects_broken_meshes() {
         r#"partdown 3 assembly "Stock" { use item = part("sample.part") }"#,
     )
     .unwrap();
-    let scene = AssemblySession::open(&asm, &Overrides::new(), None)
-        .unwrap()
-        .scene()
-        .unwrap();
+    // The last encoding is the base64 text supplied by multi-file web projects.
+    let files = [
+        ("main.asm".into(), fs::read_to_string(&asm).unwrap()),
+        ("sample.part".into(), fs::read_to_string(&path).unwrap()),
+        ("stock.stl".into(), fs::read_to_string(&file).unwrap()),
+    ];
+    let session =
+        AssemblySession::from_sources("main.asm", files.into(), &Overrides::new(), None).unwrap();
+    close(session.state().volume_mm3, 576.);
+    let scene = session.scene().unwrap();
     let faces = &scene.mesh("item").unwrap().faces;
     assert!(!faces.is_empty());
     assert!(faces.iter().all(|face| face.features == ["b"]));

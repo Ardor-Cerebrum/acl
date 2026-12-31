@@ -17,6 +17,21 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
+    #[cfg(feature = "brep")]
+    pub fn from_sources(
+        entry: &str,
+        sources: std::collections::BTreeMap<String, String>,
+        overrides: &Overrides,
+    ) -> Result<Self, Diagnostic> {
+        let (source, project) = crate::mechanics::Project::from_sources(entry, sources)?;
+        Ok(Self {
+            path: entry.into(),
+            source: source.into(),
+            overrides: overrides.clone(),
+            project,
+        })
+    }
+
     pub fn open(path: &Path, overrides: &Overrides) -> Result<Self, Diagnostic> {
         let source = document::read(path).map_err(|e| e.in_file(path))?;
         Ok(Self {

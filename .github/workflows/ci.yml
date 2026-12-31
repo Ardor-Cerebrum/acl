@@ -92,6 +92,18 @@ jobs:
       - run: cargo build --release --locked
       - name: Check STEP export and STL volume for each local example
         run: cargo xtask verify examples
+      - name: Compare native and WebAssembly sessions in Chrome
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo clippy --locked --lib --target wasm32-unknown-unknown -- -D warnings
+          cargo rustc --locked --release --lib --target wasm32-unknown-unknown --crate-type cdylib -- -C link-arg=-zstack-size=8388608
+          archive=wasm-bindgen-0.2.131-x86_64-unknown-linux-musl
+          curl -fsSL --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.131/$archive.tar.gz" -o "$RUNNER_TEMP/bindgen.tar.gz"
+          echo "98086fb6ceb07d67906c476c7d1ea86fa1a0c6b8ccf5d1023acdaf7088fec862  $RUNNER_TEMP/bindgen.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/bindgen.tar.gz" -C "$RUNNER_TEMP" "$archive/wasm-bindgen"
+          "$RUNNER_TEMP/$archive/wasm-bindgen" --target web --out-dir target/web target/wasm32-unknown-unknown/release/ardor_cad.wasm
+          cargo run --locked --release --example browser -- --check
       - name: Verify and checksum the installed CLI and agent walkthrough
         env:
           TAG: ${{ inputs.tag }}

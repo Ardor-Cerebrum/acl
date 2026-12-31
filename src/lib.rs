@@ -16,6 +16,8 @@ mod mesh;
 mod parser;
 mod session;
 mod step;
+#[cfg(all(feature = "brep", target_arch = "wasm32", target_os = "unknown"))]
+mod web;
 
 use serde::Serialize;
 use std::collections::BTreeMap;

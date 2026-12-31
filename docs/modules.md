@@ -114,6 +114,8 @@ Each move solves the joints and runs the declared checks. Between poses with fix
 
 ## Draw an assembly and update its pose
 
+Use `AssemblySession::from_sources(entry, files, &overrides, pose)` with a `BTreeMap<String, String>` of sibling names to source text when the host supplies the files. The entry must be a key. Imports only resolve against that map. The [browser worker](browser.md) uses this API.
+
 `AssemblySession::scene()` returns an owned [scene](../src/mechanics/compiler/assembly/scene.rs). The first call tessellates each distinct part definition in its local coordinates. Later poses share the same assets. In Rust, `assets.geometries` stores `Arc<Mesh>` values so unchanged definitions can share meshes across parameter edits. The serialized layout is unchanged. Use `changes_since` for placement-only edits. Send a full scene when the meshes, instance declarations or joints change.
 
 ```rust

@@ -27,6 +27,8 @@ cargo test --locked --release
 
 CI also tests each [feature combination](modules.md) and [packages the CLI](release.md). To reproduce an isolated build, add `--no-default-features` to the test command, optionally followed by `--features brep` or `--features electronics`.
 
+For the [browser worker](browser.md), run the Chrome comparison with the default features. It reads the native reference from the same example files on each run.
+
 For export changes, run `cargo build --release --locked` and `cargo xtask verify examples`. The [external comparisons](compatibility.md#reproduce-the-comparisons) are optional. See [known warnings](mechanics-audit.md) when interpreting results.
 
 ## Submit a pull request

@@ -134,6 +134,8 @@ pub(crate) fn body_start(tokens: &[Token]) -> usize {
     if tokens[2].text == "module" { 5 } else { 3 }
 }
 
+pub(crate) const MAX_SOURCE_BYTES: usize = 1024 * 1024;
+
 pub(crate) fn read(path: &Path) -> Result<String, Diagnostic> {
     let mut text = String::new();
     if !path.metadata().map_err(Diagnostic::new)?.is_file() {
@@ -141,10 +143,10 @@ pub(crate) fn read(path: &Path) -> Result<String, Diagnostic> {
     }
     File::open(path)
         .map_err(Diagnostic::new)?
-        .take(1024 * 1024 + 1)
+        .take(MAX_SOURCE_BYTES as u64 + 1)
         .read_to_string(&mut text)
         .map_err(Diagnostic::new)?;
-    if text.len() > 1024 * 1024 {
+    if text.len() > MAX_SOURCE_BYTES {
         return Err(Diagnostic::new("source exceeds 1 MiB"));
     }
     Ok(text)

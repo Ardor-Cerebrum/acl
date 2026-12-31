@@ -70,9 +70,33 @@ impl Binding {
     }
 }
 
+const MAX_IMPORTS: usize = 256;
+const MAX_ASSET_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PROJECT_BYTES: usize = 32 * 1024 * 1024;
+
+fn is_asset(name: &str) -> bool {
+    name.ends_with(".step") || name.ends_with(".stp") || name.ends_with(".stl")
+}
+
+enum Root {
+    Directory(PathBuf),
+    Sources(BTreeMap<String, String>),
+}
+
+fn sibling(name: &str) -> Result<()> {
+    if name.contains(['/', '\\', ':', '\0'])
+        || name.starts_with('.')
+        || name.is_empty()
+        || name.len() > 240
+    {
+        return Err(Diagnostic::new("expected a sibling file name"));
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(crate) struct Project {
-    root: Option<PathBuf>,
+    root: Option<Root>,
     files: BTreeMap<String, Source>,
     pending: BTreeSet<String>,
     pub roots: Dependencies,
@@ -101,10 +125,41 @@ impl Project {
             .map_err(Diagnostic::new)?
             .and_then(|p| p.parent().map(Path::to_owned));
         Ok(Self {
-            root,
+            root: root.map(Root::Directory),
             total: src.len(),
             ..Self::default()
         })
+    }
+    pub fn from_sources(entry: &str, sources: BTreeMap<String, String>) -> Result<(String, Self)> {
+        sibling(entry)?;
+        if sources.len() > MAX_IMPORTS + 1 {
+            return Err(Diagnostic::new("too many project files"));
+        }
+        let mut total = 0;
+        for (name, text) in &sources {
+            sibling(name)?;
+            if name != entry && is_asset(name) {
+                if text.len() > MAX_ASSET_BYTES {
+                    return Err(Diagnostic::new("asset exceeds 16 MiB").in_file(Path::new(name)));
+                }
+            } else if text.len() > document::MAX_SOURCE_BYTES {
+                return Err(Diagnostic::new("source exceeds 1 MiB").in_file(Path::new(name)));
+            }
+            total += text.len();
+            if total > MAX_PROJECT_BYTES {
+                return Err(Diagnostic::new("project size limit exceeded"));
+            }
+        }
+        let source = sources
+            .get(entry)
+            .ok_or_else(|| Diagnostic::new(format!("{entry}: missing entry file")))?;
+        Ok((
+            source.clone(),
+            Self {
+                root: Some(Root::Sources(sources)),
+                ..Self::default()
+            },
+        ))
     }
     // Files stay frozen until reopen. Only live definitions can be reused.
     pub fn next(&self) -> Self {
@@ -129,21 +184,44 @@ impl Project {
         }
         let root = self
             .root
-            .as_ref()
+            .as_mut()
             .ok_or_else(|| Diagnostic::new("a sibling import requires a file"))?;
-        if name.contains(['/', '\\', ':'])
-            || name.starts_with('.')
-            || name.is_empty()
-            || name.len() > 240
-        {
-            return Err(Diagnostic::new("expected a sibling file name"));
-        }
-        if self.files.len() >= 256 {
+        sibling(name)?;
+        if self.files.len() >= MAX_IMPORTS {
             return Err(Diagnostic::new("too many project files"));
         }
+        let fallback = name.ends_with(".part") || name.ends_with(".asm");
+        if !fallback && !name.ends_with(".acl") && !is_asset(name) {
+            return Err(Diagnostic::new(format!("unsupported import '{name}'")));
+        }
+        let data = match root {
+            Root::Sources(files) => {
+                let resolved = if fallback && !files.contains_key(name) {
+                    format!("{name}.txt")
+                } else {
+                    name.to_owned()
+                };
+                let source = files
+                    .remove(&resolved)
+                    .ok_or_else(|| Diagnostic::new(format!("{name}: missing sibling file")))?;
+                Source {
+                    path: resolved.into(),
+                    bytes: source.into_bytes().into(),
+                }
+            }
+            Root::Directory(root) => Self::read_file(root, name, fallback)?,
+        };
+        self.total += data.bytes.len();
+        if data.bytes.len() > MAX_ASSET_BYTES || self.total > MAX_PROJECT_BYTES {
+            return Err(Diagnostic::new("project size limit exceeded"));
+        }
+        self.files.insert(name.into(), data.clone());
+        Ok(data)
+    }
+    fn read_file(root: &Path, name: &str, fallback: bool) -> Result<Source> {
         let mut path = root.join(name);
         if fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-            && (name.ends_with(".part") || name.ends_with(".asm"))
+            && fallback
         {
             path = root.join(format!("{name}.txt"));
         }
@@ -154,32 +232,24 @@ impl Project {
                 "{name}: expected a regular sibling file"
             )));
         }
-        let bytes = match name.rsplit('.').next() {
-            Some("part" | "asm" | "acl") => document::read(&path)?.into_bytes(),
-            Some("step" | "stp" | "stl") => {
-                let mut b = Vec::new();
-                fs::File::open(&path)
-                    .map_err(Diagnostic::new)?
-                    .take(16 * 1024 * 1024 + 1)
-                    .read_to_end(&mut b)
-                    .map_err(Diagnostic::new)?;
-                b
-            }
-            _ => return Err(Diagnostic::new(format!("unsupported import '{name}'"))),
+        let bytes = if is_asset(name) {
+            let mut b = Vec::new();
+            fs::File::open(&path)
+                .map_err(Diagnostic::new)?
+                .take(MAX_ASSET_BYTES as u64 + 1)
+                .read_to_end(&mut b)
+                .map_err(Diagnostic::new)?;
+            b
+        } else {
+            document::read(&path)?.into_bytes()
         };
-        self.total += bytes.len();
-        if bytes.len() > 16 * 1024 * 1024 || self.total > 32 * 1024 * 1024 {
-            return Err(Diagnostic::new("project size limit exceeded"));
-        }
-        let data = Source {
+        Ok(Source {
             path,
             bytes: bytes.into(),
-        };
-        self.files.insert(name.into(), data.clone());
-        Ok(data)
+        })
     }
     pub fn asset(&mut self, name: &str) -> Result<Rc<[u8]>> {
-        if !name.ends_with(".step") && !name.ends_with(".stp") && !name.ends_with(".stl") {
+        if !is_asset(name) {
             return Err(Diagnostic::new("expected a STEP or STL file"));
         }
         self.file(name)
