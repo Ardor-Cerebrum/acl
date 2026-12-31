@@ -631,13 +631,24 @@ impl Mechanism {
 }
 
 // Qualify each instance separately. Several instances can share a cached design.
+fn qualify_check(path: &str, check: &mut Value) {
+    let instance = match check["instance"].as_str() {
+        Some(inner) => format!("{path}.{inner}"),
+        None => path.to_owned(),
+    };
+    check["instance"] = instance.into();
+}
+
+pub(super) fn instance_error(path: &str, mut err: Diagnostic) -> Diagnostic {
+    if let Some(check) = &mut err.check {
+        qualify_check(path, check);
+    }
+    err
+}
+
 fn include_instance(path: &str, child: &Details, checks: &mut Vec<Value>, joints: &mut Vec<Value>) {
     for mut check in child.checks.iter().cloned() {
-        let instance = match check["instance"].as_str() {
-            Some(inner) => format!("{path}.{inner}"),
-            None => path.to_owned(),
-        };
-        check["instance"] = instance.into();
+        qualify_check(path, &mut check);
         checks.push(check);
     }
     if let Some(inner) = child.metadata["joints"].as_array() {
@@ -678,12 +689,13 @@ impl Mechanism {
                     &rest
                 }
             };
-            let (mut child, mut child_details) =
-                m.solve(&args, None, Some(last))
-                    .map_err(|e| match &m.plan.source {
-                        Some(file) => e.in_file(file),
-                        None => e,
-                    })?;
+            let (mut child, mut child_details) = m.solve(&args, None, Some(last)).map_err(|e| {
+                let err = instance_error(&id, e);
+                match &m.plan.source {
+                    Some(file) => err.in_file(file),
+                    None => err,
+                }
+            })?;
             let mut geometry = child.geometry.clone();
             if let Some(plane) = &component.mirror {
                 let reflected = last

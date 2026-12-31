@@ -324,7 +324,9 @@ fn evaluate(
                     } else {
                         None
                     };
-                    let child = project.load(file, kind, &settings)?;
+                    let child = project
+                        .load(file, kind, &settings)
+                        .map_err(|e| assembly::instance_error(&id, e))?;
                     d.imports.insert(id.clone(), Dependency(child.clone()));
                     for (k, v) in &child.scope {
                         if !k.contains('.') && matches!(v, Expr::Num(..) | Expr::List(_)) {

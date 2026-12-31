@@ -380,6 +380,7 @@ fn nested_board_errors_identify_the_statement_and_its_importers() {
         if code == "electrical" {
             assert_eq!(err["check"]["kind"], "electrical");
             assert_eq!(err["check"]["status"], "failed");
+            assert_eq!(err["check"]["instance"], "plug.pcb");
         }
         assert_eq!(err["file"], "carrier.acl");
         assert_eq!(err["line"], line);

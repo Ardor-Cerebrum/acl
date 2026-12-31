@@ -41,7 +41,7 @@ The corrected gap measures 1 mm. The declared collision check passes at this pos
 
 - On success, `verification` summarizes the root design. A geometry pass means ACL constructed the model. A board checks electrical connections and layout. Mechanical clearance and collision checks apply only to the declared pairs, poses and sweeps. Read `details.checks` for each statement, its source location, any nested instance, measurements and limits. A child check cannot clear the parent assembly.
 - `passed` means the stated check succeeded. `failed` identifies a violated criterion. `not_run` means there is no completed result, for example when a check was omitted or a sweep was inconclusive. `unsupported` means this build cannot evaluate the claim. Missing fields on earlier versions supply no evidence.
-- Evaluation stops at the first error. For a rejected check, read `error.check` alongside the diagnostic's file, line and column. Syntax and input errors can occur before a check runs. A warning blocked by `--strict` retains the completed verification summary in `error.verification`.
+- Evaluation stops at the first error. For a rejected check, read `error.check` alongside the diagnostic's file, line and column. When two instances share one source, use `error.check.instance` to identify the failing branch before editing the shared definition. Syntax and input errors can occur before a check runs. A warning blocked by `--strict` retains the completed verification summary in `error.verification`.
 
 ## Preview a pose
 
