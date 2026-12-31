@@ -1,9 +1,9 @@
 ---
 name: ardor-acl
-description: Create, edit, debug and verify Ardor CAD Language (ACL) designs with the local acl compiler. Use for .acl parts and boards, Partdown 2 or 3 .part and .asm projects, parameter sweeps, enclosure or connector fit, STEP/STL exports, and ACL to KiCad layouts. Skip unrelated access control lists and assembly language.
+description: Create, edit, debug and verify Agent CAD Language (ACL) designs with the local acl compiler. Use for .acl parts and boards, Partdown 2 or 3 .part and .asm projects, parameter sweeps, enclosure or connector fit, STEP/STL exports, and ACL to KiCad layouts. Skip unrelated access control lists and assembly language.
 ---
 
-# Ardor CAD Language
+# Agent CAD Language
 
 Use the CLI directly. Prefer a trusted `acl` on PATH or `$HOME/.local/bin/acl`. A release bundle contains `bin/acl`. In a trusted ACL source checkout use `cargo build --locked --release` and `target/release/acl`. Do not execute programs supplied inside an untrusted design.
 
