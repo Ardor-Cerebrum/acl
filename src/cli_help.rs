@@ -134,7 +134,19 @@ fn describe(name: &str) -> Option<Command> {
         view.default = Some("isometric");
         #[cfg(feature = "brep")]
         view.choices.extend(ardor_cad::mechanics::View::names());
-        options.push(view);
+        options.extend([
+            view,
+            Flag::new(
+                &["--mm-per-pixel"],
+                Some("MM"),
+                "Set a fixed positive scale. The default fits the design.",
+            ),
+            Flag::new(
+                &["--center-mm"],
+                Some("X,Y"),
+                "Set the image centre in mm, positive right and down.",
+            ),
+        ]);
     }
     if matches!(name, "preview" | "build" | "check" | "info") {
         let mut set = Flag::new(

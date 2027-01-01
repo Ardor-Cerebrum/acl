@@ -450,6 +450,148 @@ fn offline_preview_renders_the_checked_pose_and_rejects_a_failed_edit() {
 
 #[cfg(feature = "brep")]
 #[test]
+fn preview_uses_repeatable_physical_framing() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("jig.png");
+    let render = |pitch: &str, args: &[&str]| {
+        let report = json(
+            acl()
+                .args([
+                    "preview",
+                    "examples/jig.acl",
+                    "--view",
+                    "top",
+                    "--set",
+                    pitch,
+                ])
+                .args(args)
+                .arg("-o")
+                .arg(&output),
+        )
+        .unwrap();
+        let mut reader =
+            png::Decoder::new(std::io::BufReader::new(fs::File::open(&output).unwrap()))
+                .read_info()
+                .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!((frame.width, frame.height), (1024, 768));
+        let (rgb, _) = pixels.as_chunks::<3>();
+        let background = [246u8, 248, 251];
+        let mut left = 1024;
+        let mut right = 0;
+        for (i, pixel) in rgb.iter().enumerate() {
+            if pixel
+                .iter()
+                .zip(background)
+                .any(|(&v, b)| v.abs_diff(b) > 20)
+            {
+                left = left.min(i % 1024);
+                right = right.max(i % 1024);
+            }
+        }
+        assert!(left <= right);
+        fs::remove_file(&output).unwrap();
+        (report, (left, right))
+    };
+
+    let width = |(left, right): (usize, usize)| right - left + 1;
+    let (auto_report30, auto30) = render("pitch=30", &[]);
+    let (auto_report24, auto24) = render("pitch=24", &[]);
+    assert!(width(auto30).abs_diff(width(auto24)) <= 2);
+    for (report, span) in [(auto_report30, auto30), (auto_report24, auto24)] {
+        let px = report["preview"]["mm_per_pixel"].as_f64().unwrap();
+        assert!((report["size_mm"][0].as_f64().unwrap() / px - width(span) as f64).abs() < 2.);
+        assert_eq!(report["preview"]["clipped"], false);
+    }
+
+    let args = ["--mm-per-pixel", "0.06", "--center-mm", "0,0"];
+    let (jig30, fixed30) = render("pitch=30", &args);
+    let (jig24, fixed24) = render("pitch=24", &args);
+    assert_eq!(jig30["size_mm"][0], 44.);
+    assert_eq!(jig24["size_mm"][0], 38.);
+    assert!(width(fixed30).abs_diff(733) <= 2);
+    assert!(width(fixed24).abs_diff(633) <= 2);
+    let projection = &jig30["preview"];
+    assert_eq!(projection, &jig24["preview"]);
+    assert_eq!(projection["camera"], "top");
+    assert_eq!(projection["center_mm"], serde_json::json!([0., 0.]));
+    assert!((projection["mm_per_pixel"].as_f64().unwrap() - 0.06).abs() < 1e-12);
+    assert!((projection["viewport_bounds_mm"][0][0].as_f64().unwrap() + 30.72).abs() < 1e-9);
+    assert!((projection["viewport_bounds_mm"][1][1].as_f64().unwrap() - 23.04).abs() < 1e-9);
+    assert_eq!(projection["clipped"], false);
+
+    let (shifted, shifted_span) = render(
+        "pitch=30",
+        &["--mm-per-pixel", "0.06", "--center-mm", "6,0"],
+    );
+    assert!((fixed30.0 - shifted_span.0).abs_diff(100) <= 1);
+    assert_eq!(shifted["preview"]["clipped"], false);
+    let (partial, _) = render(
+        "pitch=30",
+        &["--mm-per-pixel", "0.06", "--center-mm", "20,0"],
+    );
+    assert_eq!(partial["preview"]["clipped"], true);
+    let (zoomed, _) = render(
+        "pitch=30",
+        &["--mm-per-pixel", "0.0001", "--center-mm", "0,0"],
+    );
+    assert_eq!(zoomed["preview"]["clipped"], true);
+
+    let outside = json(
+        acl()
+            .args([
+                "preview",
+                "examples/jig.acl",
+                "--view",
+                "top",
+                "--mm-per-pixel",
+                "0.06",
+                "--center-mm",
+                "100,0",
+            ])
+            .arg("-o")
+            .arg(&output),
+    )
+    .unwrap_err();
+    assert!(
+        outside["message"]
+            .as_str()
+            .unwrap()
+            .contains("outside the requested viewport")
+    );
+    assert!(!output.exists());
+
+    for args in [
+        &["--mm-per-pixel", "0"][..],
+        &["--mm-per-pixel", "-1"],
+        &["--mm-per-pixel", "NaN"],
+        &["--mm-per-pixel", "inf"],
+        &["--mm-per-pixel", "1e-320"],
+        &["--mm-per-pixel", "1e308"],
+        &["--center-mm", "1"],
+        &["--center-mm", "NaN,0"],
+        &["--center-mm", "1e300,0"],
+    ] {
+        let err = json(
+            acl()
+                .args(["preview", "examples/jig.acl", "--view", "top"])
+                .args(args)
+                .arg("-o")
+                .arg(&output),
+        )
+        .unwrap_err();
+        assert!(
+            err["message"].as_str().unwrap().contains("preview")
+                || err["message"].as_str().unwrap().contains("--"),
+            "{err}"
+        );
+        assert!(!output.exists());
+    }
+}
+
+#[cfg(feature = "brep")]
+#[test]
 fn failed_face_selection_reports_live_choices_and_blocks_export() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("plate.acl");

@@ -59,6 +59,13 @@ The corrected gap measures 1 mm. The declared collision check passes at this pos
 
 ## Preview a pose
 
-`acl preview FILE -o view.png` uses a CPU renderer. It accepts `--view`, `--set`, `--pose`, `--strict` and `--json`. It requires a file, its siblings and an unused PNG path. No browser, display server or STEP file is required.
+`acl preview FILE -o view.png` uses a CPU renderer. It accepts `--view`, `--mm-per-pixel`, `--center-mm`, `--set`, `--pose`, `--strict` and `--json`. It requires a file, its siblings and an unused PNG path. No browser, display server or STEP file is required.
 
-The default 1024 × 768 orthographic view looks from (+1, −1, +1) toward the model with +Z up. The named views are `isometric` (default), `front` (from −Y), `back`, `left` (from −X), `right`, `top` and `bottom`. Views along an axis outline depth steps to reveal pockets and lettering. Steps below about 1/1000 of the drawn size do not show. Each image fits the projected mesh independently. Coordinates are in mm. The JSON `preview` field records the camera, units and pose (`null` at rest). Repeat a view with the same binary, files and settings. Triangulation can vary across targets. Use model measurements for comparisons. Board previews show the fit envelope. Unspecified colours come from a display palette.
+The default 1024 × 768 orthographic view looks from (+1, −1, +1) toward the model with +Z up. The named views are `isometric` (default), `front` (from −Y), `back`, `left` (from −X), `right`, `top` and `bottom`. Views along an axis outline depth steps to reveal pockets and lettering. Steps below about 1/1000 of the drawn size do not show. By default each image fits the projected mesh independently. To compare variants, use a common `--view`, `--mm-per-pixel MM` (positive mm per pixel in the final PNG), and `--center-mm X,Y` (centre in the camera plane, positive right and down, in mm). The default centre is the projected mesh centre. For example:
+
+```sh
+acl preview examples/jig.acl --view top --set pitch=30 --mm-per-pixel 0.06 --center-mm 0,0 -o jig-30.png
+acl preview examples/jig.acl --view top --set pitch=24 --mm-per-pixel 0.06 --center-mm 0,0 -o jig-24.png
+```
+
+The 44 mm and 38 mm parts now differ by about 100 pixels in width. The JSON `preview` field records camera, units, pose (`null` at rest), actual `mm_per_pixel`, `center_mm` and `viewport_bounds_mm` (the two axes' `[min,max]` intervals). A viewport may crop the model; `clipped` is true if its projected bounds extend beyond the viewport. A completely invisible model returns an error. Repeat a view with the same binary, files and settings. Triangulation can vary across targets; use model measurements to verify dimensions precisely. Board previews show the fit envelope. Unspecified colours come from a display palette.
