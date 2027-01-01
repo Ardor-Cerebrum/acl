@@ -23,7 +23,7 @@ This minimal example shows how to declare one net. A working device also needs a
 2. Use a unique pad number per component. A round pad with `drill` connects both layers. Omit `drill` for a top surface pad. Each pin must occur once on a net or have role `nc` and remain unconnected. The other roles are `power_in`, `power_out`, `input`, `output`, `io` and `passive`. Supply roles require a voltage, including `0 V` for ground.
 3. Declare components before nets. A connection follows the listed pins and optional intermediate board coordinates in order. For example, `connect(U1.SDA, [0, 4], J1.SDA, width: 0.25 mm, layer: bottom)`. A route stays on `top` (default) or `bottom`. The limit is 2,048 pads, holes and track segments combined.
 4. Run `acl check FILE --json`. Read failures from stderr. For an unknown pin, select an existing pin from `error.choices` after checking its intended role. Check the voltage, driver and clearance diagnostics. Run `acl sweep FILE --json` to sample independent parameter endpoints. A `verified_value` passed with other settings at their defaults. Rerun any combination explicitly.
-5. Use `acl build FILE -o board.kicad_pcb` or `-o board.json`. Choose a fresh output name. Review the layout and run KiCad design rule checks with your actual manufacturing rules.
+5. Use `acl build FILE -o board.kicad_pcb` or `-o board.json`. Choose a fresh output name, or use `--force` for a generated output you own. Review the layout and run KiCad design rule checks with your actual manufacturing rules.
 
 ## Fit the board
 

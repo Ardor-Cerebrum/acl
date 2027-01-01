@@ -46,6 +46,8 @@ The corrected gap measures 1 mm. The declared collision check passes at this pos
 
 ## Preview a pose
 
-`acl preview FILE -o view.png` uses a CPU renderer. It accepts `--view`, `--set`, `--pose`, `--strict` and `--json`. It requires a file, its siblings and an unused PNG path. No browser, display server or STEP file is required.
+`acl preview FILE -o view.png` uses a CPU renderer. It accepts `--view`, `--set`, `--pose`, `--strict`, `--force` and `--json`. It requires a file, its siblings and a PNG output path. No browser, display server or STEP file is required.
+
+Both `acl build` and `acl preview` refuse an existing output by default. For an output you own, pass `--force` with `-o PATH` to replace an existing regular file only after validation and encoding succeed. The CLI stages a private temporary file in the output directory and renames it atomically where supported. The replacement is a new file, so old ownership, permissions and other metadata are not preserved. It refuses symbolic links, directories and other non-regular targets. A failed validation, encoding or staged write leaves the old output untouched.
 
 The default 1024 × 768 orthographic view looks from (+1, −1, +1) toward the model with +Z up. The named views are `isometric` (default), `front` (from −Y), `back`, `left` (from −X), `right`, `top` and `bottom`. Views along an axis outline depth steps to reveal pockets and lettering. Steps below about 1/1000 of the drawn size do not show. Each image fits the projected mesh independently. Coordinates are in mm. The JSON `preview` field records the camera, units and pose (`null` at rest). Repeat a view with the same binary, files and settings. Triangulation can vary across targets. Use model measurements for comparisons. Board previews show the fit envelope. Unspecified colours come from a display palette.

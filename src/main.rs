@@ -14,13 +14,13 @@ const HELP: &str = "ACL • Agent CAD Language
   acl sweep FILE [--json]
   acl check FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
   acl info  FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
-  acl preview FILE -o VIEW.png [--view NAME] [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
-  acl build FILE -o OUTPUT [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
+  acl preview FILE -o VIEW.png [--view NAME] [--set NAME=VALUE] [--pose NAME] [--strict] [--force] [--json]
+  acl build FILE -o OUTPUT [--set NAME=VALUE] [--pose NAME] [--strict] [--force] [--json]
 
 Use acl modules --json for available modules and output formats.
 Use --strict to treat warnings as errors.
 Repeat --set for more parameters. Length overrides are in mm.
-Use - to read source from stdin. Existing files are never replaced.";
+Use - to read source from stdin.\nExisting outputs are never replaced unless build or preview uses --force.";
 
 fn error(message: impl ToString) -> Value {
     json!({"code":"command_failed","message":message.to_string()})
@@ -86,9 +86,11 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     let mut pose = None;
     let mut camera = None;
     let mut strict = false;
+    let mut force = false;
     while let Some(flag) = args.next() {
         match flag {
             "--strict" if !strict => strict = true,
+            "--force" if matches!(command, "build" | "preview") && !force => force = true,
             "--pose" if pose.is_none() => {
                 pose = Some(args.next().ok_or_else(|| error("expected pose name"))?);
             }
@@ -189,11 +191,11 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         );
     }
     if let (Some(path), Some(export)) = (output, &export) {
-        write_output(path, &export.encode().map_err(located)?)?;
+        write_output(path, &export.encode().map_err(located)?, force)?;
     }
     #[cfg(feature = "brep")]
     if let (Some(path), Some(image)) = (output, image) {
-        write_output(path, &image.png(camera).map_err(located)?)?;
+        write_output(path, &image.png(camera).map_err(located)?, force)?;
     }
     if as_json {
         let mut report = view.report();
@@ -246,7 +248,10 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     Ok(())
 }
 
-fn write_output(path: &str, data: &[u8]) -> Result<(), Value> {
+fn write_output(path: &str, data: &[u8], force: bool) -> Result<(), Value> {
+    if force {
+        return replace_output(Path::new(path), data).map_err(|e| error(format!("{path}: {e}")));
+    }
     let mut file = OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -263,6 +268,44 @@ fn write_output(path: &str, data: &[u8]) -> Result<(), Value> {
         return Err(error(format!("{path}: {cause}")));
     }
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn replace_output(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    fn check_target(path: &Path) -> std::io::Result<()> {
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.is_file() => Ok(()),
+            Ok(_) => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "cannot replace a non-regular file (including symbolic links)",
+            )),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    check_target(path)?;
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    // Stage in the destination directory so persistence uses a same-filesystem
+    // rename. A failed write, sync or rename drops the temporary file.
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    staged.write_all(data)?;
+    staged.as_file().sync_all()?;
+    check_target(path)?;
+    // Persist replaces the directory entry, rather than following a symlink.
+    staged.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn replace_output(_: &Path, _: &[u8]) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "output replacement requires the native CLI",
+    ))
 }
 
 fn print_warning(w: &Value) {

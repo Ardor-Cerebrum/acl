@@ -18,7 +18,7 @@ Extract the ZIP into an empty directory and run these commands there.
 ./bin/acl build examples/jig.acl --set pitch=24 --strict -o jig.step
 ```
 
-The [drilling jig](examples/jig.acl) starts at 44 × 18 × 6 mm. Changing the hole spacing from 30 to 24 mm shortens the plate to 38 mm while keeping both margins at 7 mm. The override applies to this run only. Choose a fresh output name for each export.
+The [drilling jig](examples/jig.acl) starts at 44 × 18 × 6 mm. Changing the hole spacing from 30 to 24 mm shortens the plate to 38 mm while keeping both margins at 7 mm. The override applies to this run only. Choose a fresh output name for each export, or pass `--force` to replace a generated output you own.
 
 ```text
 acl 1
