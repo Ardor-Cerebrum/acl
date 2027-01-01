@@ -875,7 +875,8 @@ impl Mechanism {
                     if let Some(seq) = a.opt("sweep") {
                         let drivers = seq.list()?;
                         if drivers.len() > 16
-                            || drivers.len() * 21 * instances.len().pow(2) > 500_000
+                            || (!plan.pose_only
+                                && drivers.len() * 21 * instances.len().pow(2) > 500_000)
                         {
                             return Err(Diagnostic::new("collision sweep budget exceeded"));
                         }

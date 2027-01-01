@@ -380,8 +380,8 @@ fn collision_inside_travel_is_reported_even_when_both_endpoints_clear() {
         check no_collisions(sweep:[motion])
     }"#;
     let previewed = |file: &str| {
-        let (design, _) = Preview::open(&dir.path().join(file), &Overrides::new(), None)?;
-        Ok::<_, ardor_cad::Diagnostic>(design.inspect().report()["details"]["checks"][0].clone())
+        Preview::pose(&dir.path().join(file), &Overrides::new(), None)
+            .map(|frame| frame.inspect().report())
     };
     for pose in [None, Some("high")] {
         fs::write(&path, asm.replace("sweep:[motion]", "sweep:[]")).unwrap();
@@ -390,10 +390,15 @@ fn collision_inside_travel_is_reported_even_when_both_endpoints_clear() {
         let err = compile_file(&path, &Overrides::new(), pose).unwrap_err();
         assert!(err.message.contains("motion="), "{err}");
     }
-    assert_eq!(previewed("travel.asm").unwrap()["status"], "not_run");
     let outer = r#"partdown 3 assembly "Outer" { use inner=assembly("travel.asm") }"#;
     fs::write(dir.path().join("outer.asm"), outer).unwrap();
-    assert_eq!(previewed("outer.asm").unwrap()["status"], "not_run");
+    for file in ["travel.asm", "outer.asm"] {
+        let report = previewed(file).unwrap();
+        assert_eq!(report["details"]["checks"][0]["status"], "not_run");
+        assert_eq!(report["verification"]["no_collisions"], "not_run");
+        // Only a fully checked preview can return an exportable design.
+        assert!(Preview::open(&dir.path().join(file), &Overrides::new(), None).is_err());
+    }
     fs::write(&path, asm.replace("xy(-5 mm)", "xy(0 mm)")).unwrap();
     assert_eq!(
         previewed("travel.asm").unwrap_err().check.unwrap()["status"],
@@ -415,7 +420,16 @@ fn collision_inside_travel_is_reported_even_when_both_endpoints_clear() {
     let continuous = short.replace("sweep:[motion]", "sweep:[motion],continuous:true");
     let err = run(&continuous).unwrap_err();
     assert!(err.message.contains("path t="), "{err}");
-    assert_eq!(previewed("travel.asm").unwrap()["status"], "not_run");
+    let mixed = continuous.replace(
+        "check no_collisions(",
+        "check no_collisions() check no_collisions(",
+    );
+    fs::write(&path, mixed).unwrap();
+    let report = previewed("travel.asm").unwrap();
+    assert_eq!(report["details"]["checks"][0]["status"], "passed");
+    assert_eq!(report["details"]["checks"][1]["status"], "not_run");
+    assert_eq!(report["verification"]["no_collisions"], "not_run");
+    assert!(Preview::open(&path, &Overrides::new(), None).is_err());
     let clear = run(&continuous.replace("xy(-2 mm)", "xy(3 mm)")).unwrap();
     assert!(clear.details.checks[0]["intervals"].as_u64().unwrap() > 0);
     assert!(run(&continuous.replace("[motion]", "[]")).is_err());
