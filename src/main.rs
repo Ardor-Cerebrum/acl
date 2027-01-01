@@ -11,6 +11,7 @@ use std::process::ExitCode;
 const HELP: &str = "ACL • Agent CAD Language
   acl modules [--json]
   acl guide [MODULE] [--json]
+  acl schema MODULE [--operation NAME] [--json]
   acl sweep FILE [--json]
   acl check FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
   acl info  FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
@@ -53,6 +54,37 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
                 println!("{}", json!({"ok":true,"module":name,"guide":content}));
             } else {
                 print!("{content}");
+            }
+            return Ok(());
+        }
+        "schema" => {
+            let name = args
+                .next()
+                .ok_or_else(|| error("schema requires a module"))?;
+            let module = ModuleInfo::find(name).map_err(|e| json!(e))?;
+            let operation = match args.next() {
+                None => None,
+                Some("--operation") => Some(
+                    args.next()
+                        .ok_or_else(|| error("expected operation name"))?,
+                ),
+                Some(_) => {
+                    return Err(error(
+                        "usage: acl schema MODULE [--operation NAME] [--json]",
+                    ));
+                }
+            };
+            if args.next().is_some() {
+                return Err(error(
+                    "usage: acl schema MODULE [--operation NAME] [--json]",
+                ));
+            }
+            let mut report = json!(module.operation_schema(operation).map_err(|e| json!(e))?);
+            report["ok"] = json!(true);
+            if as_json {
+                println!("{report}");
+            } else {
+                println!("{}", serde_json::to_string_pretty(&report).map_err(error)?);
             }
             return Ok(());
         }

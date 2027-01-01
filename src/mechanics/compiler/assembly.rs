@@ -3,6 +3,7 @@
 mod motion;
 pub mod scene;
 use super::{Args, Component, Details, Diagnostic, Expr, Frame, Geometry, Result, Unit, json};
+use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -837,7 +838,7 @@ impl Mechanism {
                         }
                         _ => return super::compare("comparison", op, l.number()?, r),
                     };
-                    a.validate(2..=2, &[])?;
+                    a.validate_signature(&schema::CLEARANCE)?;
                     let (left, right) = (a.pos[0].name()?, a.pos[1].name()?);
                     let limit = limit.mm()?;
                     if limit < 0. {
@@ -861,7 +862,7 @@ impl Mechanism {
                 } else if let Expr::Call(k, a) = e
                     && k == "no_collisions"
                 {
-                    a.validate(0..=0, &["sweep", "continuous"])?;
+                    a.validate_signature(&schema::NO_COLLISIONS)?;
                     let continuous = a.flag("continuous")?;
                     let Interferences { pairs, engagements } = collisions(&placed, &threads)?;
                     if !pairs.is_empty() {

@@ -2,6 +2,7 @@ use super::{
     Args, Brep, Details, Diagnostic, Expr, Feature, Geometry, Part, Plane, Result, Sketch, Vec3,
     axes, extremum, measure, paths, profile, threads, vector,
 };
+use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
 use springrep::{
     boolean, distance, loft, primitive, sweep,
@@ -207,7 +208,7 @@ impl Part {
         match k {
             "sculpt" => self.sculpt(a, d),
             "split" => {
-                a.validate(0..=0, &["by", "half"])?;
+                a.validate_signature(&schema::SPLIT)?;
                 let positive = match a.get("half")?.scalar()? {
                     0. => false,
                     1. => true,
@@ -216,11 +217,11 @@ impl Part {
                 self.trim(id, self.plane(a.get("by")?)?, positive, true)
             }
             "cut" if a.opt("below").is_some() => {
-                a.validate(0..=0, &["below"])?;
+                a.validate_signature(&schema::CUT_BELOW)?;
                 self.trim(id, self.plane(a.get("below")?)?, true, false)
             }
             "cut" if a.opt("above").is_some() => {
-                a.validate(0..=0, &["above"])?;
+                a.validate_signature(&schema::CUT_ABOVE)?;
                 self.trim(id, self.plane(a.get("above")?)?, false, false)
             }
             "skin" => self.apply(
@@ -230,7 +231,7 @@ impl Part {
                 None,
             ),
             "cut" if a.opt("sew").is_some() => {
-                a.validate(0..=0, &["sew"])?;
+                a.validate_signature(&schema::CUT_SEW)?;
                 let tool = super::surface::sewn_tool(id, a.get("sew")?)?;
                 d.diagnostics.push(Warning::new(
                     WarningCode::GridInterpolation,
@@ -255,7 +256,7 @@ impl Part {
                 self.apply(id, tool, true, None)
             }
             "cut" if a.opt("loft").is_some() => {
-                a.validate(0..=0, &["loft", "ruled"])?;
+                a.validate_signature(&schema::CUT_LOFT)?;
                 let tool = self.loft(id, a.get("loft")?, a.flag("ruled")?)?;
                 self.cuts.insert(id.into(), tool.clone());
                 self.apply(id, tool, true, None)
@@ -299,14 +300,11 @@ impl Part {
             "cut" if a.opt("axis").is_some() => self.revolve(id, a, true),
             "extrude" | "cut" => {
                 let remove = k == "cut";
-                a.validate(
-                    if remove { 1..=1 } else { 2..=2 },
-                    if remove {
-                        &["depth", "both", "along", "from", "outside"]
-                    } else {
-                        &["down", "both"]
-                    },
-                )?;
+                a.validate_signature(if remove {
+                    &schema::CUT
+                } else {
+                    &schema::EXTRUDE
+                })?;
                 let mut sketch = self.get_sketch(&a.pos[0])?.clone();
                 if let Some(path) = a.opt("along") {
                     a.validate(1..=1, &["along"])?;
@@ -356,11 +354,11 @@ impl Part {
             "revolve" => self.revolve(id, a, false),
             "spin" => self.spin(id, a),
             "loft" => {
-                a.validate(1..=1, &["ruled"])?;
+                a.validate_signature(&schema::LOFT)?;
                 self.apply(id, self.loft(id, &a.pos[0], a.flag("ruled")?)?, false, None)
             }
             "mirror" => {
-                a.validate(1..=1, &["across"])?;
+                a.validate_signature(&schema::MIRROR_SOLID)?;
                 fn names(e: &Expr, out: &mut Vec<String>) -> Result<()> {
                     if let Expr::Binary(op, l, r) = e
                         && op == "+"
@@ -460,7 +458,11 @@ impl Part {
     }
 
     fn revolve(&mut self, id: &str, a: &Args, remove: bool) -> Result<()> {
-        a.validate(1..=1, &["axis", "at", "angle"])?;
+        a.validate_signature(if remove {
+            &schema::CUT_REVOLVE
+        } else {
+            &schema::REVOLVE
+        })?;
         let s = self.get_sketch(&a.pos[0])?;
         let f = s.plane;
         let (dir, perp) = match a.get("axis")?.name()? {
@@ -481,23 +483,7 @@ impl Part {
         self.apply(id, stack(parts)?, remove, None)
     }
     fn hole(&mut self, id: &str, a: &Args, d: &mut Details) -> Result<()> {
-        a.validate(
-            1..=1,
-            &[
-                "at",
-                "d",
-                "depth",
-                "thread",
-                "modeled",
-                "class",
-                "runout",
-                "hand",
-                "counterbore_d",
-                "counterbore_depth",
-                "countersink_d",
-                "countersink_angle",
-            ],
-        )?;
+        a.validate_signature(&schema::HOLE)?;
         if let Some(plate) = &mut self.plate {
             return plate.drill(id, a);
         }

@@ -2,6 +2,7 @@
 //! kernel module depends on the solid modelling library.
 mod assembly;
 use crate::language::{Args, Expr, Unit, eval};
+use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
 mod kernel;
 mod preview;
@@ -470,10 +471,10 @@ fn evaluate(
                     let (op, a) = v.call()?;
                     if op == "import" || (op == "cut" && a.opt("import").is_some()) {
                         let source = if op == "cut" {
-                            a.validate(0..=0, &["import", "origin"])?;
+                            a.validate_signature(&schema::CUT_IMPORT)?;
                             a.get("import")?
                         } else {
-                            a.validate(1..=1, &["scale", "origin"])?;
+                            a.validate_signature(&schema::IMPORT)?;
                             &a.pos[0]
                         };
                         let g = match source {

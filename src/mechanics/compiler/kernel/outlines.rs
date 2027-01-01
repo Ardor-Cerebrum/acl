@@ -1,5 +1,6 @@
 //! Numerical constructions specific to ACL, in sketch millimetres.
 use super::{Args, Diagnostic, Expr, Result, Vec2, point};
+use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
 use springrep::profile::{NamedSegment, Profile, region::Region};
 use std::f64::consts::{PI, TAU};
@@ -140,7 +141,7 @@ pub(super) fn gear(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
     }
 }
 pub(super) fn stroke(a: &Args, warnings: &mut Vec<Warning>) -> Result<Vec<Vec2>> {
-    a.validate(1..=1, &["width"])?;
+    a.validate_signature(&schema::STROKE_POINTS)?;
     let p = a.pos[0]
         .list()?
         .iter()

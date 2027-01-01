@@ -8,6 +8,7 @@ use super::{
     Aabb, Args, Brep, Details, Diagnostic, Expr, Geometry, Part, Plane, Result, Transform, Vec3,
     mesh, vector,
 };
+use crate::schema::mechanics as schema;
 use crate::{
     Warning, WarningCode,
     language::eval::{self, Scope},
@@ -208,7 +209,7 @@ impl Sample {
 
 impl Part {
     pub(super) fn sculpt(&mut self, a: &Args, d: &mut Details) -> Result<()> {
-        a.validate(1..=1, &["detail", "blend"])?;
+        a.validate_signature(&schema::SCULPT)?;
         if self.solid.is_some() || self.sampled.is_some() {
             return Err(Diagnostic::new("sculpt must be the initial stock"));
         }
@@ -234,7 +235,7 @@ impl Part {
         budget: &mut usize,
         details: &mut Details,
     ) -> Result<()> {
-        a.validate(0..=0, &["where", "detail"])?;
+        a.validate_signature(&schema::CUT_WHERE)?;
         let Some(Stock::Field(field)) = &mut self.sampled else {
             return Err(Diagnostic::new(
                 "cut(where:) requires a sculpt field before mesh operations",

@@ -14,6 +14,7 @@ mod lexer;
 pub mod mechanics;
 #[cfg(feature = "brep")]
 mod mesh;
+mod schema;
 mod session;
 #[cfg(all(feature = "brep", target_arch = "wasm32", target_os = "unknown"))]
 mod web;
@@ -30,6 +31,7 @@ pub use export::{Format, Inspection, PreparedExport};
 #[cfg(feature = "brep")]
 pub use mechanics::Body as Solid;
 pub use mechanics::{Details, Frame};
+pub use schema::{Argument, OPERATION_SCHEMA_VERSION, OperationSchema, OperationSignature};
 pub use session::DesignSession;
 
 pub type Overrides = BTreeMap<String, f64>;

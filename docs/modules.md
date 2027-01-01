@@ -41,6 +41,60 @@ Inspection, checks and parameter sweeps skip STEP encoding. Inspecting a board a
 
 An unavailable feature or output returns `unavailable_capability`. Look at `choices` for supported alternatives. An encoding failure returns `export_failed` and the CLI leaves the output path untouched. Direct Rust callers upgrading from 0.1.0 should use `model.step()?` to propagate the diagnostic.
 
+## Discover operation signatures
+
+`acl modules --json` keeps its capability-level contract. Use the versioned
+ACL 1 signature catalogue to discover how to write individual calls:
+
+```sh
+acl schema mechanics --json
+acl schema mechanics --operation text --json
+acl schema electronics --operation pad --json
+```
+
+The same offline information is available through
+`ModuleInfo::find("mechanics")?.operation_schema(Some("text"))?`.
+An unavailable module reports the same diagnostic as `guide`; an unknown
+operation returns the available names. Operation filtering retains all
+overloads of a name. Without `--json` the CLI prints indented JSON.
+
+`schema_version` describes the response format (currently 1), independently
+of the compiler version. `dialect` is `acl 1`. `operations` is an array of
+signatures with the following fields:
+
+- `operation`, `variant`, `context` and `result`: the call name, overload,
+  call site and result type. The same name may have different semantics in
+  different contexts, for example `ball` in a joint or sculpt.
+- `positional` in call order and `named`: argument descriptors with
+  `name`, `type`, normalized `unit` (or null), `required`, `default`
+  (ACL expression or contextual description, null when absent) and enum
+  `choices` when applicable. Positional labels are descriptive, not named
+  aliases. `min_positional` and `max_positional` specify arity; the last
+  positional descriptor represents repeated entries for variadic calls.
+- `constraints` and `example`: semantic restrictions and an ACL snippet
+  to use in that context. A snippet is not necessarily a standalone file.
+
+`capabilities` and `checks` remain the build-specific lists from
+`modules`. Capabilities such as `preview_png` and automatic checks such as
+`parameter_range` are not callable ACL expressions. Board import signatures
+are included only when both modules are linked.
+
+The catalogue covers the standard sketch/profile, point generators, solid
+features, selected path/selection and sculpt helpers, assembly bindings,
+joints, fits and checks, and the six electronics modelling calls.
+It is not a complete grammar or solver: expressions, statement syntax,
+dynamic child parameter names, specialized geometry selection, and
+Partdown compatibility are documented separately. Explicit semantic
+restrictions and live compiler diagnostics still take precedence.
+Examples should be compiled and checked before relying on geometry.
+
+Argument names and arity of many core calls share the same signature
+definitions as the compiler. Tests compile examples composed from the
+catalogue and check that reported argument choices match it. This is a
+representative test set, not independent execution of every schema example.
+For signatures not used directly by argument validation, the compiler remains
+the authority on accepted calls and geometry.
+
 ## Mechanical parts
 
 All mechanical parts use the same parser, [SpringRep kernel](../vendor/springrep/UPSTREAM.md) and export API. For [simple plates](language.md#plates-and-through-holes), ACL checks the hole clearances and sweeps the outline and all bores together. In the [jig](../examples/jig.acl) the result has two holes, available through `model.solid.drilled_holes()`. General cuts can join or interrupt bores, so the count can be `None`.
@@ -168,6 +222,6 @@ Keep the language useful to an agent working from files and to an editor holding
 
 ## Adding a domain
 
-Implement `Module` in the library with a static descriptor, a guide and a compiler. Register the domain in `MODULES` and wire its typed `Design` variant into evaluation, inspection and export. The CLI discovers linked modules and their guides through the registry. Exercise each advertised output on the guide example with the feature enabled and check the diagnostic with it disabled.
+Implement `Module` in the library with a static descriptor, a guide and a compiler. Register the domain in `MODULES`, add its ACL 1 signatures to the operation schema registry and wire its typed `Design` variant into evaluation, inspection and export. The CLI discovers linked modules and their guides through the registry. Exercise each advertised output on the guide example with the feature enabled and check the diagnostic with it disabled.
 
 A packaged IC belongs to a board. Designing silicon would require a separate circuit or HDL representation, process libraries, layout rules and verification tools. A future biomechanics module could reuse dimensions and frames while providing its own material models, solvers and validation data.

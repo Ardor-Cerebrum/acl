@@ -1,5 +1,6 @@
 use super::*;
 use crate::language::{Args, Expr, Parser, Unit, eval};
+use crate::schema::electronics as schema;
 
 struct Reader<'a> {
     p: Parser<'a>,
@@ -10,20 +11,15 @@ impl Reader<'_> {
     fn value(&mut self) -> Result<Expr> {
         eval::resolve(&self.p.expr()?, &self.scope, &mut self.budget)
     }
-    fn call(
-        &mut self,
-        kind: &str,
-        count: std::ops::RangeInclusive<usize>,
-        keys: &[&str],
-    ) -> Result<Args> {
+    fn call(&mut self, signature: &crate::OperationSignature) -> Result<Args> {
         self.p.need("=")?;
-        self.p.need(kind)?;
+        self.p.need(signature.operation)?;
         let args = self.p.options()?.expand(&self.scope, &mut self.budget, 0)?;
-        args.validate(count, keys)?;
+        args.validate_signature(signature)?;
         Ok(args)
     }
     fn component(&mut self, location: Location) -> Result<Component> {
-        let a = self.call("package", 1..=1, &["at", "size"])?;
+        let a = self.call(&schema::PACKAGE)?;
         let value = a.pos[0].text()?;
         if value.is_empty() || value.len() > 128 || value.chars().any(char::is_control) {
             return Err(at(
@@ -69,7 +65,7 @@ impl Reader<'_> {
         Ok(component)
     }
     fn opening(&mut self, location: Location) -> Result<Port> {
-        let a = self.call("opening", 0..=0, &["at", "size"])?;
+        let a = self.call(&schema::OPENING)?;
         Ok(Port {
             location,
             offset_mm: coords(a.get("at")?)?,
@@ -77,7 +73,7 @@ impl Reader<'_> {
         })
     }
     fn pad(&mut self, location: Location) -> Result<Pad> {
-        let a = self.call("pad", 1..=1, &["at", "d", "drill", "role", "voltage"])?;
+        let a = self.call(&schema::PAD)?;
         let role = match a.get("role")?.name()? {
             "power_out" => Role::PowerOut,
             "power_in" => Role::PowerIn,
@@ -239,7 +235,7 @@ pub(super) fn parse(input: Input<'_>) -> Result<Board> {
                     reader.scope.insert(id.clone(), value);
                 }
                 "outline" => {
-                    let a = reader.call("rect", 2..=2, &["thickness", "clearance", "min_track"])?;
+                    let a = reader.call(&schema::OUTLINE)?;
                     outline = Some(Outline {
                         size_mm: [a.pos[0].positive()?, a.pos[1].positive()?],
                         thickness_mm: a.get("thickness")?.positive()?,
@@ -248,7 +244,7 @@ pub(super) fn parse(input: Input<'_>) -> Result<Board> {
                     });
                 }
                 "mounts" => {
-                    let a = reader.call("holes", 0..=0, &["at", "drill"])?;
+                    let a = reader.call(&schema::MOUNTS)?;
                     let drill_mm = a.get("drill")?.positive()?;
                     for p in a.get("at")?.list()? {
                         holes.push(Hole {
@@ -262,7 +258,7 @@ pub(super) fn parse(input: Input<'_>) -> Result<Board> {
                     components.insert(id.clone(), reader.component(start.into())?);
                 }
                 "net" => {
-                    let a = reader.call("connect", 2..=1024, &["width", "layer"])?;
+                    let a = reader.call(&schema::CONNECT)?;
                     pending.push((id.clone(), start, a));
                 }
                 _ => {

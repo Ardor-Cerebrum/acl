@@ -4,6 +4,7 @@ use super::{
     Args, Brep, Details, Diagnostic, Feature, Part, Plane, Result, Vec2, Vec3, axes, extremum,
     measure,
 };
+use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
 use springrep::{
     boolean,
@@ -107,7 +108,7 @@ impl Part {
     }
 
     pub(super) fn flange(&mut self, id: &str, a: &Args, d: &mut Details) -> Result<()> {
-        a.validate(2..=2, &["flush", "inset", "angle", "radius", "k"])?;
+        a.validate_signature(&schema::FLANGE)?;
         if !a.flag("flush")? {
             return Err(Diagnostic::new("flange requires flush:true"));
         }
@@ -240,7 +241,7 @@ impl Part {
     }
 
     pub(super) fn unfold(&mut self, id: &str, a: &Args) -> Result<()> {
-        a.validate(0..=0, &[])?;
+        a.validate_signature(&schema::UNFOLD)?;
         // Keep all cuts already present in the flat stock. A cut in a wall
         // would need a separate projection into developed coordinates.
         let err = || Diagnostic::new("unfold requires uninterrupted flanges after the blank");
