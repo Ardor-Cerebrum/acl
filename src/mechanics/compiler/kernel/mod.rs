@@ -25,7 +25,7 @@ use springrep::{
     topo::Brep,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, OnceLock},
 };
 
@@ -679,6 +679,21 @@ impl Part {
         self.solid
             .as_ref()
             .ok_or_else(|| Diagnostic::new("operation requires a solid"))
+    }
+    pub fn line_contact(&self) -> Option<(Vec<&str>, [f64; 3])> {
+        let body = self.solid.as_ref()?;
+        body.edge_ids().find_map(|id| {
+            let uses = body.edge_uses(id);
+            let edge = body.edge(id);
+            let curve = edge.curve.as_ref().filter(|_| uses.len() > 2)?;
+            let features: BTreeSet<_> = uses
+                .iter()
+                .flat_map(|&c| &body.face(body.coedge_face(c)).names)
+                .map(|n| n.feature.as_str())
+                .collect();
+            let at = curve.eval((edge.range.0 + edge.range.1) * 0.5);
+            Some((features.into_iter().collect(), at.to_array()))
+        })
     }
     pub fn finish(self) -> Result<Geometry> {
         if let Some(s) = self.sampled {

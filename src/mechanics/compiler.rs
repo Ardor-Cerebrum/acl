@@ -644,6 +644,19 @@ fn evaluate(
         geometry
     } else {
         d.face_colors = part.face_colors(&d.details);
+        if let Some((features, [x, y, z])) = part.line_contact() {
+            let mut warning = Warning::new(
+                WarningCode::LineContact,
+                format!(
+                    "{}: surfaces meet only along a line near [{x:.3}, {y:.3}, {z:.3}] mm. STL export needs an overlap or a gap.",
+                    features.join(", ")
+                ),
+            );
+            let latest = features.iter().filter_map(|f| d.features.get(*f)).max();
+            let &(line, column) = latest.unwrap_or(&(1, 1));
+            warning.locate(path, line, column);
+            d.details.diagnostics.push(warning);
+        }
         let geometry = part.finish()?;
         if geometry.sampled() {
             d.details.metadata["representation"] = json!("sampled");
