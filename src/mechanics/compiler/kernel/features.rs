@@ -864,22 +864,6 @@ impl Part {
             let (a, u) = l.number()?;
             (a, u, "comparison")
         };
-        let b = r.value(u)?;
-        let passed = match op.as_str() {
-            "<" => a < b,
-            "<=" => a <= b,
-            ">" => a > b,
-            ">=" => a >= b,
-            _ => return Err(Diagnostic::new("unknown comparison")),
-        };
-        let mut check = serde_json::json!({"kind":kind,"measured":a,"limit":b,
-            "unit":format!("{u:?}"),"name":op,"symbol":u.symbol()});
-        if !passed {
-            check["status"] = "failed".into();
-            return Err(
-                Diagnostic::new(format!("design check failed: {a} {op} {b}")).with_check(check),
-            );
-        }
-        Ok(check)
+        super::super::compare(kind, op, (a, u), r)
     }
 }

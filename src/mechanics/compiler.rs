@@ -192,6 +192,47 @@ fn record_check(
     details.checks.push(check);
 }
 
+fn check_error(expr: &Expr, err: Diagnostic) -> Diagnostic {
+    // Only an evaluated violation carries failure evidence.
+    if err.check.is_some() {
+        return err.code(crate::ErrorCode::CheckFailed);
+    }
+    let kind = match expr {
+        Expr::Call(name, _) => Some(name.as_str()),
+        Expr::Binary(_, l, r) => Some(match (l.as_ref(), r.as_ref()) {
+            (Expr::Call(name, _), _) | (_, Expr::Call(name, _)) => name.as_str(),
+            _ => "comparison",
+        }),
+        _ => None,
+    };
+    let status = if err.code == crate::ErrorCode::UnavailableCapability {
+        "unsupported"
+    } else {
+        "not_run"
+    };
+    err.with_check(json!({"kind":kind, "status":status}))
+}
+
+fn compare(kind: &str, op: &str, (a, unit): (f64, Unit), limit: &Expr) -> Result<Value> {
+    let b = limit.value(unit)?;
+    let passed = match op {
+        "<" => a < b,
+        "<=" => a <= b,
+        ">" => a > b,
+        ">=" => a >= b,
+        _ => return Err(Diagnostic::new("unknown comparison")),
+    };
+    let mut check = json!({"kind":kind,"measured":a,"limit":b,
+        "unit":format!("{unit:?}"),"name":op,"symbol":unit.symbol()});
+    if !passed {
+        check["status"] = "failed".into();
+        return Err(
+            Diagnostic::new(format!("design check failed: {a} {op} {b}")).with_check(check),
+        );
+    }
+    Ok(check)
+}
+
 fn material(name: &str, a: &Args) -> Result<Value> {
     a.validate(0..=0, &["density", "modulus", "yield", "ultimate"])?;
     let prop = |k, u| a.opt(k).map(|v| v.value(u)).transpose();
@@ -474,9 +515,8 @@ fn evaluate(
                 Kind::Fit(e) if asm => plan.fits.push((id.clone(), val(&e)?)),
                 Kind::Check(e) if asm => plan.checks.push((stmt.line, stmt.column, val(&e)?)),
                 Kind::Check(e) => {
-                    let check = part
-                        .check(&val(&e)?)
-                        .map_err(|e| e.code(crate::ErrorCode::CheckFailed))?;
+                    let expr = val(&e)?;
+                    let check = part.check(&expr).map_err(|err| check_error(&expr, err))?;
                     record_check(&mut d.details, check, path, stmt.line, stmt.column);
                 }
                 Kind::Material(s, a) if !asm => {
