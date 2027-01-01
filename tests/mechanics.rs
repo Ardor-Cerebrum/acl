@@ -534,12 +534,33 @@ fn failed_design_checks_block_export() {
     };
     let model = run("base.width - 10 mm >= 5 cm").unwrap();
     assert_eq!(model.details.checks[1]["measured"], 50.);
-    let check = run("base.width < z0").unwrap_err().check.unwrap();
+    let violation = run("base.width < z0").unwrap_err();
+    assert_eq!(violation.code, ardor_cad::ErrorCode::CheckFailed);
+    let check = violation.check.unwrap();
     assert_eq!(check["status"], "failed");
     assert_eq!(check["limit"], 7.);
-    for unsupported in ["clearance(base, slider) < 5 mm", "base", "touching()"] {
-        let check = run(unsupported).unwrap_err().check.unwrap();
-        assert_eq!(check["status"], "unsupported", "{unsupported}");
+    let reverse = run("0.75 mm <= clearance(base, slider)").unwrap();
+    assert_eq!(reverse.details.checks[1]["measured"], 1.);
+    let failed = run("2 mm <= clearance(base, slider)").unwrap_err();
+    assert_eq!(failed.check, diagnostic.check);
+    for invalid in [
+        "base.width >= 5 deg",
+        "missing < 3 mm",
+        "-1 mm <= clearance(base, slider)",
+    ] {
+        let err = run(invalid).unwrap_err();
+        assert_eq!(err.code, ardor_cad::ErrorCode::InvalidDesign, "{invalid}");
+        assert_eq!(err.check.unwrap()["status"], "not_run");
+    }
+    for unsupported in [
+        "clearance(base, slider) < 5 mm",
+        "base",
+        "touching()",
+        "5 mm <= touching()",
+    ] {
+        let err = run(unsupported).unwrap_err();
+        assert_eq!(err.code, ardor_cad::ErrorCode::UnavailableCapability);
+        assert_eq!(err.check.unwrap()["status"], "unsupported", "{unsupported}");
     }
     fs::write(&entry, source.replace("lift: 20 mm", "lift: 50 mm")).unwrap();
     let limit = compile_file(&entry, &Overrides::new(), Some("raised")).unwrap_err();

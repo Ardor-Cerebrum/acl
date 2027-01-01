@@ -819,30 +819,40 @@ impl Mechanism {
         }
         for (line, column, e) in &plan.checks {
             let start = details.diagnostics.len();
+            let unsupported = || {
+                Diagnostic::new("an assembly check supports clearance(a, b) >= limit, no_collisions() or a comparison of dimensions")
+                .code(crate::ErrorCode::UnavailableCapability)
+            };
             let mut check = || -> Result<Value> {
-                if let Expr::Binary(op, value, limit) = e
-                    && !matches!(value.as_ref(), Expr::Call(..))
-                {
-                    super::compare("comparison", op, value.number()?, limit)
-                } else if let Expr::Binary(op, test, limit) = e
-                    && op == ">="
-                    && let Expr::Call(k, a) = test.as_ref()
-                    && k == "clearance"
-                {
+                if let Expr::Binary(op, l, r) = e {
+                    let (a, limit) = match (op.as_str(), l.as_ref(), r.as_ref()) {
+                        (">=", Expr::Call(k, a), limit) | ("<=", limit, Expr::Call(k, a))
+                            if k == "clearance" =>
+                        {
+                            (a, limit)
+                        }
+                        (_, Expr::Call(..), _) | (_, _, Expr::Call(..)) => {
+                            return Err(unsupported());
+                        }
+                        _ => return super::compare("comparison", op, l.number()?, r),
+                    };
                     a.validate(2..=2, &[])?;
                     let (left, right) = (a.pos[0].name()?, a.pos[1].name()?);
+                    let limit = limit.mm()?;
+                    if limit < 0. {
+                        return Err(Diagnostic::new("clearance requires a non-negative limit"));
+                    }
                     let get = |id: &str| {
                         placed
                             .get(id)
                             .ok_or_else(|| Diagnostic::new(format!("unknown component '{id}'")))
                     };
                     let gap = get(left)?.clearance(get(right)?)?;
-                    let limit = limit.mm()?;
                     let detail =
                         format!("clearance({left}, {right}) is {gap:.4} mm (>= {limit} mm)");
-                    let mut result = json!({"kind":k,"name":format!("clearance({left}, {right}) >= {limit} mm"),
+                    let mut result = json!({"kind":"clearance","name":format!("clearance({left}, {right}) >= {limit} mm"),
                         "measured":gap,"limit":limit,"unit":"mm","detail":detail});
-                    if gap + 1e-8 < limit || limit < 0. {
+                    if gap + 1e-8 < limit {
                         result["status"] = "failed".into();
                         return Err(Diagnostic::new(detail).with_check(result));
                     }
@@ -963,29 +973,11 @@ impl Mechanism {
                         "unit":null,"detail":detail,"samples":samples,"thread_engagements":engagements}),
                     )
                 } else {
-                    Err(Diagnostic::new("an assembly check supports clearance(a, b) >= limit, no_collisions() or a comparison of dimensions")
-                        .code(crate::ErrorCode::UnavailableCapability))
+                    Err(unsupported())
                 }
             };
-            let result = check().map_err(|mut err| {
-                err.line = *line;
-                err.column = *column;
-                if err.check.is_none() {
-                    let status = if err.code == crate::ErrorCode::UnavailableCapability {
-                        "unsupported"
-                    } else {
-                        "not_run"
-                    };
-                    let kind = match e {
-                        Expr::Binary(_, test, _) => {
-                            Some(test.call().map_or("comparison", |(k, _)| k))
-                        }
-                        _ => e.call().ok().map(|(k, _)| k),
-                    };
-                    err = err.with_check(json!({"kind":kind, "status":status}));
-                }
-                err.code(crate::ErrorCode::CheckFailed)
-            })?;
+            let result =
+                check().map_err(|err| super::check_error(e, err).at_statement(*line, *column))?;
             super::record_check(details, result, plan.source.as_deref(), *line, *column);
             for w in &mut details.diagnostics[start..] {
                 w.locate(plan.source.as_deref(), *line, *column);
