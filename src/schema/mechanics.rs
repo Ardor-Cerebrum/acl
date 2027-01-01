@@ -1,5 +1,3 @@
-//! ACL 1 calls, grouped by context. Overloads are separate entries because
-//! combining their names would imply invalid combinations are accepted.
 use super::{OperationSignature, opt, req, sig};
 
 sig!(

@@ -8,7 +8,6 @@ fn git(args: &[&str]) -> Result<String> {
     Ok(output.trim_end().to_owned())
 }
 
-// Keep the proposal advisory. In particular, old commits need not follow a convention.
 fn proposal(previous: &Version, log: &str) -> Option<Version> {
     if log.is_empty() {
         return None;
@@ -33,7 +32,6 @@ fn proposal(previous: &Version, log: &str) -> Option<Version> {
 }
 
 fn check_release(previous: &Version, current: &Version, next: &Version) -> Result<()> {
-    // A prerelease can already be on main while the last stable tag stays put.
     ensure!(
         current == previous || (current > previous && !current.pre.is_empty()),
         "expected v{previous} or a newer prerelease in Cargo.toml"

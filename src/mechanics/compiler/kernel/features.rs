@@ -27,9 +27,6 @@ fn no_removal(id: &str) -> Warning {
     )
 }
 pub(super) fn caps(p: Plane, h: f64) -> Result<(Plane, Plane)> {
-    // Look at each cap from outside. A reversed vertical face keeps
-    // world up, so horizontal coordinates flip. The underside of an
-    // XY sketch keeps X, and its local Y points the other way.
     let cap = |origin, normal: Vec3| {
         let reverse = normal.dot(p.z) < 0. && p.y.z.abs() > 1. - 1e-9;
         Plane::new(origin, normal, if reverse { -p.x } else { p.x })
@@ -40,8 +37,6 @@ pub(super) fn caps(p: Plane, h: f64) -> Result<(Plane, Plane)> {
 impl Part {
     pub(super) fn import(&mut self, id: &str, g: Geometry, cut: bool) -> Result<()> {
         self.revolution = None;
-        // Imported names belong to another document. Bind surviving faces to the
-        // local import before a boolean can mix them with same-named local features.
         let mut stock = std::sync::Arc::unwrap_or_clone(g.body);
         stock.rename_faces(|name| [FaceName::new(id, &name.face)]);
         let unnamed: Vec<_> = stock
@@ -89,8 +84,6 @@ impl Part {
     }
     fn check_removal(&mut self, id: &str, new: &Brep) -> Result<()> {
         let old = self.body()?;
-        // A new wall or a change in solid count usually settles this cheaply.
-        // Mirrored cutters can retain the source feature's names.
         if new.solid_ids().count() != old.solid_ids().count()
             || new
                 .face_ids()
@@ -154,7 +147,6 @@ impl Part {
         self.apply(id, Self::extruded(id, &s, h)?, cut, Some((s, h, cut)))
     }
     fn spin(&mut self, id: &str, a: &Args) -> Result<()> {
-        // The original feature is already in the body and counts as copy zero.
         let rotations = self.rotations(a)?.skip(1);
         let (s, h, cut) = self
             .features
@@ -347,8 +339,6 @@ impl Part {
                 }
                 if remove && a.opt("depth").is_none() {
                     a.validate(1..=1, &[])?;
-                    // Through cuts cross both sides of a sketch, even when the
-                    // plane lies inside the workpiece. Include a 1 mm runout.
                     let b = measure::bbox(self.body()?);
                     let normal = sketch.plane.z;
                     let high = extremum(&b, normal) + 1.;
@@ -630,8 +620,6 @@ impl Part {
             ));
         }
         if spacing <= diameter {
-            // A later blind cut can enlarge the mouths of an existing pattern.
-            // Keep rejecting intersections of the pilots themselves.
             let counterbore = seat.is_none()
                 && a.opt("depth").is_some()
                 && self.drills.iter().any(|(k, axes)| {
@@ -698,8 +686,6 @@ impl Part {
             }
             tools.push(tool);
         }
-        // A batch can remove material even if one of its bores misses. A drill
-        // that consumes a whole solid may leave no cylindrical wall to inspect.
         if tools.len() > 1
             && let Some(stock) = &self.solid
         {
@@ -784,8 +770,6 @@ impl Part {
             _ => {
                 let target = axes(selector, 0.)
                     .map_err(|_| {
-                        // A dimension can remove a face. Only offer selectors
-                        // that still match a face of this feature on this body.
                         let names = [
                             "top", "bottom", "front", "back", "left", "right", "start", "end",
                             "sides", "inner", "outer", "surface",

@@ -1,5 +1,3 @@
-//! Unit-aware constant evaluation for ACL modules. Numeric and
-//! geometric expressions share syntax. Only calls known here are folded.
 use super::{Args, Diagnostic, Expr, Result, Unit};
 use crate::Parameter;
 use Unit::*;
@@ -8,7 +6,6 @@ use std::collections::BTreeMap;
 pub(crate) type Scope = BTreeMap<String, Expr>;
 
 impl Expr {
-    /// Imported literals must not change the unit rules of a newer dialect.
     #[cfg(feature = "brep")]
     pub(crate) fn resolve_bare_literals(&mut self) {
         match self {
@@ -188,8 +185,6 @@ fn calculate(op: &str, left: &Expr, right: &Expr) -> Result<Expr> {
             )));
         }
     };
-    // Literal arithmetic can still supply an offset. Only Partdown 2
-    // extends this to scaled offsets such as 1.524 / tan(60 deg).
     let unit = match (unit, left, op, right) {
         (Scalar, Expr::Num(_, LegacyBare), "*" | "/", _)
         | (Scalar, _, "*", Expr::Num(_, LegacyBare))
@@ -263,7 +258,6 @@ fn math(name: &str, a: Args) -> Result<Expr> {
             if a.partdown2 {
                 return calculate(name, &a.pos[0], &a.pos[1]);
             }
-            // ACL 1 and Partdown 3 take the second argument in the first's unit.
             let (x, u) = a.pos[0].number()?;
             let y = a.pos[1].value(u)?;
             let unit = if a.pos.iter().all(Expr::is_bare) {
@@ -307,7 +301,6 @@ fn expand(e: &Expr, scope: &Scope, budget: &mut usize, depth: usize) -> Result<E
             .collect::<Result<_>>()
             .map(Expr::List),
         Expr::Call(name, a) if name == "plot" => {
-            // The body is evaluated in the scope of each sample, never at the call site.
             a.validate(1..=1, &["from", "to", "at", "count"])?;
             let key = a.pos[0].name()?;
             let from = sub(a.get("from")?, budget)?;

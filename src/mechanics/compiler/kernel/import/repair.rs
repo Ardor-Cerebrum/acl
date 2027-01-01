@@ -1,5 +1,3 @@
-//! Last resort for a closed STL with small local folds. Only vertices of
-//! crossing faces may move. Connectivity, winding and triangle count stay fixed.
 use springrep::{
     math::{Aabb, Vec3},
     mesh,
@@ -20,9 +18,6 @@ fn edges([a, b, c]: Tri) -> [(usize, usize); 3] {
     [(a, b), (b, c), (c, a)]
 }
 
-// Clip the segment to the triangle plane and its three inward half-spaces.
-// This also works for coplanar folds. The tiny margin is only for locating
-// candidates. SpringRep independently validates the resulting solid.
 fn pierces(p: Vec3, q: Vec3, [a, b, c]: [Vec3; 3]) -> bool {
     let n = (b - a).cross(c - a);
     let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
@@ -67,7 +62,6 @@ fn crossings(p: &[Vec3], faces: &[Tri]) -> Option<HashSet<usize>> {
         .collect();
     sorted.sort_unstable_by(|a, b| a.0.min.x.total_cmp(&b.0.min.x));
     let mut dirty = HashSet::new();
-    // Bound even a pathological input with every box spanning the sweep.
     let mut budget = 40_000_000usize;
     for (i, &(a, f)) in sorted.iter().enumerate() {
         for &(b, g) in &sorted[i + 1..] {
@@ -130,7 +124,6 @@ fn closed_surface(corners: &[Vec3]) -> Option<Surface> {
         }
         faces.push(face);
     }
-    // An open boundary or inconsistent winding is not a fold.
     let mut neighbors = vec![vec![]; original.len()];
     for &t in &faces {
         for (a, b) in edges(t) {
@@ -158,8 +151,6 @@ pub(super) fn local(corners: &[Vec3]) -> Option<Repair> {
     let mut points = original.clone();
     let mut moved = HashSet::new();
     let mut step = 0.001_f64;
-    // Simultaneous Laplacian updates start at one micron. Increase the
-    // allowance only for unresolved intersections, never beyond the total cap.
     const PASSES: usize = 12;
     for pass in 0..=PASSES {
         let dirty = crossings(&points, &faces)?;
@@ -178,7 +169,6 @@ pub(super) fn local(corners: &[Vec3]) -> Option<Repair> {
             }
             let target = points[i] + limited(delta * (0.5 / neighbors[i].len() as f64), step);
             let p = original[i];
-            // Reserve the rounding error of the final STL coordinates.
             let room = cap - (p.norm() + cap) * f32::EPSILON as f64;
             if room <= 0. {
                 return None;

@@ -51,7 +51,6 @@ fn include(zip: &mut ZipWriter<File>, dir: &Path, extensions: &[&str]) -> Result
     Ok(())
 }
 
-// Resolve only the native compiler graph. The release tools have their own manifest.
 fn notices(zip: &mut ZipWriter<File>) -> Result<()> {
     let host = String::from_utf8(Command::new("rustc").arg("-vV").output()?.stdout)?;
     let host = host

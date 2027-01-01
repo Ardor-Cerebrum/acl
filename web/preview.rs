@@ -1,4 +1,3 @@
-//! Serve only the viewer, generated bindings and sample project on loopback.
 #![forbid(unsafe_code)]
 
 use ardor_cad::{Overrides, mechanics::AssemblySession};
@@ -23,7 +22,6 @@ fn project(dir: &str, names: &[&str]) -> Value {
     json!({ "entry": "main.asm", "files": files })
 }
 
-// Use the native filesystem API as the oracle for the in-memory worker.
 fn reference() -> Value {
     fn frame(session: &AssemblySession) -> Value {
         let state = session.state();

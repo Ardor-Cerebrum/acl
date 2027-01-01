@@ -60,11 +60,8 @@ fn area_of_a_semi_circle_and_true_ellipse() {
     let arch = part(
         "sketch p on xy { curve=path([-4,0],line([4,0]),spline([[0,4],[-4,0]]))-rect(2,2) } b=extrude(p,1)",
     );
-    // The two equal chord lengths give y = 4 - x²/4 on [-4, 4].
     assert!((arch.solid.volume_mm3() - (64. / 3. - 2.)).abs() < 8. * 0.002);
     assert!(arch.details.warnings.iter().any(|w| w.contains("0.002 mm")));
-    // A quarter of this periodic cubic has x=4-6t²+2t³, y=6t-2t³.
-    // Integrating x dy and taking two quarters gives 24.4 mm².
     let half = part(
         "sketch p on xy { curve=spline([[4,0],[0,4],[-4,0],[0,-4]]) & rect(4,10,center:[2,0]) } b=extrude(p,1)",
     );
@@ -93,7 +90,6 @@ fn directed_chamfers_and_drafts_change_volume() {
         1435.,
     );
     let smooth = beveled("fillet(edges(near:[8,0,9]),[1,2],from:[8,-5,9])");
-    // Integral of (1 + 3t² - 2t³)² over the edge.
     close(smooth, 1440. - (1. - PI / 4.) * 10. * (2. + 13. / 35.));
     let g2 = beveled("fillet(edges(near:[8,0,9]),2,continuity:g2,center:1.5)");
     assert!((1431. ..1440.).contains(&g2));
@@ -158,7 +154,6 @@ fn spun_pockets_and_frames_share_the_same_axis_and_count() {
     );
     assert!(bores.details.diagnostics[0].message.contains("stray[1]"));
 
-    // The second drill can remove a whole plug without leaving a bore wall.
     let plug = "sketch tip on xy(3) { pin=circle(d:1,center:[40,0]) } plug=extrude(tip,1)";
     let both = part(&format!("{src} {plug} {pattern}"));
     close(both.solid.volume_mm3(), expected);
@@ -289,7 +284,6 @@ fn stl_stock_loads_in_three_encodings_and_rejects_broken_meshes() {
         r#"partdown 3 assembly "Stock" { use item = part("sample.part") }"#,
     )
     .unwrap();
-    // The last encoding is the base64 text supplied by multi-file web projects.
     let files = [
         ("main.asm".into(), fs::read_to_string(&asm).unwrap()),
         ("sample.part".into(), fs::read_to_string(&path).unwrap()),
@@ -324,8 +318,6 @@ fn stl_fold_repair_is_bounded_and_visible_in_strict_mode() {
     let output = dir.path().join("strict.stl");
     fs::write(&path, source(r#"b=import("cap.stl")"#)).unwrap();
 
-    // Split one cap triangle of the cylinder into three. The new vertex
-    // crosses a shared edge in the cap plane without opening the shell.
     let prism = |offset: f64| {
         use std::fmt::Write;
         let mut stl = String::from("solid cap\n");
@@ -380,7 +372,6 @@ fn stl_fold_repair_is_bounded_and_visible_in_strict_mode() {
     assert!(!strict.status.success() && !output.exists());
     assert!(String::from_utf8_lossy(&strict.stderr).contains("Repaired STL"));
     assert_eq!(fs::read(&input).unwrap(), folded);
-    // A fold that reaches across much of the cap must fail even in normal mode.
     fs::write(&input, prism(-8.)).unwrap();
     assert!(read().is_err());
 }
@@ -417,7 +408,6 @@ fn collision_inside_travel_is_reported_even_when_both_endpoints_clear() {
         let report = previewed(file).unwrap();
         assert_eq!(report["details"]["checks"][0]["status"], "not_run");
         assert_eq!(report["verification"]["no_collisions"], "not_run");
-        // Only a fully checked preview can return an exportable design.
         assert!(Preview::open(&dir.path().join(file), &Overrides::new(), None).is_err());
     }
     fs::write(&path, asm.replace("xy(-5 mm)", "xy(0 mm)")).unwrap();
@@ -433,7 +423,6 @@ fn collision_inside_travel_is_reported_even_when_both_endpoints_clear() {
         fs::write(&path, src).unwrap();
         compile_file(&path, &Overrides::new(), None)
     };
-    // At 0 and 5 mm travel the moving plate clears both sides of the base.
     let short = asm
         .replace("xy(-5 mm)", "xy(-2 mm)")
         .replace("0..10 mm", "0..100 mm");
@@ -516,7 +505,6 @@ fn surface_cut_partitions_the_block_at_the_sampled_paraboloid() {
     let s = include_str!("../examples/crown.acl");
     let pad = |s: &str| compile(s, &Overrides::new()).unwrap();
     let m = pad(s);
-    // Integrate z = 6 - 2 (x/5)^2 - (y/5)^2 over [-4,4] x [-3,3].
     close(m.solid.volume_mm3(), 261.76);
     assert!(!m.stl().unwrap().is_empty());
     assert!(m.details.warnings.is_empty());
@@ -570,8 +558,6 @@ fn skin_uses_grid_order_and_normal_thickness() {
     assert!(!warped.stl().unwrap().is_empty());
     invalid(&s.replace("[3,0,4]", "[12,0,16]"));
 
-    // z = 1 - x²/25. For unit inward thickness the section area is
-    // the arc length minus half the change in tangent angle.
     let parabola = "skin([[[-5,0,0],[-5,3,0]],[[0,0,1],[0,3,1]],[[5,0,0],[5,3,0]]],thick:1)";
     let sheet = part(&format!("face={parabola}"));
     let slope: f64 = 0.4;
@@ -902,7 +888,6 @@ fn thread_engagement_leaves_the_head_axis_and_bore_depth_checked() {
         fs::write(&entry, a).unwrap();
         compile_file(&entry, &Overrides::new(), None)
     };
-    // Exercise both component orders in the collision check.
     for name in ["screw", "z_screw"] {
         let ok = run(body, &asm.replace("screw", name)).unwrap();
         let hit = &ok.details.checks[0]["thread_engagements"][0];
@@ -940,8 +925,6 @@ fn thread_engagement_leaves_the_head_axis_and_bore_depth_checked() {
 
 #[test]
 fn rounded_grid_shell_keeps_the_opening_and_scales_its_inner_fillet() {
-    // A constant height field provides an analytic control for the
-    // inward-normal resampling used on curved roofs.
     let m=part("sketch s on xy { a=rect(34,28,corner:6) } stock=extrude(s,20)
         let grid=plot(v,from:-1,to:1,count:3,at:plot(u,from:-1,to:1,count:3,at:[22 mm*u,21 mm*v,15 mm]))
         surface=cut(surface:grid,toward:[0,0,1])

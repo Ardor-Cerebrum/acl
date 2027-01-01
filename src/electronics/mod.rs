@@ -159,7 +159,6 @@ enum Layer {
 #[derive(Clone, Copy, Debug, Serialize)]
 struct Location {
     line: usize,
-    // Board JSON exposes the line. Diagnostics also need the precise column.
     #[serde(skip)]
     column: usize,
 }

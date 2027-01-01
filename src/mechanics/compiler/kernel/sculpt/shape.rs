@@ -1,4 +1,3 @@
-//! Positive inside. A group blends its children in source order, in local space.
 use super::{Aabb, Args, Diagnostic, Expr, Part, Result, Transform, Vec3, vector};
 
 struct Item {
@@ -36,8 +35,6 @@ fn radius(e: &Expr) -> Result<Vec3> {
     Ok(d * 0.5)
 }
 
-// Centripetal Catmull–Rom, expressed as cubic Hermite spans. Extend the
-// end tangents linearly for open limbs. Coincident radii are common.
 fn curve(points: &[Vec3], steps: usize, closed: bool) -> Vec<Vec3> {
     let n = points.len();
     let mut result = Vec::new();

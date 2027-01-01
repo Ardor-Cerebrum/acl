@@ -1,5 +1,3 @@
-//! The document envelope is the extension point. A domain owns its grammar,
-//! lowering rules and solvers. No source file can load executable plugins.
 #[cfg(feature = "electronics")]
 use crate::electronics::Electronics;
 #[cfg(feature = "brep")]

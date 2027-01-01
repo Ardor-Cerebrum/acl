@@ -8,7 +8,6 @@ fn layer(side: Layer) -> &'static str {
     }
 }
 fn xy([x, y]: Point) -> String {
-    // KiCad uses a downward Y axis. Keep local pad offsets relative to the footprint.
     format!("{x:.6} {:.6}", -y)
 }
 fn board_xy([x, y]: Point) -> String {
@@ -101,8 +100,6 @@ impl Board {
         s
     }
 
-    /// A fit model with mounting holes, component envelopes and named port dimensions.
-    /// Only numbers and validated identifiers enter the generated mechanical syntax.
     #[cfg(feature = "brep")]
     pub(crate) fn envelope(&self) -> String {
         let [w, h] = self.outline.size_mm;

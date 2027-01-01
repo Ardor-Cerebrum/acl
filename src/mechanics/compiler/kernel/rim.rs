@@ -10,10 +10,6 @@ fn sides(b: &Brep, e: EdgeId) -> impl Iterator<Item = FaceId> + '_ {
     b.edge_uses(e).iter().map(|&c| b.coedge_face(c))
 }
 
-/// Cut a straight ledge narrower than the setback before a neighbouring
-/// bevel consumes its edge. Then work from the broadest arc down.
-/// Re-find each subsequent run geometrically, since edge IDs change at
-/// every step. The kernel follows smooth continuations automatically.
 pub(super) fn chamfer_rim(b: &Brep, edges: &[EdgeId], d: f64, id: &str) -> Result<Brep> {
     let err = || Diagnostic::new("expected a complete planar outer rim");
     let &first = edges.first().ok_or_else(err)?;
@@ -66,9 +62,6 @@ pub(super) fn chamfer_rim(b: &Brep, edges: &[EdgeId], d: f64, id: &str) -> Resul
             stock = blend::chamfer_edges(&stock, &[e], d, id)?;
         }
     }
-    // A tangent run can take another edge with it. Verify that the bevel
-    // reaches the required depth on every original side, including those
-    // without an independent tool, and leaves a single shell.
     if stock.solid_ids().count() != b.solid_ids().count()
         || measure::volume(&stock) >= measure::volume(b)
     {
@@ -90,9 +83,6 @@ pub(super) fn chamfer_rim(b: &Brep, edges: &[EdgeId], d: f64, id: &str) -> Resul
     Ok(stock)
 }
 
-/// A stopped bevel or round on two planes. Join a constant section to
-/// two lofts whose starting tangents follow the edge, ending on the
-/// original vertices. No planar end face remains on the exposed edge.
 pub(super) fn fade(
     b: &Brep,
     e: EdgeId,
@@ -180,9 +170,6 @@ pub(super) fn fade(
     super::surface::checked(out)
 }
 
-/// Terminate a concave quarter round at the limits of the selected
-/// planar supports. Resolve all edges on the original body before adding
-/// material. Reject overlapping rounds or any change in solid count.
 pub(super) fn stopped_round(b: &Brep, edges: &[EdgeId], r: f64, id: &str) -> Result<Brep> {
     if !(1..=2).contains(&edges.len()) {
         return Err(Diagnostic::new("expected one inside edge or a pair"));
@@ -271,9 +258,6 @@ fn round_section(b: &Brep, e: EdgeId, r: f64, id: &str) -> Result<Brep> {
         if !on_face(0.5)? {
             return Err(err());
         }
-        // A rounded boundary may clip the setback near either end.
-        // Use the actual trimmed face as a prism. Its bore and edge
-        // curves bound the added material even between the probes.
         if b.face(face).loops.len() > 1 || !on_face(0.)? || !on_face(1.)? {
             let support = sheet::from_faces(b, &[face])?;
             let limit = sheet::thicken(&support, 2. * r, 0., sheet::Corners::Sharp, id)?;
@@ -292,11 +276,6 @@ fn round_section(b: &Brep, e: EdgeId, r: f64, id: &str) -> Result<Brep> {
     Ok(tool)
 }
 
-/// A circular edge normal to its cylinder axis has an exact section in
-/// the meridian plane. Adjacent sectors meet at their shared vertices.
-/// At an open end of a chamfer the setback track on the cylinder can
-/// continue past the planar face. Find its first exit on the original
-/// trimmed support, bounded by one setback. Keep a square termination.
 pub(super) fn sectors(
     b: &Brep,
     mut stock: Brep,
@@ -358,8 +337,6 @@ pub(super) fn sectors(
             let on_wall = |u: f64| -> Result<bool> {
                 Ok(wall.to(curve.eval(t + direction * u) + x * r)?.distance < 1e-9)
             };
-            // If the setback is already outside the cylinder, search
-            // towards the middle of this arc for the start of contact.
             let inside = on_wall(0.)?;
             let span = if inside {
                 r / c.radius
@@ -453,8 +430,6 @@ fn intersection_edges(b: &Brep, base: &str, trim: &str) -> Vec<EdgeId> {
         .collect()
 }
 
-/// Continue the final cubic span past the stock for the longitudinal
-/// roll. Keep the original stop plane for the separate vertical rounds.
 fn extend_trim(
     side: &super::Sketch,
     depth: f64,
@@ -496,7 +471,6 @@ fn extend_trim(
     let mut ctrl = curve.control_points().to_vec();
     let n = knots.len();
     let span = knots[n - 5];
-    // A triple knot isolates the last Bézier segment.
     if knots[n - 7..n - 4] != [span; 3] {
         return Err(err());
     }
@@ -529,9 +503,6 @@ fn extend_trim(
     Ok((sweep::extrude(&profile, &plane, depth, trim)?, stop))
 }
 
-/// Restrict the corner tools to the common straight span of the two
-/// supports. Leave a 1 μm relief before the upper blend to avoid a
-/// zero-thickness contact with its sloping trim curve.
 fn stop_rounds(
     stock: &Brep,
     tall: &Brep,
@@ -588,10 +559,6 @@ fn stop_rounds(
 }
 
 impl super::Part {
-    /// A side profile may cross the stock cap, interrupting a tangent
-    /// fillet run. Reconstruct only a known extrusion, orthogonal outside
-    /// cut and complete bottom fillet. Intersect the rounded continuation
-    /// with the original stock, including the independently rounded ends.
     pub(super) fn trimmed_round(
         &self,
         b: &Brep,
@@ -677,8 +644,6 @@ impl super::Part {
             return Err(err());
         }
         let long = blend::fillet_edges(&full, &seeds, r, id)?;
-        // Where the profile rises above the extrusion, the cap takes
-        // over as support. Clipping against a flat cap truncates the roll.
         let stock = sweep::extrude(profile, &s.plane, *h, base)?;
         let cap = blend::fillet_edges(&stock, &cap_edges(&stock, base, "end"), r, id)?;
         let long = boolean::intersection(&long, &cap)?;
@@ -692,8 +657,6 @@ impl super::Part {
         {
             return Err(err());
         }
-        // A seed may fail to reach another disconnected run. Require
-        // evidence that every selected edge left the boundary.
         let boundary = springrep::distance::Nearest::boundary(&result)?;
         for &e in edges {
             let original = b.edge(e);

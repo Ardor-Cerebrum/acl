@@ -1,5 +1,3 @@
-//! Retain the original field through mask cuts. Plane trims and feature
-//! booleans convert it to a mesh, which can only be exported as STL.
 mod grid;
 mod mask;
 mod profile;
@@ -50,8 +48,6 @@ fn from_triangles(mesh: &mesh::Mesh) -> Result<Manifold> {
 pub(super) fn intersection_volume(a: &mesh::Mesh, b: &mesh::Mesh) -> Result<Option<f64>> {
     let (a, b) = (from_triangles(a)?, from_triangles(b)?);
     match compute_boolean(&a, &b, OpType::Intersect) {
-        // boolmesh 0.2.3 signals an empty result this way. Never accept
-        // this diagnostic while constructing either operand.
         Err(e) if e == "empty pos matrix" => Ok(None),
         Err(e) => Err(Diagnostic::new(e)),
         Ok(m) if m.nf == 0 => Ok(None),
@@ -158,8 +154,6 @@ fn measure_surface(m: &Manifold) -> Result<(f64, usize)> {
     {
         return Err(Diagnostic::new("open or invalid sculpt surface"));
     }
-    // Each outward connected shell contributes one body. Inward shells
-    // enclose voids and contribute negative signed volume instead.
     let faces = m.hs.as_chunks::<3>().0;
     let mut seen = vec![false; faces.len()];
     let mut solids = 0;
@@ -293,8 +287,6 @@ impl Part {
             Some(e) => eval::resolve(e, scope, budget)?.positive()?,
             None => field.layout.step,
         };
-        // A tetrahedron's longest edge is the body diagonal of its cell.
-        // Do not let it jump across both sides of a constant-depth wall.
         let max_step =
             mask::shell_thickness(&field.cuts)?.map_or(f64::INFINITY, |wall| wall / 3.0_f64.sqrt());
         let next = Lattice::new(field.layout.bounds, detail.min(max_step))?;

@@ -1,5 +1,3 @@
-//! Expressions, dimensions and bounded constant evaluation shared by ACL modules.
-//! A module consumes its own statements and leaves expressions to this cursor.
 pub(crate) mod eval;
 #[cfg(all(test, feature = "brep", feature = "electronics"))]
 mod grammar;
@@ -10,9 +8,7 @@ type Result<T> = std::result::Result<T, Diagnostic>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Unit {
     Scalar,
-    /// A literal in an implicit millimetre context, before its unit is known.
     Bare,
-    /// Partdown 2 also permits implicit offsets scaled by a factor.
     LegacyBare,
     Length,
     Angle,
@@ -79,11 +75,9 @@ pub(crate) enum Expr {
 pub(crate) struct Args {
     pub pos: Vec<Expr>,
     pub named: BTreeMap<String, Expr>,
-    // Calls keep their source dialect when expanded in an importing file.
     pub partdown2: bool,
 }
 impl Args {
-    /// Share argument names and arity with the published ACL 1 signature.
     pub fn validate_signature(&self, sig: &crate::OperationSignature) -> Result<()> {
         self.validate_keys(
             sig.min_positional..=sig.max_positional,
@@ -350,7 +344,6 @@ impl<'a> Parser<'a> {
             }
             let begin = self.i;
             let b = self.binary(precedence + 1, chain)?;
-            // A trailing unit on a range of literals applies to both bounds.
             if op == ".."
                 && self.i == begin + 2
                 && let Some((unit, scale)) = Unit::read(self.tokens[begin + 1].text)

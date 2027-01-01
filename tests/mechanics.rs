@@ -50,8 +50,6 @@ fn hollow_tube_and_revolved_sleeve_have_equal_volume() {
     for arg in ["wall:0", "wall:6", "along:[[0,0,0],[0,0,4]]"] {
         assert!(build(&tube.replace("wall:2", arg)).is_err());
     }
-    // The natural spline has slopes ±3/4 at the ports. A unit radius
-    // therefore projects 0.6 mm past each end of the centreline.
     let bent = r#"partdown 3 part "Hose" {
         t=tube(along:spline([[0,0,0],[10,5,0],[20,0,0]]),d:2)
     }"#;
@@ -223,7 +221,6 @@ fn dimension_edits_reuse_siblings_and_preserve_the_last_checked_pose() {
         .unwrap();
     }
     let path = dir.path().join("adjustable.asm");
-    // The shuttle still reads body.acl at its defaults, independently of the base.
     let source = include_str!("../examples/slider/main.asm")
         .replace(
             r#"use base = part("body.acl")"#,
@@ -372,7 +369,6 @@ fn copies_accept_their_reported_joint_paths_independently() {
     let delta = moved.changes_since(&initial).unwrap();
     assert_eq!(delta.transforms.len(), 1);
     assert_eq!(delta.transforms["pair[0].slider"][2][3], 9.);
-    // The lower slider clears its own base, but hits the upper copy at 8 mm.
     let accepted = session.step().unwrap();
     assert!(accepted != raised);
     let collision = session
@@ -401,8 +397,6 @@ fn copies_accept_their_reported_joint_paths_independently() {
     let rest = session.set_pose(None).unwrap();
     assert_eq!(rest.details.checks[3]["measured"], 1.);
 
-    // Both copies need a lift now. The child's default gap must only
-    // reject a copy that actually uses that pose.
     let slider = fs::read_to_string(SLIDER)
         .unwrap()
         .replace("0.75 mm", "1.5 mm");
@@ -464,7 +458,6 @@ fn mirrored_ball_joints_keep_their_pivot_and_share_one_tilt_limit() {
     let matrix = delta.transforms["left.rotor"];
     close(matrix[0][3], -80.);
     close(matrix[0][1], 1.);
-    // A valid point on the rim can round to 90.00000000000001 degrees.
     let (sin, cos) = 8_f64.to_radians().sin_cos();
     session
         .set_joints(&Overrides::from([
@@ -586,8 +579,6 @@ fn failed_design_checks_block_export() {
     let joint = compile_file(&entry, &Overrides::new(), None).unwrap_err();
     assert_eq!(joint.line, 10);
     assert_eq!(joint.choices, ["lift"]);
-    // The files on disk now contain invalid input. Changing a drive still
-    // solves the original checked assembly until the client reopens it.
     let state = session
         .set_joints(&Overrides::from([("lift".into(), 5.)]))
         .unwrap();
@@ -622,7 +613,6 @@ fn successive_field_cuts_measure_depth_from_the_imported_surface() {
         model.details.diagnostics[0].code,
         WarningCode::SampledSurface
     );
-    // The two cuts should preserve the outer diameter of the 10 mm shell.
     assert!(
         model
             .solid
@@ -635,8 +625,6 @@ fn successive_field_cuts_measure_depth_from_the_imported_surface() {
         model.step().unwrap_err().code,
         ardor_cad::ErrorCode::ExportFailed
     );
-    // A coarse cell diagonal used to punch three tunnels through this rim
-    // despite every mesh edge having a partner. A closed dome has V - F/2 = 2.
     let dome = skin.replace("0.25)", "1.5)\n        rim = cut(where: [z < 0.37])");
     fs::write(&file, &dome).unwrap();
     let cap = compile_file(&file, &Overrides::new(), None).unwrap();
@@ -784,7 +772,6 @@ fn cross_version_imports_load_original_text_and_check_units() {
     assert_eq!(fs::read_to_string(&pad).unwrap(), src);
     assert!(compile(main, &Overrides::new()).is_err());
 
-    // Resolve the same sibling twice, once with an override as a cutting tool.
     let pocket = r#"partdown 2 part "Pocket" {
         use blank = part("pad.part", width: 3 cm)
         use tool = part("pad.part", width: 14 mm)
@@ -796,8 +783,6 @@ fn cross_version_imports_load_original_text_and_check_units() {
     close(model.solid.volume_mm3(), 30. * 12. * 4. - 14. * 12. * 2.);
     assert_eq!(fs::read_to_string(&pad).unwrap(), src);
 
-    // Both source documents define "body". A pick on the bottom belongs to
-    // the imported pad, including after the local addition merges with it.
     fs::write(
         &entry,
         r#"acl 1 part "Base" {
@@ -828,7 +813,6 @@ fn cross_version_imports_load_original_text_and_check_units() {
             .unwrap();
         assert_eq!(face.features, [feature]);
     }
-    // The cached 3 cm slab must not make a second override of 30 degrees valid.
     let mixed = main.replace(
         "body =",
         r#"use bad = part("pad.part", width: 30 deg) body ="#,
@@ -837,8 +821,6 @@ fn cross_version_imports_load_original_text_and_check_units() {
     let err = compile_file(&entry, &Overrides::new(), None).unwrap_err();
     assert!(err.message.contains("incompatible units"), "{err}");
 
-    // An unmarked override and a ratio share a numeric value but have
-    // different length validity, even if the first import was cached.
     let ratio = main.replace("3 cm", "30").replace(
         "body =",
         r#"use bad = part("pad.part", width: 30 mm / 1 mm) body ="#,
@@ -957,7 +939,6 @@ fn variable_pitch_and_profile_shift_produce_solids_and_disclose_approximations()
     let spring = include_str!("../examples/spring.acl");
     let m = compile(spring, &Overrides::new()).unwrap();
     close(m.solid.size_mm()[0], 15.);
-    // Pitch integral = 7 mm. Caps add just under one wire diameter.
     assert!((m.solid.size_mm()[2] - 8.).abs() < 0.01);
     assert!(m.details.warnings.iter().any(|w| w.contains("spline")));
     let constant = spring.replace("[end_pitch, mid_pitch, mid_pitch, end_pitch]", "[2,2,2]");
@@ -1001,7 +982,6 @@ fn variable_pitch_and_profile_shift_produce_solids_and_disclose_approximations()
             .count()
             > 80
     );
-    // Independent component volume from the published gripper STEP.
     let reference = ring
         .replace("d:50", "d:57.8")
         .replace("40,module", "48,module")

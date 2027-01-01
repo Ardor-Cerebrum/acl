@@ -1,10 +1,7 @@
-//! Bounded, side-effect-free checks for callers editing a design.
 use ardor_cad::{DesignSession, Overrides};
 use serde_json::{Value, json};
 use std::path::Path;
 
-/// Try one dimension at a time. A successful candidate is evidence only
-/// for that point. Shape validity need not be monotone over the interval.
 pub fn sweep(file: &str, as_json: bool) -> Result<(), Value> {
     let session =
         DesignSession::open(Path::new(file), &Overrides::new(), None).map_err(|e| json!(e))?;

@@ -1,5 +1,3 @@
-//! Put disjoint through holes in the extrusion profile. This keeps the
-//! cylindrical walls analytic without a separate boolean cut per bore.
 use super::super::{Kind, Program};
 use super::{
     Args, Diagnostic, Expr, Geometry, Plane, Result, Sketch, Transform, Vec2, features, profile,
@@ -10,8 +8,6 @@ use springrep::{
 };
 use std::f64::consts::PI;
 
-// Keep 3D drill points, per-corner radii and generated patterns on the
-// general path. A name can refer to a list introduced by a prior let.
 fn plain_value(e: &Expr) -> bool {
     match e {
         Expr::Num(..) | Expr::Name(_) => true,
@@ -26,8 +22,6 @@ fn plain_value(e: &Expr) -> bool {
     }
 }
 
-// Only fuse a centred XY extrusion and plain through holes. References
-// to intermediate geometry need the normal feature evaluation order.
 pub(in super::super) fn can_sweep_plate(program: &Program) -> bool {
     let mut operations = program
         .body
@@ -88,7 +82,6 @@ fn on_cap(args: &Args) -> bool {
     matches!(&args.pos[..], [Expr::Name(n)] if plate_face(n).is_some())
 }
 
-// On a positive XY extrusion each cap has both a world and a feature name.
 fn plate_face(selector: &str) -> Option<(&str, &str)> {
     match selector.split_once('.')? {
         (base, "top" | "xy" | "end") => Some((base, "top")),
@@ -99,7 +92,6 @@ fn plate_face(selector: &str) -> Option<(&str, &str)> {
 
 const CLEARANCE: f64 = 1e-6;
 
-// Preserve the chord error of at least 96 segments per full circle.
 pub(super) const ANGLE: f64 = 2. * PI / 96.;
 
 #[derive(Clone, Debug)]
@@ -124,8 +116,6 @@ pub(super) fn dimension(e: &Expr, name: &str) -> Result<f64> {
     Ok(n)
 }
 
-// Two semicircles give each cylindrical face a bounded angular interval
-// and keep a shared edge on both sides of a STEP seam.
 fn circle(center: Vec2, radius: f64, name: &str) -> Profile {
     Profile::outline(vec![
         NamedSegment::arc(center, radius, 0., PI, name),
@@ -166,7 +156,6 @@ impl Plate {
         })
     }
     pub(super) fn defer_extrusion(&mut self, id: &str, mut sketch: Sketch, h: f64) {
-        // A rectangle's corner radius is strictly smaller than either half-span.
         if self.corner == self.half.x {
             let p = &mut sketch.profiles[0];
             *p = circle(Vec2::ZERO, self.corner, &p.loops[0].segments[0].label());
@@ -174,8 +163,6 @@ impl Plate {
         self.extrusion = Some((id.into(), sketch, h));
     }
 
-    // End planes are known before the sweep. Use the same outward axes
-    // for a frame and a bore, including the lower face of a centred part.
     pub(super) fn cap(&self, selector: &str) -> Result<Plane> {
         let Some((base, sketch, h)) = &self.extrusion else {
             return Err(Diagnostic::new("extrude before selecting a plate face"));
@@ -192,8 +179,6 @@ impl Plate {
         let (_, sketch, _) = self.extrusion.as_mut().expect("cap requires an extrusion");
         let radius = dimension(a.get("d")?, "hole diameter")? * 0.5;
         for p in profile::locations(a.get("at")?)? {
-            // Both bores and walls use the sketch axes. In particular,
-            // positive Y on the bottom face is negative Y in the sketch.
             let local = sketch.plane.to_local(plane.at(p.x, p.y));
             let p = Vec2::new(local.x, local.y);
             if self.holes.len() >= 64 {

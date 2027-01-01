@@ -1,5 +1,3 @@
-//! ACL owns the grammar, evaluation and assembly constraints. Only the
-//! kernel module depends on the solid modelling library.
 mod assembly;
 use crate::language::{Args, Expr, Unit, eval};
 use crate::schema::mechanics as schema;
@@ -108,7 +106,6 @@ pub(super) fn build(mut input: Input<'_>) -> Result<Model> {
 }
 
 fn model(mut d: Design, header: SourceHeader) -> Result<Model> {
-    // One-shot callers can release unplaced components before export.
     d.mechanism = None;
     let (size, volume, solids) = d.geometry.measure()?;
     let solid = Box::new(Brep {
@@ -168,7 +165,6 @@ fn load(input: &mut Input<'_>, drives: Option<&Args>) -> Result<Design> {
 fn finish_diagnostics(details: &mut Details) {
     details.diagnostics.sort();
     details.diagnostics.dedup();
-    // Keep the original sorted list of distinct messages for 0.1 preview clients.
     details.warnings = details
         .diagnostics
         .iter()
@@ -196,7 +192,6 @@ fn record_check(
 }
 
 fn check_error(expr: &Expr, err: Diagnostic) -> Diagnostic {
-    // Only an evaluated violation carries failure evidence.
     if err.check.is_some() {
         return err.code(crate::ErrorCode::CheckFailed);
     }
@@ -400,7 +395,6 @@ fn evaluate(
                             d.scope.insert(format!("{id}.{k}"), value);
                         }
                     }
-                    // A part cannot drive joints in an imported assembly.
                     let mut inherited = &child.details;
                     if !asm
                         && let Some(m) = &child.mechanism

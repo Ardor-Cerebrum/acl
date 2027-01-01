@@ -1,4 +1,3 @@
-//! Command usage and JSON discovery are rendered from the same descriptions.
 use serde::Serialize;
 use serde_json::json;
 
@@ -340,8 +339,6 @@ pub fn show(name: Option<&str>, as_json: bool) {
     }
 }
 
-/// Recognize standalone help flags before doing I/O. A token consumed as the
-/// value of another option isn't a help request (e.g. -o --help).
 pub fn requested(command: &str, args: impl Iterator<Item = impl AsRef<str>>) -> bool {
     let Some(spec) = describe(command) else {
         return false;

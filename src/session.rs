@@ -1,4 +1,3 @@
-//! A checked document and its source snapshot. An edit either replaces both or neither.
 use crate::{
     Design, Diagnostic, Overrides,
     document::{self, Input},
@@ -44,7 +43,6 @@ impl Snapshot {
         })
     }
 
-    // Only pin explicit overrides. A default expression may depend on another parameter.
     pub fn edited(&self, changes: &Overrides) -> Option<Self> {
         if changes
             .iter()

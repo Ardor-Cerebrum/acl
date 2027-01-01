@@ -9,8 +9,6 @@ use std::collections::BTreeMap;
 pub(in crate::mechanics::compiler) type FaceColors = BTreeMap<FaceId, String>;
 
 impl Part {
-    // Resolve named targets before the feature bounds are released. A target
-    // removed by a later cut has no surviving faces to colour.
     pub(in crate::mechanics::compiler) fn face_colors(&self, details: &Details) -> FaceColors {
         let mut colors = FaceColors::default();
         if let Some(targets) = details.metadata["colors"].as_object() {
@@ -47,7 +45,6 @@ impl Geometry {
 
 impl Sample {
     fn scene_face(&self) -> Face {
-        // A sampled surface has no persistent analytic edges or face names.
         let points = self.positions().collect::<Vec<_>>();
         let mut normals = vec![Vec3::ZERO; points.len()];
         let mut triangles = Vec::with_capacity(self.surface.triangles.len());

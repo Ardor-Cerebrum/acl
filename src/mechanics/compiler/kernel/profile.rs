@@ -1,5 +1,3 @@
-//! Two-dimensional expressions. Only unconsumed sketch bindings contribute
-//! to the result, so construction geometry is never extruded by accident.
 use super::{Args, Diagnostic, Expr, Result, Vec2, font, outlines, point};
 use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
@@ -101,8 +99,6 @@ fn round(r: &mut Region, radii: &[f64]) -> Result<()> {
     }
     Ok(())
 }
-/// The inner volume of a complete solid of revolution. Reflect the
-/// meridian before the offset so no wall appears on the rotation axis.
 pub(super) fn inner_meridian(profile: &Profile, axis: &str, at: f64, wall: f64) -> Result<Profile> {
     let half = Region::of(profile)?;
     let other = map(
@@ -269,8 +265,6 @@ fn path_stroke(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
     }
     Ok(out)
 }
-// Open planar splines use centripetal knots. A requested starting tangent
-// constrains the initial derivative via a cubic correction on the first span.
 fn spline_run(
     start: Vec2,
     previous: Option<Vec2>,
@@ -328,9 +322,6 @@ fn spline_run(
     Ok(BSpline::new(3, params, control)?)
 }
 
-// On each polynomial knot span the difference between a cubic and its
-// chord is itself a Bézier with zero endpoints. The two interior control
-// vectors bound the deviation by the convex hull property.
 fn flatten_span(curve: &BSpline, from: f64, to: f64, out: &mut Vec<NamedSegment>) -> Result<()> {
     let a = curve.eval_ders(from, 1);
     let b = curve.eval_ders(to, 1);
@@ -438,7 +429,6 @@ fn path_segments(a: &Args, warnings: &mut Vec<Warning>, native: bool) -> Result<
                         segments.pop();
                         segments.push(NamedSegment::line(prev, p, "side"));
                     } else {
-                        // The implicit closing line ends at the first arc.
                         first = p;
                     }
                     warnings.push(Warning::new(
@@ -789,8 +779,6 @@ impl SketchBuilder {
         }
     }
 }
-// Stretching one coordinate maps an axis-aligned ellipse to a circle and
-// preserves rectangular cuts. Restore each surviving arc as an exact conic.
 fn ellipse(id: &str, a: &Args, clip: Option<(&str, &Args)>) -> Result<Vec<Profile>> {
     a.validate(2..=2, &["center"])?;
     let c = center(a)?;
@@ -906,8 +894,6 @@ pub(super) fn sketch(
     let mut ids = Vec::new();
     for (id, e) in items {
         let mut r = s.region(&e, warnings)?;
-        // Preserve polygon edge numbers even if corners were trimmed or
-        // winding was normalized. An arc at the corner is not a source side.
         let vertices = if let Expr::Call(name, a) = &e
             && name == "polygon"
         {

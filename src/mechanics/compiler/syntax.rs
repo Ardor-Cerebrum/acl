@@ -1,4 +1,3 @@
-//! Mechanical statements. Keep the original source location on each operation.
 use super::{Args, Expr, Result};
 use crate::{language::Parser, lexer::Token};
 #[derive(Debug)]

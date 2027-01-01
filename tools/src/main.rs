@@ -1,4 +1,3 @@
-//! Development and release commands. Kept outside the compiler's dependency graph.
 #![forbid(unsafe_code)]
 
 mod cases;
@@ -108,8 +107,6 @@ fn save(path: &Path, value: &Value) -> Result<()> {
     Ok(())
 }
 
-// Some STEP reports exceed a pipe buffer. Spool both streams before waiting
-// so a child cannot deadlock its timeout while the parent is reading stdout.
 fn execute(cmd: &mut Command) -> Result<(bool, String)> {
     let mut stdout = tempfile::tempfile()?;
     let mut stderr = tempfile::tempfile()?;

@@ -1,4 +1,3 @@
-//! Reuse a resolved assembly while an editor or local client changes its pose.
 use super::{
     Args, Dependencies, Details, Expr, Geometry, Parameter, Result, Unit,
     assembly::{Mechanism, Pose},
@@ -176,8 +175,6 @@ impl AssemblySession {
                     .dependencies
                     .clone_from(&self.state.details.dependencies);
                 super::finish_diagnostics(&mut details);
-                // Rigid joint edits change bounds, but preserve volume and solid count.
-                // Dimension edits rebuild the state in from_snapshot.
                 Ok(AssemblyState {
                     size_mm: placement.geometry.size()?,
                     placement,

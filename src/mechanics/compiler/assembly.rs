@@ -1,5 +1,3 @@
-//! Resolve coordinates and place each component exactly once. A fit
-//! declaration never exempts a pair from a requested interference check.
 mod motion;
 pub mod scene;
 use super::{Args, Component, Details, Diagnostic, Expr, Frame, Geometry, Result, Unit, json};
@@ -13,8 +11,6 @@ pub(super) struct Motion<'a> {
     pub drives: Option<&'a Args>,
 }
 
-/// Retain the last accepted placement in each active child's own coordinates.
-/// A world placement cannot be compared directly to a local or reflected one.
 #[derive(Debug)]
 pub(super) struct Pose {
     pub geometry: Geometry,
@@ -60,15 +56,12 @@ impl Coordinate {
             _ => return Err(Diagnostic::new("cannot follow a fixed joint")),
         };
         let ratio = match (args.opt("ratio"), args.opt("per_turn")) {
-            // Partdown 2 expresses mixed rates as numbers in degrees and mm.
             (Some(r), None) if args.partdown2 && r.number()?.1 == Unit::Scalar => r.scalar()?,
             (Some(r), None) => r.value(rate)?,
             (None, Some(p)) if rate == Unit::LengthPerAngle => p.mm()? / 360.,
             (None, None) if rate == Unit::Scalar => 1.,
             _ => return Err(Diagnostic::new("expected a compatible ratio or per_turn")),
         };
-        // An explicit follower coordinate anchors the pair at the declared
-        // rest pose. A fixed mounting angle or gap is independent of motion.
         let rest = match (args.opt("at"), args.opt("offset")) {
             (Some(at), None) => at.value(unit)?,
             (None, offset) => {
@@ -93,7 +86,6 @@ pub(super) struct Joint {
     bindings: Vec<Binding>,
 }
 
-// A grouped joint shares one drive. Each copy has its own frame pair and offset.
 struct Binding {
     parent: String,
     owner: String,
@@ -236,7 +228,6 @@ impl Joint {
         Ok(())
     }
 
-    // An offset can cover the whole group or only the listed copy indices.
     fn bind_offsets(bindings: &mut [Binding], value: &Expr) -> Result<()> {
         let part = super::kernel::Part::default();
         if let Expr::List(entries) = value {
@@ -263,7 +254,6 @@ impl Joint {
         Ok(())
     }
 
-    // A follower must wait for its leader, which may be declared later.
     fn coordinate(
         &self,
         values: &BTreeMap<String, Coordinate>,
@@ -289,7 +279,6 @@ impl Joint {
                     .map_or(Ok(0.), |v| v.value(Unit::Angle))
             };
             c.tilt = [axis("x")?, axis("y")?];
-            // Resolving a point on the cone into two components can round its norm up by one ULP.
             if c.tilt[0].hypot(c.tilt[1]) > limit.next_up() {
                 return Err(Diagnostic::new(format!(
                     "joint '{}' outside tilt limit {limit}",
@@ -559,20 +548,13 @@ fn collisions(placed: &BTreeMap<String, Geometry>, threads: &Threads) -> Result<
     }
     Ok(result)
 }
-// Retain the joint graph of each subassembly. A parent pose can drive
-// independent child joints without mutating cached or sibling instances.
 pub(super) struct Mechanism {
     plan: Plan,
     components: BTreeMap<String, Component>,
-    // Use the same instance paths for placement, reported joints and pose edits.
     instance_owners: BTreeMap<String, String>,
     children: BTreeSet<String>,
     mirrored: BTreeMap<String, super::Design>,
-    // Only declarations and inherited notices belong here. Each placement
-    // produces its own world frames, check results and pose-specific notices.
     base: Details,
-    // An imported assembly first supplies frames and geometry. Check its
-    // rest pose only if an instance actually uses it, once per definition.
     checked_rest: Option<std::cell::OnceCell<Details>>,
 }
 impl Mechanism {
@@ -639,7 +621,6 @@ impl Mechanism {
         let active = self.pose_args(motion.as_ref().and_then(|m| m.pose))?;
         for (line, column, values) in self.plan.poses.values() {
             if let Err(mut err) = self.validate(values) {
-                // A broken default joint is independent of any named pose.
                 self.validate(&Args::default())?;
                 err.line = *line;
                 err.column = *column;
@@ -720,7 +701,6 @@ impl Mechanism {
     }
 }
 
-// Qualify each instance separately. Several instances can share a cached design.
 fn qualify_check(path: &str, check: &mut Value) {
     let instance = match check["instance"].as_str() {
         Some(inner) => format!("{path}.{inner}"),
@@ -813,7 +793,6 @@ impl Mechanism {
         }
         let mut instances = BTreeMap::new();
         for (path, id) in &self.instance_owners {
-            // A pose belongs to one copy. A mirror applies to the entire group.
             let design = posed
                 .get(path)
                 .or_else(|| self.mirrored.get(id))
@@ -1110,7 +1089,6 @@ impl Mechanism {
                 w.locate(plan.source.as_deref(), *line, *column);
             }
         }
-        // Keep the local records first and use the child state from this pose.
         for (path, design) in &instances {
             let mut child = &design.details;
             if pose.is_some()

@@ -21,7 +21,6 @@ pub fn volume(path: &Path) -> Result<f64> {
         count > 0 && faces.len() == count && remainder.is_empty(),
         "invalid binary STL length"
     );
-    // Sum signed tetrahedra with compensation for nearly cancelling triangles.
     let (mut sum, mut correction) = (0.0, 0.0);
     for face in faces {
         let [x, y, z] = point(&face[12..]).map(f64::from);
@@ -74,7 +73,6 @@ fn cross(a: &P, b: &P) -> P {
 fn triangle(bytes: &[u8], id: usize) -> Result<[P; 3]> {
     let offset = 84 + 50 * id + 12;
     let data = bytes.get(offset..offset + 36).context("missing triangle")?;
-    // Every finite binary32 coordinate is an exact multiple of 2^-149.
     Ok(std::array::from_fn(|i| {
         point(&data[12 * i..]).map(|v| {
             let bits = v.to_bits();

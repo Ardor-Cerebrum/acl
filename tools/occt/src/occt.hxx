@@ -1,4 +1,3 @@
-// Thin bindings for OCCT's C++ value types and overloaded functions.
 #pragma once
 #include <BRepBndLib.hxx>
 #include <BRepCheck_Analyzer.hxx>

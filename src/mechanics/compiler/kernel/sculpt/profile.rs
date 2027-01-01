@@ -1,5 +1,3 @@
-//! Round an entire sampled outline. A rolling disk can swallow a short
-//! segment between adjacent corners, unlike independent edge fillets.
 use super::{Diagnostic, Result};
 use clipper2_rust::{EndType, JoinType, PathsD, PointD, inflate_paths_d, simplify_paths};
 use springrep::{
@@ -35,8 +33,6 @@ pub(in crate::mechanics::compiler::kernel) fn round_profile(
         }
         paths.push(path);
     }
-    // Open then close with the same disk. Keep holes in the same winding
-    // convention as the kernel when rebuilding the loops.
     for delta in [-radius, 2. * radius, -radius] {
         paths = inflate_paths_d(
             &paths,

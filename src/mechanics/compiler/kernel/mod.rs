@@ -1,5 +1,3 @@
-//! Sole bridge to the B-rep library. Neither the parser nor the assembly
-//! solver knows about kernel handles, file formats or tessellation options.
 mod contact;
 mod features;
 mod finish;
@@ -65,8 +63,6 @@ impl Geometry {
             .into_iter()
             .chain(self.groups.values())
     }
-    /// A joint edit needs placements and measurements. Only build a compound
-    /// when an export or geometric check asks for the entire component.
     fn brep(&self) -> &Brep {
         if self.groups.is_empty() {
             return &self.body;
@@ -162,8 +158,6 @@ impl Geometry {
     pub fn stl(&self, size: [f64; 3]) -> std::result::Result<Vec<u8>, String> {
         let chord = (size.into_iter().fold(0., f64::max) / 5000.).clamp(0.0001, 0.05);
         if let Some(plate) = &self.drilling {
-            // A binary32 coordinate can move by half a step on each axis.
-            // Reserve that much of the error budget before tessellating.
             let rounding = size[..2]
                 .iter()
                 .map(|&span| {
@@ -179,8 +173,6 @@ impl Geometry {
             }
             return self.tessellate(chord.min(remaining), plate::ANGLE);
         }
-        // A valid face may have a sliver triangle that collapses on conversion
-        // to STL floats. Retessellate more finely and validate the whole mesh.
         self.tessellate(chord, 0.08).or_else(|err| {
             if err == crate::mesh::DEGENERATE {
                 self.tessellate(chord * 0.5, 0.04)
@@ -194,7 +186,6 @@ impl Geometry {
         let mut points = Vec::new();
         let mut faces = Vec::new();
         const LIMIT: usize = 3_000_000;
-        // Count all components on overflow, but retain at most LIMIT triangles.
         let mut count = 0usize;
         let options = mesh::MeshOptions::new(chord, angle);
         for group in self.bodies() {
@@ -236,8 +227,6 @@ impl Geometry {
                 "STL requires {count} triangles, exceeding the limit of {LIMIT}"
             ));
         }
-        // A collapsed edge on a drilled profile can erase a specified corner
-        // or thin wall. Refuse that loss even if the shell could stay closed.
         if self.drilling.is_some() {
             return crate::mesh::write_mesh(&points, &faces);
         }
@@ -248,8 +237,6 @@ impl Geometry {
         }
         Ok(stl)
     }
-    /// Reflect a private copy. Keep the two declared frame axes and derive
-    /// the third from their cross product when solving a mate.
     pub fn reflect(
         &mut self,
         plane: &str,
@@ -295,8 +282,6 @@ impl Geometry {
         if *t == Transform::IDENTITY && previous.is_none() {
             return Ok(self.clone());
         }
-        // The same path within a parameter revision always has the same source.
-        // A changed group can still share all its stationary children.
         if let Some(previous) = previous
             && previous.leaves.len() == self.leaves.len()
             && self
@@ -409,7 +394,6 @@ impl Frame {
             if same { p.z } else { -p.z },
             p.radial(angle.to_radians()),
         )?;
-        // The two components describe one rotation in the parent's tangent plane.
         let tilt = x.hypot(y);
         if tilt > 0. {
             f = f.transformed(&Transform::rotation(

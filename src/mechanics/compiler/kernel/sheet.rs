@@ -1,5 +1,3 @@
-//! Constant-thickness bends. Work in the local section of the edge, keeping
-//! the developed position separately from the folded one.
 use super::{
     Args, Brep, Details, Diagnostic, Feature, Part, Plane, Result, Vec2, Vec3, axes, extremum,
     measure,
@@ -242,8 +240,6 @@ impl Part {
 
     pub(super) fn unfold(&mut self, id: &str, a: &Args) -> Result<()> {
         a.validate_signature(&schema::UNFOLD)?;
-        // Keep all cuts already present in the flat stock. A cut in a wall
-        // would need a separate projection into developed coordinates.
         let err = || Diagnostic::new("unfold requires uninterrupted flanges after the blank");
         let mut blank = self.blank.take().ok_or_else(err)?;
         if blank.solid_ids().count() != 1 {

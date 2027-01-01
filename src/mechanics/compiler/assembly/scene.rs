@@ -225,7 +225,6 @@ impl Assets {
             let component = &mechanism.components[owner];
             let design = &component.design;
             let path = format!("{prefix}{path}");
-            // Each reflection reverses winding. Two reflections form a rotation.
             let mirror = inherited.xor(component.mirror.as_deref());
             if let Some(child) = &design.mechanism {
                 self.collect(child, &format!("{path}."), mirror)?;
@@ -262,7 +261,6 @@ impl Design {
     }
 }
 
-// Names resolve to sibling files. Evaluated parameters also distinguish board envelopes.
 fn geometry_id(design: &Design) -> String {
     let mut id = design.file.clone();
     for parameter in design.parameters() {

@@ -1,4 +1,3 @@
-//! Numerical constructions specific to ACL, in sketch millimetres.
 use super::{Args, Diagnostic, Expr, Result, Vec2, point};
 use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
@@ -43,8 +42,6 @@ pub(super) fn gear(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
     }
     let n = teeth as f64;
     let radius = n * module / 2.;
-    // The inside profile is a space cutter. Positive shift raises both radii.
-    // The specified transverse backlash opens a space and narrows a tooth.
     let (dedendum, addendum) = if inside { (1., 1.25) } else { (1.25, 1.) };
     let root = radius + module * (shift - dedendum);
     let tip = radius + module * (shift + addendum);
@@ -55,11 +52,6 @@ pub(super) fn gear(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
     let relief = if inside { backlash } else { -backlash };
     let roll = |r: f64| ((r / base).powi(2) - 1.).max(0.).sqrt();
     let (lo, hi) = (roll(root), roll(tip));
-    // A chord intrudes into the tooth space. In roll coordinates the
-    // involute's normal acceleration is rb * u and the linear interpolation
-    // error is bounded by rb * max(u) * step² / 8. A rotation by epsilon
-    // adds rb * epsilon of normal relief. External teeth already lose
-    // material to chording, so only open the internal cutter.
     let step = (hi - lo) / steps as f64;
     let compensation = if inside && !arcs {
         hi * step * step / 8.
@@ -152,8 +144,6 @@ pub(super) fn stroke(a: &Args, warnings: &mut Vec<Warning>) -> Result<Vec<Vec2>>
         .collect::<Result<Vec<_>>>()?;
     let radius = a.get("width")?.positive()? / 2.;
     let vertices = miter(&p, radius).ok_or_else(|| Diagnostic::new("invalid open stroke"))?;
-    // A flat-ended mitered strip has area width × centreline length.
-    // Tight turns can trim an inside corner and break this identity.
     let length: f64 = p
         .windows(2)
         .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
@@ -173,8 +163,6 @@ pub(super) fn stroke(a: &Args, warnings: &mut Vec<Warning>) -> Result<Vec<Vec2>>
     }
     Ok(vertices)
 }
-// Offset both sides of a literal open polyline. At interior vertices solve
-// dot(displacement, normal) = half_width for the two adjacent normals.
 fn miter(p: &[[f64; 2]], radius: f64) -> Option<Vec<Vec2>> {
     if p.len() < 2 || p.first() == p.last() {
         return None;
@@ -207,8 +195,6 @@ fn miter(p: &[[f64; 2]], radius: f64) -> Option<Vec<Vec2>> {
     Some(left.into_iter().map(|[x, y]| Vec2::new(x, y)).collect())
 }
 
-// A short segment at an inside corner may reverse when offset. Its two
-// adjacent segments then meet before the miter. Trim just that local loop.
 fn trim_reversed(side: &mut Vec<[f64; 2]>, path: &[[f64; 2]]) {
     let sub = |a: [f64; 2], b: [f64; 2]| [a[0] - b[0], a[1] - b[1]];
     let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];

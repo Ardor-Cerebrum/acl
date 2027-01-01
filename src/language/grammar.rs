@@ -1,5 +1,3 @@
-//! Exercise the published token grammar on the same files as the compiler.
-//! Only the default-feature test binary includes this recognizer.
 use crate::{
     Overrides, compile_design, compile_design_file,
     lexer::{Token, lex},
@@ -36,7 +34,6 @@ impl Grammar {
         lex(source).is_ok_and(|tokens| self.consume("document", &tokens) == Some(tokens.len() - 1))
     }
 
-    // Alternatives are ordered. A failed sequence consumes no tokens.
     fn consume(&self, name: &str, input: &[Token<'_>]) -> Option<usize> {
         let token = input.first()?.text;
         let matches = match name {
