@@ -190,6 +190,21 @@ fn stl_precision_failure_keeps_the_model_inspectable() {
     let err = json(acl().arg("build").arg(&input).arg("-o").arg(&out)).unwrap_err();
     assert_eq!(err["code"], "export_failed");
     assert!(!out.exists());
+
+    let source = "acl 1 part \"Tangent\" {
+        sketch plan on xy { shape=rect(30,30)-rect(26,26) } wall=extrude(plan,10)
+        sketch pad on xy { post=circle(d:8,center:[9,0]) } post=extrude(pad,4)
+    }";
+    fs::write(&input, source).unwrap();
+    let err = json(acl().arg("check").arg(&input).arg("--strict")).unwrap_err();
+    assert_eq!(err["diagnostics"][0]["code"], "line_contact");
+    assert_eq!(err["line"], 3);
+    let err = json(acl().arg("build").arg(&input).arg("-o").arg(&out)).unwrap_err();
+    let message = err["message"].as_str().unwrap();
+    assert!(
+        message.contains("near [13.000, 0.000, 2.000] mm"),
+        "{message}"
+    );
 }
 
 #[cfg(feature = "brep")]

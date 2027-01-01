@@ -33,8 +33,11 @@ pub(crate) fn write_mesh(vertices: &[Vertex], faces: &[[usize; 3]]) -> Result<Ve
         }
         bytes.extend([0; 2]);
     }
-    if !edges.values().all(|n| *n == [1, 1]) {
-        return Err("STL mesh is not closed and oriented".into());
+    if let Some(((i, j), _)) = edges.iter().find(|(_, n)| **n != [1, 1]) {
+        let [x, y, z] = [0, 1, 2].map(|k| (vertices[*i][k] + vertices[*j][k]) * 0.5);
+        return Err(format!(
+            "STL mesh is not closed and oriented near [{x:.3}, {y:.3}, {z:.3}] mm"
+        ));
     }
     Ok(bytes)
 }
