@@ -19,9 +19,25 @@ pub enum Preview {
 }
 
 impl Preview {
-    /// Return the report source and display mesh from one evaluation, before encoding.
+    /// Run all declared checks, including motion sweeps, before returning a design.
     pub fn open(path: &Path, settings: &Overrides, pose: Option<&str>) -> Result<(Design, Self)> {
-        Snapshot::open(path, settings)?.evaluate(pose, |mut input| {
+        Self::evaluate(Snapshot::open(path, settings)?, pose)
+    }
+
+    /// Check the drawn pose only. Motion sweeps are reported as `not_run`.
+    pub fn pose(
+        path: &Path,
+        settings: &Overrides,
+        pose: Option<&str>,
+    ) -> Result<crate::mechanics::PosePreview> {
+        let mut snapshot = Snapshot::open(path, settings)?;
+        snapshot.project.pose_only = true;
+        let (design, image) = Self::evaluate(snapshot, pose)?;
+        Ok(crate::mechanics::PosePreview { design, image })
+    }
+
+    fn evaluate(mut snapshot: Snapshot, pose: Option<&str>) -> Result<(Design, Self)> {
+        snapshot.evaluate(pose, |mut input| {
             if input.header.assembly {
                 let d = super::load(&mut input, None)?;
                 let assets =

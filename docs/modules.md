@@ -16,6 +16,8 @@ With `brep`, the `preview_png` operation supports [offline previews](guide.md#pr
 
 When upgrading a Rust client, read `Diagnostic::check` for evidence on rejected checks. `Diagnostic::message` now uses `Box<str>` to keep the error size bounded. Use `.into_string()` if you need an owned `String`. The JSON message remains a string.
 
+For a single frame, `mechanics::Preview::pose(path, &settings, pose)?` returns a `PosePreview`. Read `frame.inspect().report()` and render `frame.image`. The frame keeps the design private because motion sweeps are skipped. Use `Preview::open` for a design that has run all declared checks and can be exported.
+
 For [sculpted parts](language.md#sampled-sculpt) and assemblies containing them, `model.solid.is_sampled()` returns true and `details.metadata.representation` is `"sampled"`. Check `scene.mesh(path).is_some_and(|mesh| mesh.sampled)` to identify each affected instance. A sampled mesh has one indexed surface without analytic face names or selectable edges. Exporting a mixed assembly as STEP returns an error for the whole assembly.
 
 `acl modules --json` and `ardor_cad::MODULES` describe the same build. Each module keeps its 0.1 `name` and `kinds`. Use `inputs` for accepted source headers, `operations` for modelling capabilities, `checks` for available validations and `outputs` for file extensions. An operation can have restrictions on shapes and parameters. The [compatibility results](compatibility.md) cover tested Partdown inputs.

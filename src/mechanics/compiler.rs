@@ -187,8 +187,10 @@ fn record_check(
     check["file"] = json!(file.and_then(Path::file_name).map(|s| s.to_string_lossy()));
     check["line"] = line.into();
     check["column"] = column.into();
-    check["status"] = "passed".into();
-    check["passed"] = true.into();
+    if check["status"].is_null() {
+        check["status"] = "passed".into();
+    }
+    check["passed"] = (check["status"] == "passed").into();
     details.checks.push(check);
 }
 
@@ -295,6 +297,7 @@ fn evaluate(
     let mut budget = 500_000;
     let mut plan = assembly::Plan {
         source: path.map(Path::to_owned),
+        pose_only: project.pose_only,
         ..Default::default()
     };
     for stmt in program.body {

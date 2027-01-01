@@ -39,6 +39,7 @@ pub(super) struct Plan {
     pub poses: BTreeMap<String, (usize, usize, Args)>,
     pub fits: Vec<(String, Expr)>,
     pub checks: Vec<(usize, usize, Expr)>,
+    pub pose_only: bool,
 }
 
 struct Coordinate {
@@ -884,7 +885,8 @@ impl Mechanism {
                     if let Some(seq) = a.opt("sweep") {
                         let drivers = seq.list()?;
                         if drivers.len() > 16
-                            || drivers.len() * 21 * instances.len().pow(2) > 500_000
+                            || (!plan.pose_only
+                                && drivers.len() * 21 * instances.len().pow(2) > 500_000)
                         {
                             return Err(Diagnostic::new("collision sweep budget exceeded"));
                         }
@@ -915,7 +917,7 @@ impl Mechanism {
                                 .limit
                                 .ok_or_else(|| Diagnostic::new("expected 'limit'"))?;
                             drives.insert(name.to_owned(), (u, [low, high]));
-                            if continuous {
+                            if continuous || plan.pose_only {
                                 continue;
                             }
                             let mut at = active.clone();
@@ -945,6 +947,12 @@ impl Mechanism {
                     }
                     if !engagements.is_empty() {
                         details.diagnostics.push(Warning::new(WarningCode::ThreadFit, "Threaded fits account for interference confined to coaxial shank and pilot envelopes. Verify the thread form and material before manufacture."));
+                    }
+                    if plan.pose_only && !drives.is_empty() {
+                        return Ok(json!({"kind":k,"name":"no_collisions()","status":"not_run",
+                            "continuous":continuous,"drivers":drives.keys().collect::<Vec<_>>(),
+                            "detail":"no component collisions at the selected pose. The motion sweep was not run",
+                            "thread_engagements":engagements}));
                     }
                     if continuous {
                         let path = motion::Path {

@@ -150,6 +150,10 @@ impl PreparedExport<'_> {
 }
 
 impl<'a> Inspection<'a> {
+    pub fn parameters(&self) -> &'a [crate::Parameter] {
+        self.source.parameters()
+    }
+
     pub fn details(&self) -> Option<&'a crate::Details> {
         #[cfg(feature = "brep")]
         {
@@ -177,12 +181,14 @@ impl<'a> Inspection<'a> {
         if let Some(model) = self.model {
             status["geometry"] = "passed".into();
             for kind in ["clearance", "no_collisions"] {
-                let ran = model.details.checks.iter().any(|check| {
-                    check["kind"] == kind
-                        && check.get("instance").is_none()
-                        && check["passed"] == true
-                });
-                status[kind] = if ran { "passed" } else { "not_run" }.into();
+                let mut checks = model
+                    .details
+                    .checks
+                    .iter()
+                    .filter(|check| check["kind"] == kind && check.get("instance").is_none())
+                    .peekable();
+                let passed = checks.peek().is_some() && checks.all(|c| c["passed"] == true);
+                status[kind] = if passed { "passed" } else { "not_run" }.into();
             }
         }
         #[cfg(feature = "electronics")]
@@ -196,7 +202,7 @@ impl<'a> Inspection<'a> {
     /// The same fields as `acl info --json`, without the CLI status or output path.
     pub fn report(&self) -> Value {
         let mut report = json!({"module":self.source.module().name, "title":self.title(),
-            "parameters":self.source.parameters(),"verification":self.verification()});
+            "parameters":self.parameters(),"verification":self.verification()});
         #[cfg(feature = "brep")]
         if let Some(model) = self.model {
             report["dialect"] = json!(model.dialect);

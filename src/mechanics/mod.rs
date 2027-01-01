@@ -37,6 +37,20 @@ pub struct Details {
     pub pose: Option<String>,
 }
 
+/// A single pose can be inspected and drawn without exposing an exportable design.
+#[cfg(feature = "brep")]
+pub struct PosePreview {
+    design: crate::Design,
+    pub image: Preview,
+}
+
+#[cfg(feature = "brep")]
+impl PosePreview {
+    pub fn inspect(&self) -> crate::Inspection<'_> {
+        self.design.inspect()
+    }
+}
+
 #[cfg(feature = "brep")]
 pub type Body = Box<Brep>;
 

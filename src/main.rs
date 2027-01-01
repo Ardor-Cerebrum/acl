@@ -127,42 +127,46 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     };
     #[cfg(feature = "brep")]
     let mut image = None;
-    let design = if preview {
+    #[cfg(feature = "brep")]
+    let frame;
+    let design;
+    let export;
+    let view = if preview {
         #[cfg(not(feature = "brep"))]
         return Err(
             json!({"code":"unavailable_capability","message":"preview requires the brep feature"}),
         );
         #[cfg(feature = "brep")]
-        ardor_cad::mechanics::Preview::open(Path::new(input), &overrides, pose).map(
-            |(design, view)| {
-                image = Some(view);
-                design
-            },
-        )
-    } else if input == "-" {
-        if pose.is_some() {
-            return Err(error("pose requires a project file"));
+        {
+            frame = ardor_cad::mechanics::Preview::pose(Path::new(input), &overrides, pose)
+                .map_err(located)?;
+            image = Some(&frame.image);
+            export = None;
+            frame.inspect()
         }
-        let mut source = String::new();
-        std::io::stdin()
-            .take(1024 * 1024 + 1)
-            .read_to_string(&mut source)
-            .map_err(error)?;
-        compile_design(&source, &overrides)
     } else {
-        compile_design_file(Path::new(input), &overrides, pose)
-    }
-    .map_err(located)?;
-    let export = (command == "build")
-        .then(|| {
-            let format = design.module().format(extension)?;
-            design.prepare_export(format)
-        })
-        .transpose()
+        design = if input == "-" {
+            if pose.is_some() {
+                return Err(error("pose requires a project file"));
+            }
+            let mut source = String::new();
+            std::io::stdin()
+                .take(1024 * 1024 + 1)
+                .read_to_string(&mut source)
+                .map_err(error)?;
+            compile_design(&source, &overrides)
+        } else {
+            compile_design_file(Path::new(input), &overrides, pose)
+        }
         .map_err(located)?;
-    let view = match &export {
-        Some(export) => export.inspect(),
-        None => design.inspect(),
+        export = (command == "build")
+            .then(|| design.prepare_export(design.module().format(extension)?))
+            .transpose()
+            .map_err(located)?;
+        match &export {
+            Some(export) => export.inspect(),
+            None => design.inspect(),
+        }
     };
     if strict
         && let Some(details) = view.details()
@@ -197,19 +201,21 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         for warning in &details.diagnostics {
             print_warning(&json!(warning));
         }
-        if command == "info" {
-            if !details.poses.is_empty() {
-                println!("  poses: {}", details.poses.join(", "));
-            }
-            for c in &details.checks {
-                if let Some(text) = c["detail"].as_str() {
-                    match c["instance"].as_str() {
-                        Some(path) => println!("  [{path}] {text}"),
-                        None => println!("  {text}"),
-                    }
+        if command == "info" && !details.poses.is_empty() {
+            println!("  poses: {}", details.poses.join(", "));
+        }
+        for c in &details.checks {
+            if (command == "info" || c["status"] == "not_run")
+                && let Some(text) = c["detail"].as_str()
+            {
+                match c["instance"].as_str() {
+                    Some(path) => println!("  [{path}] {text}"),
+                    None => println!("  {text}"),
                 }
             }
-            for p in design.parameters() {
+        }
+        if command == "info" {
+            for p in view.parameters() {
                 let unit = match p.kind.as_str() {
                     "length" => " mm",
                     "mass" => " g",
