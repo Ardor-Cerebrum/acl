@@ -42,10 +42,16 @@ impl View {
         Self { name, from, up }
     }
 
+    /// Names accepted by the built-in orthographic cameras.
+    pub fn names() -> impl Iterator<Item = &'static str> {
+        VIEWS.into_iter().map(|view| view.name)
+    }
+
     pub fn find(name: &str) -> Result<Self> {
-        VIEWS.into_iter().find(|v| v.name == name).ok_or_else(|| {
-            Diagnostic::new(format!("unknown view '{name}'")).choices(VIEWS.map(|v| v.name))
-        })
+        VIEWS
+            .into_iter()
+            .find(|v| v.name == name)
+            .ok_or_else(|| Diagnostic::new(format!("unknown view '{name}'")).choices(Self::names()))
     }
 
     fn axes(self) -> [Vec3; 3] {
@@ -53,6 +59,33 @@ impl View {
         let right = up.cross(from);
         let down = right.cross(from);
         [right, down, from].map(Vec3::unit_or_zero)
+    }
+}
+
+/// Orthographic framing in physical units. Unset values preserve the
+/// default auto-fit and mesh-centred camera. The centre coordinates are
+/// measured in the image plane (positive right, positive down), in mm.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PreviewFraming {
+    pub mm_per_pixel: Option<f64>,
+    pub center_mm: Option<[f64; 2]>,
+}
+
+/// A rendered PNG and the exact framing used to draw it.
+pub struct RenderedPreview {
+    pub png: Vec<u8>,
+    view: View,
+    projection: Projection,
+}
+
+impl RenderedPreview {
+    pub fn metadata(&self, pose: Option<&str>) -> serde_json::Value {
+        let mut result = Preview::metadata(self.view, pose);
+        result["mm_per_pixel"] = serde_json::json!(2. / self.projection.scale);
+        result["center_mm"] = serde_json::json!(&self.projection.center[..2]);
+        result["viewport_bounds_mm"] = serde_json::json!(self.projection.bounds);
+        result["clipped"] = serde_json::json!(self.projection.clipped);
+        result
     }
 }
 
@@ -132,9 +165,15 @@ impl Preview {
     }
 
     pub fn png(&self, view: View) -> Result<Vec<u8>> {
+        Ok(self.render_png(view, PreviewFraming::default())?.png)
+    }
+
+    /// Render using optional physical scale and viewport centre, with metadata
+    /// describing the actual projection used.
+    pub fn render_png(&self, view: View, framing: PreviewFraming) -> Result<RenderedPreview> {
         match self {
-            Self::Assembly(scene) => scene.preview_png(view),
-            Self::Part(mesh) => render(&[(mesh, IDENTITY)], view),
+            Self::Assembly(scene) => scene.render_preview(view, framing),
+            Self::Part(mesh) => render(&[(mesh, IDENTITY)], view, framing),
         }
     }
 }
@@ -149,6 +188,11 @@ const IDENTITY: Transform = [
 impl Scene {
     /// Draw what's in this snapshot, including nested and reflected placements.
     pub fn preview_png(&self, view: View) -> Result<Vec<u8>> {
+        Ok(self.render_preview(view, PreviewFraming::default())?.png)
+    }
+
+    /// Draw a snapshot with repeatable physical framing.
+    pub fn render_preview(&self, view: View, framing: PreviewFraming) -> Result<RenderedPreview> {
         let mut parts = Vec::with_capacity(self.assets.instances.len());
         for path in self.assets.instances.keys() {
             let (Some(mesh), Some(&matrix)) = (self.mesh(path), self.transforms.get(path)) else {
@@ -156,7 +200,7 @@ impl Scene {
             };
             parts.push((mesh, matrix));
         }
-        render(&parts, view)
+        render(&parts, view, framing)
     }
 }
 
@@ -189,7 +233,88 @@ fn color(hex: &str) -> Option<Color> {
     Some([r, g, b])
 }
 
-fn render(parts: &[(&Mesh, Transform)], view: View) -> Result<Vec<u8>> {
+/// The scale is in supersampled pixels/mm, since the raster is twice the
+/// dimensions of the encoded PNG.
+struct Projection {
+    scale: f64,
+    center: Point,
+    bounds: [[f64; 2]; 2],
+    clipped: bool,
+}
+
+impl Projection {
+    fn fit(lo: Point, hi: Point, framing: PreviewFraming) -> Result<Self> {
+        if (0..3).any(|i| !lo[i].is_finite() || !hi[i].is_finite() || lo[i] > hi[i]) {
+            return Err(Diagnostic::export("empty preview bounds"));
+        }
+        let scale = match framing.mm_per_pixel {
+            Some(value) => {
+                if !value.is_finite() || value <= 0. {
+                    return Err(Diagnostic::export(
+                        "preview mm per pixel must be finite and positive",
+                    ));
+                }
+                2. / value
+            }
+            None => 0.88 * (W as f64 / (hi[0] - lo[0])).min(H as f64 / (hi[1] - lo[1])),
+        };
+        if !scale.is_finite() || scale <= 0. {
+            return Err(Diagnostic::export("invalid preview scale or empty bounds"));
+        }
+        let mut center = std::array::from_fn(|i| (lo[i] + hi[i]) * 0.5);
+        if let Some(value) = framing.center_mm {
+            center[..2].copy_from_slice(&value);
+        }
+        if !center.iter().all(|v| v.is_finite()) {
+            return Err(Diagnostic::export("preview centre must be finite"));
+        }
+        let bounds = std::array::from_fn(|i| {
+            let half = [WIDTH, HEIGHT][i] as f64 / scale;
+            [center[i] - half, center[i] + half]
+        });
+        if bounds
+            .iter()
+            .any(|[min, max]| !min.is_finite() || !max.is_finite() || min >= max)
+        {
+            return Err(Diagnostic::export(
+                "preview viewport cannot be represented at this scale and centre",
+            ));
+        }
+        let clipped = (0..2).any(|i| lo[i] < bounds[i][0] || hi[i] > bounds[i][1]);
+        if (0..2).any(|i| hi[i] < bounds[i][0] || lo[i] > bounds[i][1]) {
+            return Err(Diagnostic::export(
+                "preview model is outside the requested viewport",
+            ));
+        }
+        Ok(Self {
+            scale,
+            center,
+            bounds,
+            clipped,
+        })
+    }
+
+    fn pixel(&self, q: Point) -> Result<Point> {
+        let point = std::array::from_fn(|i| {
+            (q[i] - self.center[i]) * self.scale + [WIDTH, HEIGHT, 0][i] as f64
+        });
+        if !point
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= f32::MAX as f64)
+        {
+            return Err(Diagnostic::export(
+                "preview vertices exceed the representable range at this scale and centre",
+            ));
+        }
+        Ok(point)
+    }
+}
+
+fn render(
+    parts: &[(&Mesh, Transform)],
+    view: View,
+    framing: PreviewFraming,
+) -> Result<RenderedPreview> {
     let axes = view.axes();
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
@@ -205,10 +330,7 @@ fn render(parts: &[(&Mesh, Transform)], view: View) -> Result<Vec<u8>> {
             }
         }
     }
-    let scale = 0.88 * (W as f64 / (hi[0] - lo[0])).min(H as f64 / (hi[1] - lo[1]));
-    if !scale.is_finite() || scale <= 0. {
-        return Err(Diagnostic::export("empty preview bounds"));
-    }
+    let projection = Projection::fit(lo, hi, framing)?;
     let mut image = Raster {
         depth: vec![f32::NEG_INFINITY; W * H],
         pixels: vec![[246, 248, 251]; W * H],
@@ -227,16 +349,11 @@ fn render(parts: &[(&Mesh, Transform)], view: View) -> Result<Vec<u8>> {
             .unwrap_or(palette[index % palette.len()]);
         for face in &mesh.faces {
             let tint = face.color.as_deref().and_then(color).unwrap_or(base);
-            let vertices: Vec<Point> = face
+            let vertices = face
                 .positions_mm
                 .iter()
-                .map(|&p| {
-                    let q = project(&axes, matrix, p);
-                    std::array::from_fn(|i| {
-                        (q[i] - (lo[i] + hi[i]) * 0.5) * scale + [WIDTH, HEIGHT, 0][i] as f64
-                    })
-                })
-                .collect();
+                .map(|&p| projection.pixel(project(&axes, matrix, p)))
+                .collect::<Result<Vec<_>>>()?;
             for tri in &face.triangles {
                 let [Some(&a), Some(&b), Some(&c)] = tri.map(|i| vertices.get(i as usize)) else {
                     return Err(Diagnostic::export("invalid preview triangle"));
@@ -248,7 +365,11 @@ fn render(parts: &[(&Mesh, Transform)], view: View) -> Result<Vec<u8>> {
     if view != View::default() {
         image.outline();
     }
-    image.encode()
+    Ok(RenderedPreview {
+        png: image.encode()?,
+        view,
+        projection,
+    })
 }
 
 struct Raster {
@@ -272,7 +393,7 @@ impl Raster {
         let bounds = |i: usize, max: usize| {
             let start = a[i].min(b[i]).min(c[i]) as usize;
             let end = a[i].max(b[i]).max(c[i]).ceil() as usize;
-            start..end.min(max)
+            start.min(max)..end.min(max)
         };
         for y in bounds(1, H) {
             let py = y as f64 + 0.5 - a[1];

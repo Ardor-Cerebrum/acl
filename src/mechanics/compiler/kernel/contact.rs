@@ -1,7 +1,7 @@
 //! Interference checks on placed shapes. Keep one meshed body per component
 //! during a check. An explicitly declared threaded fit can account for the
 //! annulus between a coaxial smooth shank and a modelled pilot bore.
-use super::{Brep, Geometry, Plane, Result, Transform};
+use super::{Brep, Diagnostic, Geometry, Plane, Result, Transform, mesh, sculpt};
 use springrep::{
     boolean,
     geom::{Curve, Surface},
@@ -12,14 +12,145 @@ use springrep::{
 pub(in crate::mechanics::compiler) struct ContactBody(overlap::Body);
 
 impl Geometry {
-    pub fn contact_body(&self) -> Result<ContactBody> {
-        self.require_analytic()?;
-        Ok(ContactBody(overlap::Body::new(self.brep().clone())?))
+    pub fn contact_body(&self) -> Result<Option<ContactBody>> {
+        if self.sampled() {
+            return Ok(None);
+        }
+        Ok(Some(ContactBody(overlap::Body::new(self.brep().clone())?)))
     }
 }
 impl ContactBody {
     pub fn shared(&self, other: &Self) -> Result<f64> {
         Ok(overlap::overlap(&self.0, &other.0, &Transform::IDENTITY)?.volume())
+    }
+}
+
+/// Distance between the actual representations. The resolution guard
+/// prevents clients from treating a grid or chord as an exact surface.
+pub(in crate::mechanics::compiler) struct Gap {
+    pub mm: f64,
+    pub guard: f64,
+    pub shared: bool,
+}
+
+const CHORD: f64 = 0.01;
+
+fn unresolved(reason: impl std::fmt::Display) -> Diagnostic {
+    Diagnostic::new(format!("sampled contact unresolved: {reason}"))
+        .code(crate::ErrorCode::UnavailableCapability)
+}
+
+impl Geometry {
+    fn guard(&self) -> f64 {
+        self.samples
+            .iter()
+            .map(|s| 0.5 * s.surface.pitch)
+            .fold(CHORD, f64::max)
+    }
+
+    // Positive when separated on any axis. Negative for overlapping boxes.
+    fn box_separation(&self, other: &Self) -> f64 {
+        let (a, b) = (self.bounds(), other.bounds());
+        [a.min - b.max, b.min - a.max]
+            .into_iter()
+            .flat_map(|v| v.to_array())
+            .fold(f64::NEG_INFINITY, f64::max)
+    }
+
+    // Split groups before meshing. Treating a compound as one closed
+    // manifold could discard an overlapping shell or fill a cavity.
+    fn facets(&self) -> Result<mesh::Mesh> {
+        if !self.sampled() {
+            return mesh::tessellate(self.brep(), &mesh::MeshOptions::new(CHORD, 0.08))
+                .map_err(unresolved);
+        }
+        let [sample] = self.samples.as_slice() else {
+            return Err(unresolved("expected one surface per leaf"));
+        };
+        let mut m = mesh::Mesh::default();
+        m.positions = sample.positions().collect();
+        m.triangles = sample.faces().map(|ids| ids.map(|v| v as u32)).collect();
+        Ok(m)
+    }
+
+    pub fn clearance(&self, other: &Self) -> Result<Gap> {
+        if !self.sampled() && !other.sampled() {
+            let m = overlap::between(self.brep(), other.brep())?;
+            return Ok(Gap {
+                mm: match m {
+                    overlap::Meeting::Apart(d) => d,
+                    _ => 0.,
+                },
+                guard: 0.,
+                shared: matches!(m, overlap::Meeting::Shared(_)),
+            });
+        }
+        if !self.groups.is_empty() {
+            let mut best = Gap {
+                mm: f64::INFINITY,
+                guard: 0.,
+                shared: false,
+            };
+            for child in self.groups.values() {
+                let gap = child.clearance(other)?;
+                if gap.shared {
+                    return Ok(gap);
+                }
+                best.mm = best.mm.min(gap.mm);
+                best.guard = best.guard.max(gap.guard);
+            }
+            return Ok(best);
+        }
+        if !other.groups.is_empty() {
+            return other.clearance(self);
+        }
+        let (a, b) = (self.facets()?, other.facets()?);
+        let guard = self.guard() + other.guard();
+        // Surface distance alone misses a component entirely inside a solid.
+        let separation = self.box_separation(other);
+        if separation <= 0.
+            && let Some(volume) = sculpt::intersection_volume(&a, &b).map_err(unresolved)?
+        {
+            if volume <= overlap::TOUCHING_MM3.max(guard.powi(3)) || separation > -guard {
+                return Err(unresolved(format!(
+                    "intersection too small for a {guard:.6} mm resolution guard"
+                )));
+            }
+            return Ok(Gap {
+                mm: 0.,
+                guard,
+                shared: true,
+            });
+        }
+        let mm = mesh::surface_gap(&a, &b);
+        if !mm.is_finite() || mm <= guard {
+            return Err(unresolved(format!(
+                "surface gap {mm:.6} mm is within the {guard:.6} mm resolution guard"
+            )));
+        }
+        Ok(Gap {
+            mm,
+            guard,
+            shared: false,
+        })
+    }
+
+    pub fn sampled_overlap(&self, other: &Self) -> Result<bool> {
+        if self.box_separation(other) > self.guard() + other.guard() {
+            return Ok(false);
+        }
+        if !self.groups.is_empty() {
+            for part in self.groups.values() {
+                if part.sampled_overlap(other)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        if !other.groups.is_empty() {
+            return other.sampled_overlap(self);
+        }
+        Ok(self.clearance(other)?.shared)
     }
 }
 

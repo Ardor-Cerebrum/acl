@@ -61,6 +61,13 @@ impl Scalar {
             _ => Ok(Self::Constant(eval::resolve(e, scope, budget)?.mm()?)),
         }
     }
+    fn constant(&self) -> bool {
+        match self {
+            Self::Constant(_) => true,
+            Self::Binary(_, terms) => terms.iter().all(Self::constant),
+            _ => false,
+        }
+    }
     fn value(&self, p: Vec3, inside: f64) -> Result<f64> {
         Ok(match self {
             Self::Constant(c) => *c,
@@ -84,6 +91,27 @@ impl Scalar {
             }
         })
     }
+}
+
+/// Only unconditional cuts with a constant depth bound constrain the
+/// whole shell. Local masks may leave different thicknesses at each point.
+pub(super) fn shell_thickness(cuts: &[Vec<Mask>]) -> Result<Option<f64>> {
+    let (mut outer, mut inner) = (0.0_f64, f64::INFINITY);
+    for layer in cuts {
+        let [cut] = layer.as_slice() else { continue };
+        let Scalar::Binary(Op::Sub, terms) = &cut.expr else {
+            continue;
+        };
+        match terms.as_ref() {
+            [Scalar::Inside, d] if d.constant() => inner = inner.min(d.value(Vec3::ZERO, 0.)?),
+            [d, Scalar::Inside] if d.constant() => outer = outer.max(d.value(Vec3::ZERO, 0.)?),
+            _ => {}
+        }
+    }
+    if inner <= outer {
+        return Err(Diagnostic::new("depth cuts leave no sculpt wall"));
+    }
+    Ok(inner.is_finite().then_some(inner - outer))
 }
 
 impl Mask {

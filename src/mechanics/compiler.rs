@@ -5,7 +5,7 @@ use crate::language::{Args, Expr, Unit, eval};
 use crate::{Warning, WarningCode};
 mod kernel;
 mod preview;
-pub use preview::{Preview, View};
+pub use preview::{Preview, PreviewFraming, RenderedPreview, View};
 mod project;
 mod session;
 mod syntax;
@@ -152,10 +152,10 @@ fn load(input: &mut Input<'_>, drives: Option<&Args>) -> Result<Design> {
         syntax::parse(input.tokens, &input.header)?,
         &input.header,
         &vars,
-        assembly::Motion {
+        Some(assembly::Motion {
             pose: input.pose,
             drives,
-        },
+        }),
         input.path,
     )?;
     d.details.dependencies = project.names();
@@ -274,7 +274,7 @@ fn evaluate(
     program: Program,
     header: &SourceHeader,
     vars: &Scope,
-    motion: assembly::Motion<'_>,
+    motion: Option<assembly::Motion<'_>>,
     path: Option<&Path>,
 ) -> Result<Design> {
     let drill_profile = kernel::can_sweep_plate(&program);
@@ -399,9 +399,17 @@ fn evaluate(
                             d.scope.insert(format!("{id}.{k}"), value);
                         }
                     }
+                    // A part cannot drive joints in an imported assembly.
+                    let mut inherited = &child.details;
+                    if !asm
+                        && let Some(m) = &child.mechanism
+                        && let Some(rest) = m.rest_details(&id)?
+                    {
+                        inherited = rest;
+                    }
                     d.details
                         .diagnostics
-                        .extend(child.details.diagnostics.iter().cloned());
+                        .extend(inherited.diagnostics.iter().cloned());
                     if asm {
                         parts.push(json!({
                             "id":id, "file":file, "copies":copies, "mirror":mirror,
@@ -636,6 +644,19 @@ fn evaluate(
         geometry
     } else {
         d.face_colors = part.face_colors(&d.details);
+        if let Some((features, [x, y, z])) = part.line_contact() {
+            let mut warning = Warning::new(
+                WarningCode::LineContact,
+                format!(
+                    "{}: surfaces meet only along a line near [{x:.3}, {y:.3}, {z:.3}] mm. STL export needs an overlap or a gap.",
+                    features.join(", ")
+                ),
+            );
+            let latest = features.iter().filter_map(|f| d.features.get(*f)).max();
+            let &(line, column) = latest.unwrap_or(&(1, 1));
+            warning.locate(path, line, column);
+            d.details.diagnostics.push(warning);
+        }
         let geometry = part.finish()?;
         if geometry.sampled() {
             d.details.metadata["representation"] = json!("sampled");

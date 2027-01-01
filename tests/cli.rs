@@ -68,6 +68,116 @@ fn info_is_machine_readable() {
 }
 
 #[test]
+fn every_subcommand_has_text_and_json_help_without_a_model() {
+    let top = json(acl().arg("--help")).unwrap();
+    assert_eq!(top["help"]["schema_version"], 1);
+    assert_eq!(json(&mut acl()).unwrap(), top);
+    let commands = top["help"]["commands"].as_array().unwrap();
+    assert_eq!(
+        commands
+            .iter()
+            .map(|c| c["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "modules", "guide", "sweep", "check", "info", "preview", "build"
+        ]
+    );
+    for command in commands {
+        let name = command["name"].as_str().unwrap();
+        let help = json(acl().args([name, "--help"])).unwrap();
+        assert_eq!(help["help"]["schema_version"], 1);
+        assert_eq!(&help["help"]["command"], command);
+        assert_eq!(json(acl().args([name, "-h"])).unwrap(), help);
+        assert_eq!(
+            json(acl().args([name, "does-not-exist.acl", "--help"])).unwrap(),
+            help
+        );
+        assert!(!command["examples"].as_array().unwrap().is_empty());
+        let text = acl().args([name, "-h"]).output().unwrap();
+        assert!(text.status.success());
+        assert!(text.stderr.is_empty());
+        let text = String::from_utf8(text.stdout).unwrap();
+        assert!(text.contains(&format!("Usage: acl {name}")));
+        assert!(text.contains("--help"));
+        assert!(text.contains("--json"));
+        assert!(text.contains("Examples:"));
+    }
+    let guide = &json(acl().args(["guide", "--help"])).unwrap()["help"]["command"];
+    let module = &guide["arguments"][0];
+    assert_eq!(module["name"], "MODULE");
+    assert_eq!(module["default"], ardor_cad::DEFAULT_MODULE.name);
+    assert_eq!(
+        module["choices"],
+        serde_json::json!(
+            ardor_cad::MODULES
+                .iter()
+                .map(|m| m.name)
+                .collect::<Vec<_>>()
+        )
+    );
+    let preview = &json(acl().args(["preview", "--help"])).unwrap()["help"]["command"];
+    assert_eq!(preview["available"], cfg!(feature = "brep"));
+    let flag = |name: &str| {
+        preview["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| {
+                f["names"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|value| value.as_str() == Some(name))
+            })
+            .unwrap()
+    };
+    assert_eq!(flag("--output")["required"], true);
+    assert_eq!(flag("--set")["repeatable"], true);
+    let camera = flag("--view");
+    assert_eq!(camera["default"], "isometric");
+    #[cfg(feature = "brep")]
+    assert_eq!(
+        camera["choices"],
+        serde_json::json!(ardor_cad::mechanics::View::names().collect::<Vec<_>>())
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("should-not-be-written.png");
+    assert!(
+        json(
+            acl()
+                .args(["preview", "missing.acl", "-o"])
+                .arg(&output)
+                .arg("--help")
+        )
+        .is_ok()
+    );
+    assert!(!output.exists());
+    let text = acl().arg("--help").output().unwrap();
+    assert!(text.status.success());
+    assert!(text.stderr.is_empty());
+    assert!(
+        String::from_utf8(text.stdout)
+            .unwrap()
+            .contains("Commands:")
+    );
+}
+
+#[test]
+fn help_does_not_mask_invalid_input_or_an_option_value() {
+    let err = json(acl().args(["check"])).unwrap_err();
+    assert_eq!(err["code"], "command_failed");
+    assert_eq!(err["message"], "missing input file");
+    let err = json(acl().args(["check", "missing.acl"])).unwrap_err();
+    assert_eq!(err["code"], "invalid_design");
+    assert_eq!(err["file"], "missing.acl");
+    let err = json(acl().args(["check", "missing.acl", "--set", "--help"])).unwrap_err();
+    assert_eq!(err["message"], "expected --set NAME=VALUE");
+    let err = json(acl().args(["unknown-command", "--help"])).unwrap_err();
+    assert_eq!(err["message"], "unknown command. See acl --help");
+}
+
+#[test]
 fn linked_modules_export_their_guide_examples() {
     let report = json(acl().arg("modules")).unwrap();
     assert_eq!(report["modules"], serde_json::json!(ardor_cad::MODULES));
@@ -192,6 +302,21 @@ fn stl_precision_failure_keeps_the_model_inspectable() {
     let err = json(acl().arg("build").arg(&input).arg("-o").arg(&out)).unwrap_err();
     assert_eq!(err["code"], "export_failed");
     assert!(!out.exists());
+
+    let source = "acl 1 part \"Tangent\" {
+        sketch plan on xy { shape=rect(30,30)-rect(26,26) } wall=extrude(plan,10)
+        sketch pad on xy { post=circle(d:8,center:[9,0]) } post=extrude(pad,4)
+    }";
+    fs::write(&input, source).unwrap();
+    let err = json(acl().arg("check").arg(&input).arg("--strict")).unwrap_err();
+    assert_eq!(err["diagnostics"][0]["code"], "line_contact");
+    assert_eq!(err["line"], 3);
+    let err = json(acl().arg("build").arg(&input).arg("-o").arg(&out)).unwrap_err();
+    let message = err["message"].as_str().unwrap();
+    assert!(
+        message.contains("near [13.000, 0.000, 2.000] mm"),
+        "{message}"
+    );
 }
 
 #[cfg(feature = "brep")]
@@ -503,6 +628,148 @@ fn stdin_preview_never_uses_the_working_directory_as_a_project() {
 
     let err = stdin_json(acl().args(["preview", "-"]), b"").unwrap_err();
     assert_eq!(err["message"], "preview requires -o VIEW.png");
+}
+
+#[cfg(feature = "brep")]
+#[test]
+fn preview_uses_repeatable_physical_framing() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("jig.png");
+    let render = |pitch: &str, args: &[&str]| {
+        let report = json(
+            acl()
+                .args([
+                    "preview",
+                    "examples/jig.acl",
+                    "--view",
+                    "top",
+                    "--set",
+                    pitch,
+                ])
+                .args(args)
+                .arg("-o")
+                .arg(&output),
+        )
+        .unwrap();
+        let mut reader =
+            png::Decoder::new(std::io::BufReader::new(fs::File::open(&output).unwrap()))
+                .read_info()
+                .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!((frame.width, frame.height), (1024, 768));
+        let (rgb, _) = pixels.as_chunks::<3>();
+        let background = [246u8, 248, 251];
+        let mut left = 1024;
+        let mut right = 0;
+        for (i, pixel) in rgb.iter().enumerate() {
+            if pixel
+                .iter()
+                .zip(background)
+                .any(|(&v, b)| v.abs_diff(b) > 20)
+            {
+                left = left.min(i % 1024);
+                right = right.max(i % 1024);
+            }
+        }
+        assert!(left <= right);
+        fs::remove_file(&output).unwrap();
+        (report, (left, right))
+    };
+
+    let width = |(left, right): (usize, usize)| right - left + 1;
+    let (auto_report30, auto30) = render("pitch=30", &[]);
+    let (auto_report24, auto24) = render("pitch=24", &[]);
+    assert!(width(auto30).abs_diff(width(auto24)) <= 2);
+    for (report, span) in [(auto_report30, auto30), (auto_report24, auto24)] {
+        let px = report["preview"]["mm_per_pixel"].as_f64().unwrap();
+        assert!((report["size_mm"][0].as_f64().unwrap() / px - width(span) as f64).abs() < 2.);
+        assert_eq!(report["preview"]["clipped"], false);
+    }
+
+    let args = ["--mm-per-pixel", "0.06", "--center-mm", "0,0"];
+    let (jig30, fixed30) = render("pitch=30", &args);
+    let (jig24, fixed24) = render("pitch=24", &args);
+    assert_eq!(jig30["size_mm"][0], 44.);
+    assert_eq!(jig24["size_mm"][0], 38.);
+    assert!(width(fixed30).abs_diff(733) <= 2);
+    assert!(width(fixed24).abs_diff(633) <= 2);
+    let projection = &jig30["preview"];
+    assert_eq!(projection, &jig24["preview"]);
+    assert_eq!(projection["camera"], "top");
+    assert_eq!(projection["center_mm"], serde_json::json!([0., 0.]));
+    assert!((projection["mm_per_pixel"].as_f64().unwrap() - 0.06).abs() < 1e-12);
+    assert!((projection["viewport_bounds_mm"][0][0].as_f64().unwrap() + 30.72).abs() < 1e-9);
+    assert!((projection["viewport_bounds_mm"][1][1].as_f64().unwrap() - 23.04).abs() < 1e-9);
+    assert_eq!(projection["clipped"], false);
+
+    let (shifted, shifted_span) = render(
+        "pitch=30",
+        &["--mm-per-pixel", "0.06", "--center-mm", "6,0"],
+    );
+    assert!((fixed30.0 - shifted_span.0).abs_diff(100) <= 1);
+    assert_eq!(shifted["preview"]["clipped"], false);
+    let (partial, _) = render(
+        "pitch=30",
+        &["--mm-per-pixel", "0.06", "--center-mm", "20,0"],
+    );
+    assert_eq!(partial["preview"]["clipped"], true);
+    let (zoomed, _) = render(
+        "pitch=30",
+        &["--mm-per-pixel", "0.0001", "--center-mm", "0,0"],
+    );
+    assert_eq!(zoomed["preview"]["clipped"], true);
+
+    let outside = json(
+        acl()
+            .args([
+                "preview",
+                "examples/jig.acl",
+                "--view",
+                "top",
+                "--mm-per-pixel",
+                "0.06",
+                "--center-mm",
+                "100,0",
+            ])
+            .arg("-o")
+            .arg(&output),
+    )
+    .unwrap_err();
+    assert!(
+        outside["message"]
+            .as_str()
+            .unwrap()
+            .contains("outside the requested viewport")
+    );
+    assert!(!output.exists());
+
+    for args in [
+        &["--mm-per-pixel", "0"][..],
+        &["--mm-per-pixel", "-1"],
+        &["--mm-per-pixel", "NaN"],
+        &["--mm-per-pixel", "inf"],
+        &["--mm-per-pixel", "1e-320"],
+        &["--mm-per-pixel", "1e308"],
+        &["--center-mm", "1"],
+        &["--center-mm", "NaN,0"],
+        &["--center-mm", "1e300,0"],
+    ] {
+        let err = json(
+            acl()
+                .args(["preview", "examples/jig.acl", "--view", "top"])
+                .args(args)
+                .arg("-o")
+                .arg(&output),
+        )
+        .unwrap_err();
+        assert!(
+            err["message"].as_str().unwrap().contains("preview")
+                || err["message"].as_str().unwrap().contains("--"),
+            "{err}"
+        );
+        assert!(!output.exists());
+    }
 }
 
 #[cfg(feature = "brep")]

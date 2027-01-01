@@ -12,7 +12,7 @@ Enable at least one module. For example, `cargo build --locked --release --no-de
 
 ## Inspect and export
 
-With `brep`, the `preview_png` operation supports [offline previews](guide.md#preview-a-pose). Call `scene.preview_png(mechanics::View::default())?` on a session snapshot or use `mechanics::Preview::open(path, &settings, pose)?` to get a checked design and a view together. Call `view.png(mechanics::View::find("back")?)?` to encode it. Inspect `design.inspect().verification()` for root checks and read individual results in `details.checks`.
+With `brep`, the `preview_png` operation supports [offline previews](guide.md#preview-a-pose). Call `scene.preview_png(mechanics::View::default())?` on a session snapshot or use `mechanics::Preview::open(path, &settings, pose)?` to get a checked design and a view together. Call `view.png(mechanics::View::find("back")?)?` to encode it. For fixed-scale comparisons, call `view.render_png(camera, PreviewFraming { mm_per_pixel: Some(0.06), center_mm: Some([0., 0.]) })?` (types in `mechanics`), or `scene.render_preview(camera, framing)?`. The result contains the PNG and `metadata(pose)` for the actual viewport. Inspect `design.inspect().verification()` for root checks and read individual results in `details.checks`.
 
 When upgrading a Rust client, read `Diagnostic::check` for evidence on rejected checks. `Diagnostic::message` now uses `Box<str>` to keep the error size bounded. Use `.into_string()` if you need an owned `String`. The JSON message remains a string.
 
