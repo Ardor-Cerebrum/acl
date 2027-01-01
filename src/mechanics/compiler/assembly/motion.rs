@@ -28,7 +28,7 @@ impl Path<'_> {
                 let q = if t == 1. { hi } else { lo + (hi - lo) * t };
                 args.named.insert(name.clone(), Expr::Num(q, unit));
             }
-            coordinates(&self.mechanism.plan.joints, &args)
+            coordinates(&self.mechanism.plan, &args)
         };
         // A follower is affine in its leader. Endpoint differences therefore
         // bound its travel too, even if no independent driver names it.
