@@ -284,7 +284,28 @@ fn offline_preview_renders_the_checked_pose_and_rejects_a_failed_edit() {
         render("examples/xiao/main.asm", &[]).0["verification"]["clearance"],
         "passed"
     );
+    let plate = dir.path().join("plate.acl");
+    let source = r#"acl 1 part "Plate" {
+        param slot = 20 mm in 10..20 mm
+        sketch plan on xy { outline = rect(60 mm, 30 mm) }
+        body = extrude(plan, 4 mm)
+        sketch mark on body.bottom { mark_slot = rect(slot, 5 mm) }
+        pocket = cut(mark, depth: 0.5 mm)
+    }"#;
+    fs::write(&plate, source).unwrap();
+    let plate = plate.to_str().unwrap();
+    assert!(render(plate, &[]).1 == render(plate, &["--set", "slot=10"]).1);
+    let (below, image) = render(plate, &["--view", "bottom"]);
+    assert_eq!(below["preview"]["camera"], "bottom");
+    assert!(image != render(plate, &["--view", "bottom", "--set", "slot=10"]).1);
     let out = dir.path().join("blocked.png");
+    let err = json(
+        acl()
+            .args(["preview", plate, "--view", "rear", "-o"])
+            .arg(&out),
+    )
+    .unwrap_err();
+    assert_eq!(err["choices"][2], "back");
     let err = json(
         acl()
             .args([
