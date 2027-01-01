@@ -221,7 +221,6 @@ fn advanced_profiles_reject_unknown_options_and_unbounded_expansions() {
     }"#;
     for bad in [
         "f(1 mm,2 mm)",
-        "circle(r:3 mm,debug:true)",
         "rect(1 mm,1 mm,corner:-1 mm)",
         "circle(d:2 mm,r:1 mm)",
         "repeat(rect(1,1),at:grid(count:[1024,1024],step:[2,2]))",
@@ -232,6 +231,9 @@ fn advanced_profiles_reject_unknown_options_and_unbounded_expansions() {
         );
     }
     assert!(compile(&s.replace("rect(x,x)", "f(x)"), &Overrides::new()).is_err());
+    let unknown = s.replace("f(2 mm)", "circle(r:3 mm,debug:true)");
+    let err = compile(&unknown, &Overrides::new()).unwrap_err();
+    assert_eq!(err.choices, ["center", "d", "r"]);
 }
 
 #[test]

@@ -91,7 +91,7 @@ impl Args {
             )));
         }
         if let Some(k) = self.named.keys().find(|k| !keys.contains(&k.as_str())) {
-            return Err(Diagnostic::new(format!("unknown argument '{k}'")));
+            return Err(Diagnostic::new(format!("unknown argument '{k}'")).choices(keys));
         }
         Ok(())
     }
