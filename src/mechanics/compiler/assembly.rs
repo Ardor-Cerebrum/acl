@@ -344,7 +344,57 @@ impl Joint {
     }
 }
 
-fn coordinates(joints: &[Joint], pose: &Args) -> Result<BTreeMap<String, Coordinate>> {
+fn follower_error<'a>(plan: &'a Plan, mut joint: &'a Joint) -> Diagnostic {
+    let by_name: BTreeMap<_, _> = plan.joints.iter().map(|j| (j.name.as_str(), j)).collect();
+    let mut seen = BTreeMap::new();
+    let mut path = Vec::new();
+    let cycle = loop {
+        let index = path.len();
+        path.push(joint);
+        if let Some(start) = seen.insert(&joint.name, index) {
+            break &path[start..];
+        }
+        let leader = match joint.args.get("follows").and_then(Expr::name) {
+            Ok(name) => name,
+            Err(err) => return err.at_statement(joint.line, joint.column),
+        };
+        let Some(&next) = by_name.get(leader) else {
+            return Diagnostic::new(format!(
+                "joint '{}' follows unknown leader '{leader}'",
+                joint.name
+            ))
+            .at_statement(joint.line, joint.column)
+            .with_check(json!({
+                "kind":"follows", "status":"failed", "reason":"missing_leader",
+                "joint":joint.name, "leader":leader
+            }));
+        };
+        joint = next;
+    };
+    let names = cycle
+        .iter()
+        .map(|j| j.name.as_str())
+        .collect::<Vec<_>>()
+        .join(" → ");
+    let chain: Vec<_> = cycle
+        .iter()
+        .map(|j| {
+            json!({
+                "name":j.name, "file":plan.source, "line":j.line, "column":j.column
+            })
+        })
+        .collect();
+    Diagnostic::new(format!(
+        "cyclic joint dependency: {names}. Remove or redirect one 'follows' in this cycle."
+    ))
+    .at_statement(joint.line, joint.column)
+    .with_check(json!({
+        "kind":"follows", "status":"failed", "reason":"cycle", "chain":chain
+    }))
+}
+
+fn coordinates(plan: &Plan, pose: &Args) -> Result<BTreeMap<String, Coordinate>> {
+    let joints = &plan.joints;
     if !pose.pos.is_empty() {
         return Err(Diagnostic::new("expected joint: value in pose"));
     }
@@ -362,8 +412,10 @@ fn coordinates(joints: &[Joint], pose: &Args) -> Result<BTreeMap<String, Coordin
                 values.insert(joint.name.clone(), c);
             }
         }
-        if values.len() == before {
-            return Err(Diagnostic::new("unknown leader or cyclic joint followers"));
+        if values.len() == before
+            && let Some(joint) = joints.iter().find(|j| !values.contains_key(&j.name))
+        {
+            return Err(follower_error(plan, joint));
         }
     }
     for id in pose.named.keys() {
@@ -642,7 +694,7 @@ impl Mechanism {
     }
     fn validate(&self, args: &Args) -> Result<()> {
         let (own, children) = self.split_pose(args);
-        coordinates(&self.plan.joints, &own)?;
+        coordinates(&self.plan, &own)?;
         for (id, args) in children {
             self.child(&id)?.validate(&args)?;
         }
@@ -712,7 +764,7 @@ impl Mechanism {
             plan, components, ..
         } = self;
         let (active, children) = pose.map(|args| self.split_pose(args)).unwrap_or_default();
-        let values = coordinates(&plan.joints, &active)?;
+        let values = coordinates(plan, &active)?;
         let mut posed = BTreeMap::new();
         let mut local_poses = BTreeMap::new();
         for (id, args) in children {
@@ -984,7 +1036,7 @@ impl Mechanism {
                                     low + (high - low) * (i as f64 / 20.)
                                 };
                                 at.named.insert(name.to_owned(), Expr::Num(q, u));
-                                let sampled = coordinates(&plan.joints, &at)?;
+                                let sampled = coordinates(plan, &at)?;
                                 let sample =
                                     place(self, &instances, &sampled, &mut world.clone(), None)?;
                                 let hits = collisions(&sample, &threads)?.pairs;

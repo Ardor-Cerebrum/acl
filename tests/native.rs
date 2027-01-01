@@ -1,5 +1,6 @@
 #![cfg(feature = "brep")]
 use ardor_cad::{Model, Overrides, compile, compile_file};
+use serde_json::json;
 use std::fs;
 
 fn part(body: &str) -> Model {
@@ -195,13 +196,58 @@ fn reversed_joint_declaration_order_does_not_change_the_pose() {
         fs::write(&path, invalid).unwrap();
         assert!(folded().is_err());
     }
+
+    let bad_leader = |leader: &str, line| {
+        let source = src.replace("limit:-90..90 deg", &format!("follows:{leader}"));
+        fs::write(&path, source).unwrap();
+        let err = folded().unwrap_err();
+        assert_eq!(err.code, ardor_cad::ErrorCode::InvalidDesign);
+        assert_eq!(err.file.as_ref(), Some(&path));
+        assert_eq!((err.line, err.column), (line, 9));
+        let check = err.check.unwrap();
+        assert_eq!(check["kind"], "follows");
+        assert_eq!(check["status"], "failed");
+        *check
+    };
+    let missing = bad_leader("frist", 4);
+    assert_eq!(missing["reason"], "missing_leader");
+    assert_eq!(missing["joint"], "first");
+    assert_eq!(missing["leader"], "frist");
+
+    let joint =
+        |name: &str, line: usize| json!({"name":name, "file":path, "line":line, "column":9});
+    let first = joint("first", 4);
+    let second = joint("second", 3);
+    let direct = bad_leader("first", 4);
+    assert_eq!(direct["reason"], "cycle");
+    assert_eq!(direct["chain"], json!([first, first]));
+    assert_eq!(
+        bad_leader("second", 3)["chain"],
+        json!([second, first, second])
+    );
+
+    let nested = src.replace("copies:2", "copies:4").replace(
+        "limit:-90..90 deg)",
+        "follows:third)
+        joint third=revolute(world,link[2].pin,follows:fourth)
+        joint fourth=revolute(world,link[3].pin,follows:first)",
+    );
+    fs::write(&path, nested).unwrap();
+    let root = d.path().join("root.asm");
     fs::write(
-        &path,
-        src.replace("limit:-90..90 deg", "follows:second")
-            .replace("first:90 deg", ""),
+        &root,
+        r#"acl 1 assembly "Root" { use inner=assembly("mechanism.acl") }"#,
     )
     .unwrap();
-    assert!(folded().unwrap_err().message.contains("cyclic"));
+    let err = compile_file(&root, &Overrides::new(), None).unwrap_err();
+    assert_eq!(err.import_chain, [root]);
+    assert_eq!(err.file.as_ref(), Some(&path));
+    assert_eq!((err.line, err.column), (4, 9));
+    assert!(err.message.contains("first → third → fourth → first"));
+    assert_eq!(
+        err.check.unwrap()["chain"],
+        json!([first, joint("third", 5), joint("fourth", 6), first])
+    );
 }
 
 #[test]

@@ -33,6 +33,11 @@ With `--json`, a successful invocation of these commands exits 0 and prints one 
 
 `invalid_design` covers general source and geometry errors. More specific codes include `invalid_parameter`, `invalid_selection`, `import_failed`, `check_failed`, `electrical` and `layout`. `command_failed` covers invocation and output errors, which may have no source location. `sweep_limit` rejects more than 512 ranged parameters.
 
+Joint dependencies can refer to later declarations. If `error.check.kind` is `follows`, inspect `error.check.reason` in JSON or the same fields in Rust's `Diagnostic::check`.
+
+- `missing_leader` points to the declaration of `check.joint`. Correct the unknown name in `check.leader` or declare that joint.
+- `cycle` lists each joint's `name`, `file`, `line` and `column` in `check.chain`, following dependencies until the first joint repeats. Remove or redirect one `follows` in that chain.
+
 `sweep` starts at defaults, then tests each distinct non-default endpoint independently. A failed endpoint triggers up to four intermediate probes. The verified point can equal the default. Check combinations and poses explicitly. A successful sweep can include approximations. It proves neither the entire range nor strict acceptance.
 
 ## Mechanical notices
