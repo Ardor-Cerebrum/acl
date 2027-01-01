@@ -19,6 +19,12 @@ fn stack(parts: Vec<Brep>) -> Result<Brep> {
     }
     Ok(out)
 }
+fn no_removal(id: &str) -> Warning {
+    Warning::new(
+        WarningCode::NoMaterialRemoved,
+        format!("'{id}' removes no material. Check its position and direction"),
+    )
+}
 pub(super) fn caps(p: Plane, h: f64) -> Result<(Plane, Plane)> {
     // Look at each cap from outside. A reversed vertical face keeps
     // world up, so horizontal coordinates flip. The underside of an
@@ -71,10 +77,30 @@ impl Part {
             if new.solid_ids().next().is_none() {
                 return Err(Diagnostic::new(format!("'{id}' removed the entire part")));
             }
+            if remove && self.cut_warning.is_none() {
+                self.check_removal(id, &new)?;
+            }
             self.solid = Some(new);
         }
         self.features
             .insert(id.into(), Feature { bounds, caps, tool });
+        Ok(())
+    }
+    fn check_removal(&mut self, id: &str, new: &Brep) -> Result<()> {
+        let old = self.body()?;
+        // A new wall or a change in solid count usually settles this cheaply.
+        // Mirrored cutters can retain the source feature's names.
+        if new.solid_ids().count() != old.solid_ids().count()
+            || new
+                .face_ids()
+                .any(|f| new.face(f).names.iter().any(|n| n.feature == id))
+        {
+            return Ok(());
+        }
+        let before = measure::volume(old);
+        if before - measure::volume(new) <= before.abs() * 32. * f64::EPSILON {
+            self.cut_warning = Some(no_removal(id));
+        }
         Ok(())
     }
     fn loft(&self, id: &str, sketches: &Expr, ruled: bool) -> Result<Brep> {
@@ -174,9 +200,16 @@ impl Part {
         {
             return Err(Diagnostic::new("split plane must pass through the solid"));
         }
-        let mut kept = if positive { above } else { below };
+        let (mut kept, removed) = if positive {
+            (above, below)
+        } else {
+            (below, above)
+        };
         if kept.solid_ids().next().is_none() {
             return Err(Diagnostic::new("plane cut removed the entire part"));
+        }
+        if removed.solid_ids().next().is_none() {
+            self.cut_warning = Some(no_removal(id));
         }
         kept.rename_faces(|n| {
             let mut f = n.clone();
@@ -285,6 +318,7 @@ impl Part {
                 if trimmed.solid_ids().next().is_none() {
                     return Err(Diagnostic::new("outside cut removed entire part"));
                 }
+                self.check_removal(id, &trimmed)?;
                 self.features.insert(
                     id.into(),
                     Feature {
@@ -677,6 +711,22 @@ impl Part {
                 });
             }
             tools.push(tool);
+        }
+        // A batch can remove material even if one of its bores misses. A drill
+        // that consumes a whole solid may leave no cylindrical wall to inspect.
+        if tools.len() > 1
+            && let Some(stock) = &self.solid
+        {
+            for (i, tool) in tools.iter().enumerate() {
+                if boolean::intersection(stock, tool)?
+                    .solid_ids()
+                    .next()
+                    .is_none()
+                {
+                    self.cut_warning = Some(no_removal(&format!("{id}[{i}]")));
+                    break;
+                }
+            }
         }
         if seat.is_none() && spacing > diameter {
             self.apply(id, stack(tools)?, true, None)?;
