@@ -641,10 +641,10 @@ fn successive_field_cuts_measure_depth_from_the_imported_surface() {
     fs::write(&file, &dome).unwrap();
     let cap = compile_file(&file, &Overrides::new(), None).unwrap();
     let bytes = cap.stl().unwrap();
-    let faces = bytes[84..].chunks_exact(50);
+    let faces = bytes[84..].as_chunks::<50>().0;
     let vertices: std::collections::HashSet<_> = faces
-        .clone()
-        .flat_map(|t| t[12..48].chunks_exact(12))
+        .iter()
+        .flat_map(|t| t[12..48].as_chunks::<12>().0)
         .collect();
     assert_eq!(vertices.len(), faces.len() / 2 + 2);
 
