@@ -132,6 +132,7 @@ pub enum WarningCode {
     RoundIntersection,
     OffsetThickness,
     HeadOverlap,
+    LineContact,
     MeshRepair,
     SampledMotion,
 }
@@ -153,8 +154,8 @@ impl Warning {
         use WarningCode::*;
         let severity = match code {
             PointColor => Severity::Note,
-            NoMaterialRemoved | MeshRepair | HeadOverlap | OffsetThickness | SampledMotion
-            | ThreadFit => Severity::Risk,
+            NoMaterialRemoved | MeshRepair | HeadOverlap | LineContact | OffsetThickness
+            | SampledMotion | ThreadFit => Severity::Risk,
             ArcProjection | EllipseChords | SplineChords | SplineTangent | GridInterpolation
             | SampledSurface | TrimmedStroke | ThreadPilot | ThreadProfile | GearProfile
             | SpringPitch | BendDefaults | ChamferEnds | RoundEnds | RoundIntersection => {
