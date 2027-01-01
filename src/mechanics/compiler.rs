@@ -502,6 +502,7 @@ fn evaluate(
                     } else {
                         part.feature(&id, op, a, &mut d.details, operation)?;
                     }
+                    d.details.diagnostics.extend(part.cut_warning.take());
                 }
                 Kind::Joint(e) if asm => plan.joints.push(assembly::Joint::new(
                     id.clone(),

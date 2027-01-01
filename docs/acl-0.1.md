@@ -43,6 +43,6 @@ Each diagnostic carries `file`, `line`, `column`, `code`, `severity` and `messag
 | --- | --- | --- |
 | `note` | `point_color` | Check presentation. |
 | `review` | `arc_projection`, `ellipse_chords`, `spline_chords`, `spline_tangent`, `grid_interpolation`, `trimmed_stroke`, `thread_pilot`, `thread_profile`, `gear_profile`, `spring_pitch`, `bend_defaults`, `chamfer_ends`, `round_ends`, `round_intersection` | Check the approximation or assumed defaults against the drawing. |
-| `risk` | `mesh_repair`, `head_overlap`, `offset_thickness`, `sampled_motion`, `thread_fit` | Inspect the affected geometry, fit or motion independently before relying on the result. |
+| `risk` | `mesh_repair`, `head_overlap`, `no_material_removed`, `offset_thickness`, `sampled_motion`, `thread_fit` | Inspect the affected geometry, fit or motion independently before relying on the result. |
 
 These levels guide review. They do not quantify physical risk. A clean build only covers modelled constraints. See the [mechanics audit](mechanics-audit.md) for remaining discrepancies.

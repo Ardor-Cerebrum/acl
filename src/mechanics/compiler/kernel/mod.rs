@@ -480,6 +480,7 @@ struct Feature {
 }
 #[derive(Default)]
 pub(super) struct Part {
+    pub(super) cut_warning: Option<Warning>,
     plate: Option<plate::Plate>,
     sampled: Option<sculpt::Stock>,
     pub frames: BTreeMap<String, Frame>,

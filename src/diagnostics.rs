@@ -113,6 +113,7 @@ pub enum Severity {
 #[serde(rename_all = "snake_case")]
 pub enum WarningCode {
     PointColor,
+    NoMaterialRemoved,
     ArcProjection,
     EllipseChords,
     SplineChords,
@@ -152,9 +153,8 @@ impl Warning {
         use WarningCode::*;
         let severity = match code {
             PointColor => Severity::Note,
-            MeshRepair | HeadOverlap | OffsetThickness | SampledMotion | ThreadFit => {
-                Severity::Risk
-            }
+            NoMaterialRemoved | MeshRepair | HeadOverlap | OffsetThickness | SampledMotion
+            | ThreadFit => Severity::Risk,
             ArcProjection | EllipseChords | SplineChords | SplineTangent | GridInterpolation
             | SampledSurface | TrimmedStroke | ThreadPilot | ThreadProfile | GearProfile
             | SpringPitch | BendDefaults | ChamferEnds | RoundEnds | RoundIntersection => {

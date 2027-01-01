@@ -194,7 +194,7 @@ fn stl_precision_failure_keeps_the_model_inspectable() {
 
 #[cfg(feature = "brep")]
 #[test]
-fn strict_mode_stops_before_writing_an_approximation() {
+fn strict_mode_stops_before_writing_a_design_with_warnings() {
     let d = tempfile::tempdir().unwrap();
     let out = d.path().join("gear.step");
     let err = json(
@@ -210,6 +210,43 @@ fn strict_mode_stops_before_writing_an_approximation() {
     assert_eq!(warning["file"], "examples/pinion.acl");
     assert_eq!(err["warnings"][0], warning["message"].as_str().unwrap());
     assert!(!out.exists());
+
+    let input = d.path().join("trim.part");
+    fs::write(
+        &input,
+        r#"partdown 2 part "Trim" {
+        param height: length = 4 in 3..6
+        sketch p on xy { outline = rect(20,10) }
+        body = extrude(p,height)
+        sketch cap on yz { profile = rect(12,4,center:[0,6]) }
+        trim = cut(cap,both:true,depth:40)
+    }"#,
+    )
+    .unwrap();
+    let report = json(acl().arg("check").arg(&input)).unwrap();
+    assert_eq!(
+        report["details"]["diagnostics"][0]["code"],
+        "no_material_removed"
+    );
+    let err = json(
+        acl()
+            .arg("build")
+            .arg(&input)
+            .args(["--strict", "-o"])
+            .arg(&out),
+    )
+    .unwrap_err();
+    assert_eq!(err["code"], "strict_warnings");
+    assert_eq!(err["line"], 6);
+    assert!(!out.exists());
+    let active = json(
+        acl()
+            .arg("check")
+            .arg(&input)
+            .args(["--strict", "--set", "height=5"]),
+    )
+    .unwrap();
+    assert_eq!(active["size_mm"][2], 4.);
 }
 
 #[cfg(feature = "brep")]
