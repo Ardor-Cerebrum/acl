@@ -23,7 +23,7 @@ Use the CLI directly. Prefer a trusted `acl` on PATH or `$HOME/.local/bin/acl`. 
 - Treat `sampled_surface` as a mesh preview. Check the grid spacing, sections and thin features. STEP export and solid collision or clearance checks are unavailable for sampled geometry.
 - For boards check electrical connectivity and layout, then verify the enclosure and connector clearance separately at the same settings. Keep access gauges out of the product export.
 - Read `verification` for the root design, `details.checks` for scope and measurements, and `error.check` on rejection. Only claim a pass for the checks that ran. Identify failed, unrun and unsupported checks separately. Keep strength and thermal behaviour unverified unless independently tested.
-- When `acl modules --json` lists `preview_png`, run `acl preview FILE --strict --json -o view.png` offline with the same overrides and pose as the export. Inspect the image for unexpected placement. Repeat with `--view back`, `bottom` or another named side when a feature is hidden. Use measured clearances for fit. See `acl guide mechanics` for a failed check and correction.
+- When `acl modules --json` lists `preview_png`, run `acl preview FILE --strict --json -o view.png` offline with the same overrides and pose as the export. Inspect the image for unexpected placement. Repeat with `--view back`, `bottom` or another named side when a feature is hidden. Use measured clearances for fit. For self-contained parts or boards, `acl preview - --strict --json -o view.png` accepts source on stdin; use a project file for imports, assemblies or named poses. See `acl guide mechanics` for a failed check and correction.
 
 ## Example using the bundled XIAO project
 

@@ -79,6 +79,30 @@ impl Preview {
         Ok(crate::mechanics::PosePreview { design, image })
     }
 
+    /// Render a self-contained part or board without a project or filesystem imports.
+    pub fn source(source: &str, settings: &Overrides) -> Result<crate::mechanics::PosePreview> {
+        let path = Path::new("<stdin>");
+        let located = |e: Diagnostic| e.in_file(path);
+        let mut design = crate::compile_design(source, settings).map_err(located)?;
+        // Attach a display label after checking, never a path for imports to resolve.
+        match &mut design {
+            Design::Mechanics(model) => {
+                for warning in &mut model.details.diagnostics {
+                    warning.file.get_or_insert_with(|| path.to_owned());
+                }
+                for check in &mut model.details.checks {
+                    if check["file"].is_null() {
+                        check["file"] = "<stdin>".into();
+                    }
+                }
+            }
+            #[cfg(feature = "electronics")]
+            Design::Board(_) => (),
+        }
+        let (design, image) = Self::part(design).map_err(located)?;
+        Ok(crate::mechanics::PosePreview { design, image })
+    }
+
     fn evaluate(mut snapshot: Snapshot, pose: Option<&str>) -> Result<(Design, Self)> {
         snapshot.evaluate(pose, |mut input| {
             if input.header.assembly {
@@ -89,14 +113,17 @@ impl Preview {
                 let model = super::model(d, input.header)?;
                 return Ok((Design::Mechanics(Box::new(model)), Self::Assembly(scene)));
             }
-            let design = document::evaluate(input)?;
-            let mesh = match &design {
-                Design::Mechanics(model) => part_mesh(model)?,
-                #[cfg(feature = "electronics")]
-                Design::Board(board) => part_mesh(&board.mechanical_model()?)?,
-            };
-            Ok((design, Self::Part(mesh)))
+            Self::part(document::evaluate(input)?)
         })
+    }
+
+    fn part(design: Design) -> Result<(Design, Self)> {
+        let mesh = match &design {
+            Design::Mechanics(model) => part_mesh(model)?,
+            #[cfg(feature = "electronics")]
+            Design::Board(board) => part_mesh(&board.mechanical_model()?)?,
+        };
+        Ok((design, Self::Part(mesh)))
     }
 
     pub fn metadata(view: View, pose: Option<&str>) -> serde_json::Value {

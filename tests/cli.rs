@@ -124,6 +124,8 @@ fn check_reports_errors_on_stderr() {
     } else {
         let err = json(acl().args(["preview", "examples/jig.acl", "-o", "jig.png"])).unwrap_err();
         assert_eq!(err["code"], "unavailable_capability");
+        let err = json(acl().args(["preview", "-", "-o", "jig.png"])).unwrap_err();
+        assert_eq!(err["code"], "unavailable_capability");
         let err = json(acl().args(["check", "examples/slider/main.asm"])).unwrap_err();
         assert_eq!(err["code"], "unavailable_capability");
         assert_eq!(err["choices"], serde_json::json!(["electronics"]));
@@ -321,6 +323,186 @@ fn offline_preview_renders_the_checked_pose_and_rejects_a_failed_edit() {
     assert_eq!(err["check"]["status"], "failed");
     assert_eq!(err["check"]["limit"], 0.5);
     assert!(!out.exists());
+}
+
+#[cfg(feature = "brep")]
+fn stdin_json(command: &mut Command, source: &[u8]) -> Result<Value, Value> {
+    use std::io::{Seek, Write};
+    use std::process::Stdio;
+    let mut input = tempfile::tempfile().unwrap();
+    input.write_all(source).unwrap();
+    input.rewind().unwrap();
+    json(command.stdin(Stdio::from(input)))
+}
+
+#[cfg(feature = "brep")]
+#[test]
+fn stdin_preview_matches_file_preview_for_self_contained_designs() {
+    let dir = tempfile::tempdir().unwrap();
+    let from_file = dir.path().join("file.png");
+    let from_stdin = dir.path().join("stdin.png");
+    let compare = |file: &str, setting: &str| {
+        let mut file_report = json(
+            acl()
+                .args([
+                    "preview", file, "--view", "top", "--set", setting, "--strict", "-o",
+                ])
+                .arg(&from_file),
+        )
+        .unwrap();
+        let mut stdin_report = stdin_json(
+            acl()
+                .args([
+                    "preview", "-", "--view", "top", "--set", setting, "--strict", "-o",
+                ])
+                .arg(&from_stdin),
+            &fs::read(file).unwrap(),
+        )
+        .unwrap();
+        file_report.as_object_mut().unwrap().remove("output");
+        stdin_report.as_object_mut().unwrap().remove("output");
+        assert_eq!(stdin_report, file_report);
+        assert_eq!(
+            fs::read(&from_stdin).unwrap(),
+            fs::read(&from_file).unwrap()
+        );
+        fs::remove_file(&from_file).unwrap();
+        fs::remove_file(&from_stdin).unwrap();
+        stdin_report
+    };
+    let jig = compare("examples/jig.acl", "pitch=24");
+    assert_eq!(jig["size_mm"][0], 38.);
+    assert_eq!(jig["preview"]["camera"], "top");
+    assert_eq!(jig["verification"]["geometry"], "passed");
+    #[cfg(feature = "electronics")]
+    {
+        let board = compare("examples/xiao/carrier.acl", "shift=4");
+        assert_eq!(board["verification"]["layout"], "passed");
+        assert_eq!(board["verification"]["electrical"], "passed");
+    }
+}
+
+#[cfg(feature = "brep")]
+#[test]
+fn stdin_preview_rejects_failed_checks_and_invalid_source_before_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("blocked.png");
+    let err = stdin_json(
+        acl().args(["preview", "-", "--strict", "-o"]).arg(&out),
+        include_bytes!("../examples/pinion.acl"),
+    )
+    .unwrap_err();
+    assert_eq!(err["code"], "strict_warnings");
+    assert_eq!(err["file"], "<stdin>");
+    assert_eq!(err["diagnostics"][0]["file"], "<stdin>");
+    assert_eq!(err["diagnostics"][0]["code"], "gear_profile");
+    assert!(!out.exists());
+
+    let checked = include_str!("../examples/jig.acl").replace("\n}", "\n  check pitch >= 30 mm\n}");
+    let err = stdin_json(
+        acl()
+            .args(["preview", "-", "--strict", "--set", "pitch=24", "-o"])
+            .arg(&out),
+        checked.as_bytes(),
+    )
+    .unwrap_err();
+    assert_eq!(err["code"], "check_failed");
+    assert_eq!(err["file"], "<stdin>");
+    assert_eq!(err["check"]["status"], "failed");
+    assert!(!out.exists());
+
+    let err = stdin_json(
+        acl().args(["preview", "-", "-o"]).arg(&out),
+        b"acl 1 part \"Bad\" { @ }",
+    )
+    .unwrap_err();
+    assert_eq!(err["code"], "invalid_design");
+    assert_eq!(err["file"], "<stdin>");
+    assert_eq!(err["line"], 1);
+    assert!(err["column"].as_u64().unwrap() > 1);
+    assert!(!out.exists());
+
+    let oversized = vec![b' '; 1024 * 1024 + 1];
+    let err = stdin_json(acl().args(["preview", "-", "-o"]).arg(&out), &oversized).unwrap_err();
+    assert_eq!(err["file"], "<stdin>");
+    assert_eq!(err["message"], "source exceeds 1 MiB");
+    assert!(!out.exists());
+    let err = stdin_json(acl().args(["preview", "-", "-o"]).arg(&out), &[0xff]).unwrap_err();
+    assert_eq!(err["file"], "<stdin>");
+    assert_eq!(err["code"], "command_failed");
+    assert!(err["message"].as_str().unwrap().contains("UTF-8"));
+    assert!(!out.exists());
+}
+
+#[cfg(feature = "brep")]
+#[test]
+fn stdin_preview_never_uses_the_working_directory_as_a_project() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("body.acl"),
+        include_bytes!("../examples/jig.acl"),
+    )
+    .unwrap();
+    let out = dir.path().join("blocked.png");
+    let source = r#"acl 1 part "Imported" { use item = part("body.acl") body = import(item) }"#;
+    let err = stdin_json(
+        acl()
+            .current_dir(dir.path())
+            .args(["preview", "-", "-o"])
+            .arg(&out),
+        source.as_bytes(),
+    )
+    .unwrap_err();
+    assert_eq!(err["code"], "import_failed");
+    assert_eq!(err["file"], "<stdin>");
+    assert_eq!(err["message"], "a sibling import requires a file");
+    assert!(!out.exists());
+
+    // Existing stock files are forbidden too, rather than read from the working directory.
+    fs::write(dir.path().join("stock.step"), "not a solid").unwrap();
+    let stock = r#"acl 1 part "Stock" { body = import("stock.step") }"#;
+    let err = stdin_json(
+        acl()
+            .current_dir(dir.path())
+            .args(["preview", "-", "-o"])
+            .arg(&out),
+        stock.as_bytes(),
+    )
+    .unwrap_err();
+    assert_eq!(err["code"], "import_failed");
+    assert_eq!(err["file"], "<stdin>");
+    assert_eq!(err["message"], "a sibling import requires a file");
+    assert!(!out.exists());
+
+    let err = stdin_json(
+        acl()
+            .current_dir(dir.path())
+            .args(["preview", "-", "-o"])
+            .arg(&out),
+        include_bytes!("../examples/slider/main.asm"),
+    )
+    .unwrap_err();
+    assert_eq!(err["file"], "<stdin>");
+    assert!(
+        err["message"]
+            .as_str()
+            .unwrap()
+            .contains("Use a file for a project")
+    );
+    assert!(!out.exists());
+
+    let err = stdin_json(
+        acl()
+            .args(["preview", "-", "--pose", "raised", "-o"])
+            .arg(&out),
+        include_bytes!("../examples/slider/main.asm"),
+    )
+    .unwrap_err();
+    assert_eq!(err["message"], "pose requires a project file");
+    assert!(!out.exists());
+
+    let err = stdin_json(acl().args(["preview", "-"]), b"").unwrap_err();
+    assert_eq!(err["message"], "preview requires -o VIEW.png");
 }
 
 #[cfg(feature = "brep")]
