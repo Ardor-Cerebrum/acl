@@ -137,12 +137,7 @@ impl Joint {
             return Err(Diagnostic::new("expected a function call"));
         };
         let (motion, limit, tilt_limit) = if kind == "ball" {
-            args.validate(
-                2..=2,
-                &[
-                    "same_way", "limit", "twist", "at", "offset_a", "angle", "gap",
-                ],
-            )?;
+            args.validate_signature(&schema::BALL)?;
             let limit = args
                 .opt("limit")
                 .map(|v| v.value(Unit::Angle))
@@ -160,19 +155,13 @@ impl Joint {
                 .unwrap_or(true);
             (twist.then_some(Unit::Angle), None, Some(limit))
         } else {
-            args.validate(
-                2..=2,
-                &[
-                    "same_way", "limit", "at", "follows", "ratio", "offset", "angle", "gap",
-                    "offset_a", "motor", "per_turn",
-                ],
-            )?;
-            let motion = match kind.as_str() {
-                "fixed" => None,
-                "prismatic" => Some(Unit::Length),
-                "revolute" => Some(Unit::Angle),
+            let (motion, signature) = match kind.as_str() {
+                "fixed" => (None, &schema::FIXED),
+                "prismatic" => (Some(Unit::Length), &schema::PRISMATIC),
+                "revolute" => (Some(Unit::Angle), &schema::REVOLUTE),
                 _ => return Err(Diagnostic::new(format!("unsupported joint '{kind}'"))),
             };
+            args.validate_signature(signature)?;
             let limit = match (motion, args.opt("limit")) {
                 (Some(unit), Some(range)) => Some(range.range(unit)?),
                 _ => None,
@@ -229,7 +218,7 @@ impl Joint {
                 )));
             }
             if let Some(m) = motor
-                && (self.kind != "revolute" || !instances.contains_key(m) || m == owner)
+                && (!instances.contains_key(m) || m == owner)
             {
                 return Err(Diagnostic::new(
                     "expected a separate motor component for a revolute joint",
@@ -346,15 +335,8 @@ impl Joint {
             } else {
                 c.travel += position
             }
-        } else if self.tilt_limit.is_some() {
-            if drive.is_some() || a.opt("at").is_some() {
-                return Err(Diagnostic::new("ball twist is disabled"));
-            }
-        } else if ["limit", "at", "follows", "ratio", "offset", "per_turn"]
-            .iter()
-            .any(|k| a.opt(k).is_some())
-        {
-            return Err(Diagnostic::new("fixed joint cannot move"));
+        } else if self.tilt_limit.is_some() && (drive.is_some() || a.opt("at").is_some()) {
+            return Err(Diagnostic::new("ball twist is disabled"));
         }
         if !c.angle.is_finite() || !c.travel.is_finite() {
             return Err(Diagnostic::new("non-finite joint coordinate"));

@@ -13,6 +13,15 @@ fn schema(module: &str, operation: Option<&str>) -> Value {
     serde_json::from_slice(&result.stdout).unwrap()
 }
 
+fn named_args(signature: &Value) -> Vec<&str> {
+    signature["named"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|arg| arg["name"].as_str().unwrap())
+        .collect()
+}
+
 #[test]
 fn operation_schema_is_versioned_and_matches_linked_modules() {
     let modules = Command::new(env!("CARGO_BIN_EXE_acl"))
@@ -47,9 +56,6 @@ fn operation_schema_is_versioned_and_matches_linked_modules() {
                 if arg["required"] == true {
                     assert!(arg["default"].is_null());
                 }
-            }
-            if sig["variant"] == "joint" {
-                assert_eq!(args.contains("motor"), name == "revolute", "{name}");
             }
         }
         let (typo, expected) = if info.name == "mechanics" {
@@ -123,17 +129,8 @@ fn schema_examples_compose_checked_mechanical_models() {
     let invalid = design.replace("align: center", "color: blue");
     let error = ardor_cad::compile_design(&invalid, &Default::default()).unwrap_err();
     let metadata = schema("mechanics", Some("text"));
-    let names: Vec<_> = metadata["operations"][0]["named"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|arg| arg["name"].clone())
-        .collect();
-    assert_eq!(
-        serde_json::to_value(error).unwrap()["choices"],
-        serde_json::json!(names)
-    );
     let text_sig = &metadata["operations"][0];
+    assert_eq!(error.choices, named_args(text_sig));
     assert_eq!(text_sig["named"][0]["default"], "bold");
     assert_eq!(text_sig["named"][1]["required"], true);
     assert_eq!(
@@ -146,7 +143,7 @@ fn schema_examples_compose_checked_mechanical_models() {
 
 #[cfg(feature = "brep")]
 #[test]
-fn schema_clearance_check_compiles_in_example_assembly() {
+fn assembly_schema_matches_clearance_and_joint_diagnostics() {
     let dir = tempfile::tempdir().unwrap();
     let original = std::fs::read_to_string("examples/slider/main.asm").unwrap();
     let check = mechanical_example("clearance", "check");
@@ -172,6 +169,24 @@ fn schema_clearance_check_compiles_in_example_assembly() {
         .output()
         .unwrap();
     assert!(result.status.success(), "{result:?}");
+    let file = dir.path().join("joint.asm");
+    let metadata = schema("mechanics", None);
+    for sig in metadata["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["variant"] == "joint")
+    {
+        let name = sig["operation"].as_str().unwrap();
+        let args = named_args(sig);
+        assert_eq!(args.contains(&"motor"), name == "revolute", "{name}");
+        let source = format!(
+            r#"acl 1 assembly "Joint" {{ use base = part("body.acl") joint test = {name}(world, base.origin, motro: base) }}"#
+        );
+        std::fs::write(&file, source).unwrap();
+        let err = ardor_cad::compile_file(&file, &Default::default(), None).unwrap_err();
+        assert_eq!(err.choices, args, "{name}");
+    }
 }
 
 #[cfg(feature = "electronics")]
@@ -205,17 +220,9 @@ fn schema_electronics_examples_and_argument_choices() {
             .is_empty()
     );
     let invalid = source.replace("min_track: 0.3 mm", "unsupported: 0.3 mm");
-    let err =
-        serde_json::to_value(ardor_cad::compile_design(&invalid, &Default::default()).unwrap_err())
-            .unwrap();
+    let err = ardor_cad::compile_design(&invalid, &Default::default()).unwrap_err();
     let metadata = schema("electronics", Some("rect"));
-    let args: Vec<_> = metadata["operations"][0]["named"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|arg| arg["name"].clone())
-        .collect();
-    assert_eq!(err["choices"], serde_json::json!(args));
+    assert_eq!(err.choices, named_args(&metadata["operations"][0]));
     let pad = schema("electronics", Some("pad"));
     assert_eq!(pad["operations"][0]["named"][4]["unit"], "V");
     assert_eq!(
