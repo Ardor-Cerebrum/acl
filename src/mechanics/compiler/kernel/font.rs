@@ -1,6 +1,7 @@
 //! ACL lettering. Regenerate the ASCII outlines with `cargo xtask font`.
 //! Font copyright and redistribution terms in docs/notices/dejavu.txt.
 use super::{Args, Diagnostic, Result, Vec2, point};
+use crate::schema::mechanics as schema;
 use springrep::profile::region::Region;
 use std::{collections::BTreeMap, sync::OnceLock};
 
@@ -8,7 +9,7 @@ type Lettering = (f64, BTreeMap<String, (f64, Vec<Vec<[f64; 2]>>)>);
 static BOLD: OnceLock<Lettering> = OnceLock::new();
 static SANS: OnceLock<Lettering> = OnceLock::new();
 pub(super) fn text(a: &Args) -> Result<Region> {
-    a.validate(1..=1, &["font", "height", "at", "align"])?;
+    a.validate_signature(&schema::TEXT)?;
     let text = a.pos[0].text()?;
     if text.len() > 256 || text.trim().is_empty() {
         return Err(Diagnostic::new("invalid lettering length"));

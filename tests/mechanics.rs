@@ -400,6 +400,22 @@ fn copies_accept_their_reported_joint_paths_independently() {
     assert_eq!(session.state().details.checks, clean.details.checks);
     let rest = session.set_pose(None).unwrap();
     assert_eq!(rest.details.checks[3]["measured"], 1.);
+
+    // Both copies need a lift now. The child's default gap must only
+    // reject a copy that actually uses that pose.
+    let slider = fs::read_to_string(SLIDER)
+        .unwrap()
+        .replace("0.75 mm", "1.5 mm");
+    fs::write(dir.path().join("main.asm"), slider).unwrap();
+    let source = fs::read_to_string(&path).unwrap().replace(
+        "check no_collisions()",
+        "pose both = [pair[0].lift: 2 mm, pair[1].lift: 4.5 mm] check no_collisions()",
+    );
+    fs::write(&path, source).unwrap();
+    let mut lifted = AssemblySession::open(&path, &Overrides::new(), Some("both")).unwrap();
+    let err = lifted.set_pose(Some("raised")).unwrap_err();
+    assert_eq!(err.check.unwrap()["instance"], "pair[0]");
+    assert_eq!(lifted.state().details.pose.as_deref(), Some("both"));
 }
 
 #[test]
@@ -606,18 +622,43 @@ fn successive_field_cuts_measure_depth_from_the_imported_surface() {
         model.details.diagnostics[0].code,
         WarningCode::SampledSurface
     );
-    assert!(model.stl().unwrap().len() > 84);
+    // The two cuts should preserve the outer diameter of the 10 mm shell.
+    assert!(
+        model
+            .solid
+            .size_mm()
+            .iter()
+            .all(|v| (v - 10.).abs() < 0.001)
+    );
+    assert!(model.stl().unwrap().starts_with(b"ACL sampled surface"));
     assert_eq!(
         model.step().unwrap_err().code,
         ardor_cad::ErrorCode::ExportFailed
     );
+    // A coarse cell diagonal used to punch three tunnels through this rim
+    // despite every mesh edge having a partner. A closed dome has V - F/2 = 2.
+    let dome = skin.replace("0.25)", "1.5)\n        rim = cut(where: [z < 0.37])");
+    fs::write(&file, &dome).unwrap();
+    let cap = compile_file(&file, &Overrides::new(), None).unwrap();
+    let bytes = cap.stl().unwrap();
+    let faces = bytes[84..].as_chunks::<50>().0;
+    let vertices: std::collections::HashSet<_> = faces
+        .iter()
+        .flat_map(|t| t[12..48].as_chunks::<12>().0)
+        .collect();
+    assert_eq!(vertices.len(), faces.len() / 2 + 2);
+
+    fs::write(&file, dome.replace("1 + wall", "1.03")).unwrap();
+    let unresolved = compile_file(&file, &Overrides::new(), None).unwrap_err();
+    assert_eq!(unresolved.code, ardor_cad::ErrorCode::UnavailableCapability);
+
     fs::write(&file, skin.replace("1 + wall", "1 / (x - x)")).unwrap();
     let err = compile_file(&file, &Overrides::new(), None).unwrap_err();
     assert!(err.message.contains("non-finite"), "{err}");
 }
 
 #[test]
-fn sampled_mesh_is_shared_across_reflections_and_kept_out_of_solid_checks() {
+fn reflected_mesh_is_shared_and_checked_in_its_placed_pose() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(
         tmp.path().join("grip.acl"),
@@ -649,10 +690,83 @@ fn sampled_mesh_is_shared_across_reflections_and_kept_out_of_solid_checks() {
     assert!(session.step().is_err());
     let moved = session.set_pose(Some("tilted")).unwrap();
     assert_eq!(moved.details.metadata["representation"], "sampled");
-    fs::write(&entry, pair.replace('}', "check no_collisions() }")).unwrap();
-    let err = compile_file(&entry, &Overrides::new(), None).unwrap_err();
-    assert!(err.message.contains("sampled"), "{err}");
-    assert_eq!(err.check.unwrap()["status"], "unsupported");
+    fs::write(
+        &entry,
+        pair.replace('}', "check clearance(a,b) >= 5 mm check no_collisions() }"),
+    )
+    .unwrap();
+    let model = compile_file(&entry, &Overrides::new(), Some("tilted")).unwrap();
+    for check in model.details.checks {
+        assert_eq!(check["representation"], "sampled");
+        assert_eq!(check["status"], "passed");
+    }
+}
+
+#[test]
+fn sampled_gaps_require_resolved_separation_and_exclude_containment() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(
+        dir.join("ball.acl"),
+        r#"acl 1 part "Ball" {
+        param size = 12 mm in 2..16 mm
+        stock = sculpt([ball([0,0,0],d:size)], detail:0.5)
+        frame mount = place(origin:[0,0,0],z:[0,0,1],x:[1,0,0])
+    }"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("post.acl"),
+        r#"acl 1 part "Post" {
+        param size = 12 mm in 2..16 mm
+        sketch section on xy(-size/2) { disc = circle(d:size) }
+        body = extrude(section,size)
+        frame mount = place(origin:[0,0,0],z:[0,0,1],x:[1,0,0])
+    }"#,
+    )
+    .unwrap();
+    let file = dir.join("pair.asm");
+    for part in ["post", "ball"] {
+        let run = |x: &str, size: i32, check: &str| {
+            fs::write(
+                &file,
+                format!(
+                    r#"acl 1 assembly "Test" {{
+                use a = part("ball.acl")
+                use b = part("{part}.acl",size:{size} mm)
+                frame start = place(origin:[{x},0],z:[1,0,0],x:[0,1,0])
+                joint slide=prismatic(start,b.mount,same_way:true,limit:0..30 mm)
+                check {check}
+            }}"#
+                ),
+            )
+            .unwrap();
+            compile_file(&file, &Overrides::new(), None)
+        };
+        let m = run("13,0", 12, "clearance(a,b) >= 0.25 mm").unwrap();
+        let gap = &m.details.checks[0];
+        assert!((gap["measured"].as_f64().unwrap() - 1.).abs() < 0.02);
+        assert!(gap["resolution_guard_mm"].as_f64().unwrap() >= 0.25);
+        for (x, size, expected) in [
+            ("12,0", 12, "unsupported"),
+            ("11.99,0", 12, "unsupported"),
+            ("11,0", 12, "failed"),
+            ("0,0", 4, "failed"),
+            ("0,0", 16, "failed"),
+        ] {
+            let e = run(x, size, "no_collisions()").unwrap_err();
+            assert_eq!(e.check.as_ref().unwrap()["status"], expected, "{e}");
+        }
+        if part == "ball" {
+            let diagonal = run("9,9", 12, "clearance(a,b) >= 0.1 mm").unwrap();
+            let measured = diagonal.details.checks[0]["measured"].as_f64().unwrap();
+            assert!((measured - (9.0_f64.hypot(9.) - 12.)).abs() < 0.03);
+        }
+        let err = run("13,0", 12, "clearance(a,b) >= 1 mm").unwrap_err();
+        assert_eq!(err.code, ardor_cad::ErrorCode::UnavailableCapability);
+        let err = run("-15,0", 12, "no_collisions(sweep:[slide],continuous:true)").unwrap_err();
+        assert_eq!(err.check.as_ref().unwrap()["path_fraction"], 0.5, "{err}");
+    }
 }
 
 #[test]

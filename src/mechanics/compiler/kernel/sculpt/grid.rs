@@ -95,21 +95,12 @@ impl Grid {
             } else {
                 self.interpolate(p)
             };
-            let mut v = d;
-            for layer in masks {
-                let mut keep = f64::INFINITY;
-                for expr in layer {
-                    keep = keep.min(expr.distance(p, d)?);
-                }
-                v = v.min(-keep);
-            }
-            if !v.is_finite() {
-                return Err(Diagnostic::new("non-finite sculpt surface"));
-            }
-            values.push(v);
+            values.push(masked(p, d, masks)?);
         }
         let mut surface = Contour {
             grid,
+            source: self,
+            masks,
             values,
             vertices: HashMap::new(),
             points: vec![],
@@ -128,7 +119,7 @@ impl Grid {
                     // Every cell uses the same body diagonal, so neighbouring
                     // tetrahedra agree on both the face split and its vertices.
                     for pair in [1, 3, 2, 6, 4, 5, 1].windows(2) {
-                        surface.tetra([index, cube[pair[0]], cube[pair[1]], cube[7]]);
+                        surface.tetra([index, cube[pair[0]], cube[pair[1]], cube[7]])?;
                     }
                     if surface.faces.len() > 1_000_000 {
                         return Err(Diagnostic::new(
@@ -145,7 +136,24 @@ impl Grid {
     }
 }
 
-struct Contour {
+fn masked(p: Vec3, d: f64, masks: &[Vec<Mask>]) -> Result<f64> {
+    let mut v = d;
+    for layer in masks {
+        let mut keep = f64::INFINITY;
+        for expr in layer {
+            keep = keep.min(expr.distance(p, d)?);
+        }
+        v = v.min(-keep);
+    }
+    if !v.is_finite() {
+        return Err(Diagnostic::new("non-finite sculpt surface"));
+    }
+    Ok(v)
+}
+
+struct Contour<'a> {
+    source: &'a Grid,
+    masks: &'a [Vec<Mask>],
     grid: Lattice,
     values: Vec<f64>,
     vertices: HashMap<(usize, usize), usize>,
@@ -153,18 +161,48 @@ struct Contour {
     faces: Vec<[usize; 3]>,
 }
 
-impl Contour {
-    fn crossing(&mut self, a: usize, b: usize) -> usize {
-        // The first endpoint is always inside. Keeping ties slightly off
-        // the corner prevents distinct surfaces from welding in binary STL.
-        *self.vertices.entry((a, b)).or_insert_with(|| {
-            let t = (self.values[a] / (self.values[a] - self.values[b])).clamp(0.001, 0.999);
-            self.points
-                .push(self.grid.point(a).lerp(self.grid.point(b), t));
-            self.points.len() - 1
-        })
+impl Contour<'_> {
+    fn crossing(&mut self, a: usize, b: usize) -> Result<usize> {
+        // The first endpoint is always inside. Adjacent tetrahedra share one root.
+        if let Some(&index) = self.vertices.get(&(a, b)) {
+            return Ok(index);
+        }
+        let (p, q) = (self.grid.point(a), self.grid.point(b));
+        let mut t = self.values[a] / (self.values[a] - self.values[b]);
+        if !self.masks.is_empty() {
+            // Minima of the field and the cut constraints have corners. Locate
+            // the zero on the original field without adding cells or triangles.
+            let (mut lo, mut hi) = (0., 1.);
+            let (mut positive, mut negative) = (self.values[a], self.values[b]);
+            for step in 0..12 {
+                let point = p.lerp(q, t);
+                let value = masked(point, self.source.interpolate(point), self.masks)?;
+                if value.abs() <= self.grid.step * 1e-7 {
+                    break;
+                }
+                if value > 0. {
+                    lo = t;
+                    positive = value;
+                } else {
+                    hi = t;
+                    negative = value;
+                }
+                // Linear interpolation converges quickly on smooth segments.
+                // Fall back to bisection if a corner stalls the estimate.
+                t = if step < 3 {
+                    lo + (hi - lo) * positive / (positive - negative)
+                } else {
+                    (lo + hi) * 0.5
+                };
+            }
+        }
+        // Keep ties off the corner to avoid welding surfaces in binary STL.
+        let index = self.points.len();
+        self.points.push(p.lerp(q, t.clamp(0.001, 0.999)));
+        self.vertices.insert((a, b), index);
+        Ok(index)
     }
-    fn tetra(&mut self, v: [usize; 4]) {
+    fn tetra(&mut self, v: [usize; 4]) -> Result<()> {
         let mut order = [0; 4];
         let mut count = 0;
         let mut end = 4;
@@ -178,7 +216,7 @@ impl Contour {
             }
         }
         if count == 0 || count == 4 {
-            return;
+            return Ok(());
         }
         let [a, b, c, d] = order;
         let out = self.grid.point(d) - self.grid.point(a);
@@ -190,22 +228,23 @@ impl Contour {
                 s.faces.push([i, k, j]);
             }
         };
-        let ad = self.crossing(a, d);
+        let ad = self.crossing(a, d)?;
         if count == 1 {
-            let ab = self.crossing(a, b);
-            let ac = self.crossing(a, c);
+            let ab = self.crossing(a, b)?;
+            let ac = self.crossing(a, c)?;
             triangle(self, ad, ab, ac);
         } else {
-            let bd = self.crossing(b, d);
+            let bd = self.crossing(b, d)?;
             if count == 3 {
-                let cd = self.crossing(c, d);
+                let cd = self.crossing(c, d)?;
                 triangle(self, ad, bd, cd);
             } else {
-                let ac = self.crossing(a, c);
-                let bc = self.crossing(b, c);
+                let ac = self.crossing(a, c)?;
+                let bc = self.crossing(b, c)?;
                 triangle(self, ad, ac, bc);
                 triangle(self, ad, bc, bd);
             }
         }
+        Ok(())
     }
 }

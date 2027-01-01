@@ -19,13 +19,14 @@ mod surface;
 mod threads;
 use super::{Args, Details, Diagnostic, Expr, Frame, Result};
 use crate::Warning;
+use crate::schema::mechanics as schema;
 use springrep::{
     math::{Aabb, Frame as Plane, Transform, Vec2, Vec3},
-    measure, mesh, overlap, step,
+    measure, mesh, step,
     topo::Brep,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, OnceLock},
 };
 
@@ -89,15 +90,6 @@ impl Geometry {
     }
     pub fn sampled(&self) -> bool {
         !self.samples.is_empty()
-    }
-    fn require_analytic(&self) -> Result<()> {
-        if self.sampled() {
-            return Err(Diagnostic::new(
-                "this check requires analytic solids and cannot test a sampled surface",
-            )
-            .code(crate::ErrorCode::UnavailableCapability));
-        }
-        Ok(())
     }
     fn bounds(&self) -> &Aabb {
         self.bounds.get_or_init(|| {
@@ -192,6 +184,7 @@ impl Geometry {
         self.tessellate(chord, 0.08).or_else(|err| {
             if err == crate::mesh::DEGENERATE {
                 self.tessellate(chord * 0.5, 0.04)
+                    .map_err(|retry| format!("{err}. Finer tessellation failed: {retry}"))
             } else {
                 Err(err)
             }
@@ -200,11 +193,15 @@ impl Geometry {
     fn tessellate(&self, chord: f64, angle: f64) -> std::result::Result<Vec<u8>, String> {
         let mut points = Vec::new();
         let mut faces = Vec::new();
+        const LIMIT: usize = 3_000_000;
+        // Count all components on overflow, but retain at most LIMIT triangles.
+        let mut count = 0usize;
         let options = mesh::MeshOptions::new(chord, angle);
         for group in self.bodies() {
             for sample in &group.samples {
-                if faces.len() + sample.surface.triangles.len() > 3_000_000 {
-                    return Err("excessive tessellation".into());
+                count += sample.surface.triangles.len();
+                if count > LIMIT {
+                    continue;
                 }
                 let base = points.len();
                 points.extend(
@@ -219,8 +216,12 @@ impl Geometry {
                 continue;
             }
             let m = mesh::tessellate(body, &options).map_err(|e| e.to_string())?;
-            if m.triangles.is_empty() || faces.len() + m.triangles.len() > 3_000_000 {
-                return Err("empty or excessive tessellation".into());
+            if m.triangles.is_empty() {
+                return Err("empty tessellation".into());
+            }
+            count += m.triangles.len();
+            if count > LIMIT {
+                continue;
             }
             let base = points.len();
             points.extend(
@@ -230,13 +231,22 @@ impl Geometry {
             );
             faces.extend(m.triangles.iter().map(|t| t.map(|n| base + n as usize)));
         }
+        if count > LIMIT {
+            return Err(format!(
+                "STL requires {count} triangles, exceeding the limit of {LIMIT}"
+            ));
+        }
         // A collapsed edge on a drilled profile can erase a specified corner
         // or thin wall. Refuse that loss even if the shell could stay closed.
         if self.drilling.is_some() {
-            crate::mesh::write_mesh(&points, &faces)
-        } else {
-            crate::mesh::write_quantized(&points, &mut faces)
+            return crate::mesh::write_mesh(&points, &faces);
         }
+        let mut stl = crate::mesh::write_quantized(&points, &mut faces)?;
+        if self.sampled() {
+            let label = b"ACL sampled surface (mm)";
+            stl[..label.len()].copy_from_slice(label);
+        }
+        Ok(stl)
     }
     /// Reflect a private copy. Keep the two declared frame axes and derive
     /// the third from their cross product when solving a mate.
@@ -360,16 +370,8 @@ impl Geometry {
         Ok(result)
     }
     pub fn reach(&self, axis: &Frame) -> f64 {
-        let b = measure::bbox(self.brep());
+        let b = self.bounds();
         b.center().dist(Vec3::from_array(axis.origin_mm)) + (b.max - b.min).norm() * 0.5
-    }
-    pub fn clearance(&self, b: &Self) -> Result<f64> {
-        self.require_analytic()?;
-        b.require_analytic()?;
-        Ok(match overlap::between(self.brep(), b.brep())? {
-            overlap::Meeting::Shared(_) | overlap::Meeting::Touching => 0.,
-            overlap::Meeting::Apart(d) => d,
-        })
     }
 }
 
@@ -480,6 +482,7 @@ struct Feature {
 }
 #[derive(Default)]
 pub(super) struct Part {
+    pub(super) cut_warning: Option<Warning>,
     plate: Option<plate::Plate>,
     sampled: Option<sculpt::Stock>,
     pub frames: BTreeMap<String, Frame>,
@@ -603,7 +606,7 @@ impl Part {
         axes(name, a.pos[0].mm()?)
     }
     pub fn axes_for(&self, a: &Args) -> Result<Vec<Frame>> {
-        a.validate(1..=1, &["at", "x"])?;
+        a.validate_signature(&schema::AXIS)?;
         let centers = self
             .drills
             .get(a.pos[0].name()?)
@@ -632,7 +635,7 @@ impl Part {
             return Err(Diagnostic::new("expected place()"));
         }
         let (origin, normal, default_x) = if a.pos.is_empty() {
-            a.validate(0..=0, &["origin", "z", "x"])?;
+            a.validate_signature(&schema::PLACE_WORLD)?;
             let z = vector(a.get("z")?, true)?;
             let x = if z.cross(Vec3::X).norm() < 1e-8 {
                 Vec3::Y
@@ -641,7 +644,7 @@ impl Part {
             };
             (vector(a.get("origin")?, false)?, z, x)
         } else {
-            a.validate(1..=1, &["at", "x"])?;
+            a.validate_signature(&schema::PLACE_FACE)?;
             let f = self.plane(&a.pos[0])?;
             let at = a.opt("at").map(point).transpose()?.unwrap_or(Vec2::ZERO);
             (f.at(at.x, at.y), f.z, f.x)
@@ -678,6 +681,21 @@ impl Part {
         self.solid
             .as_ref()
             .ok_or_else(|| Diagnostic::new("operation requires a solid"))
+    }
+    pub fn line_contact(&self) -> Option<(Vec<&str>, [f64; 3])> {
+        let body = self.solid.as_ref()?;
+        body.edge_ids().find_map(|id| {
+            let uses = body.edge_uses(id);
+            let edge = body.edge(id);
+            let curve = edge.curve.as_ref().filter(|_| uses.len() > 2)?;
+            let features: BTreeSet<_> = uses
+                .iter()
+                .flat_map(|&c| &body.face(body.coedge_face(c)).names)
+                .map(|n| n.feature.as_str())
+                .collect();
+            let at = curve.eval((edge.range.0 + edge.range.1) * 0.5);
+            Some((features.into_iter().collect(), at.to_array()))
+        })
     }
     pub fn finish(self) -> Result<Geometry> {
         if let Some(s) = self.sampled {

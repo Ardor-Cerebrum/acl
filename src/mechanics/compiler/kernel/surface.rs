@@ -2,6 +2,7 @@
 use super::{
     Args, Brep, Diagnostic, Expr, Part, Plane, Result, Vec2, Vec3, extremum, measure, vector,
 };
+use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
 use springrep::{
     geom::{BSpline, NurbsSurface},
@@ -239,10 +240,10 @@ pub(super) fn inward(a: &Args) -> Result<bool> {
 // even when the part lies on an inclined plane or the grid is reversed.
 pub(super) fn skin(id: &str, a: &Args, cut: bool, warnings: &mut Vec<Warning>) -> Result<Brep> {
     let grid = if cut {
-        a.validate(0..=0, &["skin", "side", "thick"])?;
+        a.validate_signature(&schema::CUT_SKIN)?;
         a.get("skin")?
     } else {
-        a.validate(1..=1, &["side", "thick"])?;
+        a.validate_signature(&schema::SKIN)?;
         &a.pos[0]
     };
     let depth = a.get("thick")?.positive()? * if inward(a)? { 1. } else { -1. };
@@ -288,7 +289,7 @@ pub(super) fn skin(id: &str, a: &Args, cut: bool, warnings: &mut Vec<Warning>) -
 
 impl Part {
     pub(super) fn surface_tool(&self, id: &str, a: &Args) -> Result<(Brep, bool)> {
-        a.validate(0..=0, &["surface", "toward"])?;
+        a.validate_signature(&schema::CUT_SURFACE)?;
         let n = axis(vector(a.get("toward")?, true)?)?;
         let (points, nu, nv) = samples(a.get("surface")?)?;
         self.grid_tool(id, n, points, nu, nv)

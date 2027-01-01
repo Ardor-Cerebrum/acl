@@ -1,6 +1,7 @@
 //! Two-dimensional expressions. Only unconsumed sketch bindings contribute
 //! to the result, so construction geometry is never extruded by accident.
 use super::{Args, Diagnostic, Expr, Result, Vec2, font, outlines, point};
+use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
 use springrep::profile::{
     NamedSegment, Profile,
@@ -146,7 +147,7 @@ fn polygon(mut pts: Vec<Vec2>, corner: Option<&Expr>) -> Result<Region> {
 }
 
 fn slot(a: &Args) -> Result<Region> {
-    a.validate(0..=0, &["from", "to", "width", "end_width"])?;
+    a.validate_signature(&schema::SLOT)?;
     let (p, q) = (point(a.get("from")?)?, point(a.get("to")?)?);
     let r = a.get("width")?.positive()? / 2.;
     let s = a
@@ -219,7 +220,7 @@ fn arc(p: Vec2, q: Vec2, b: &Args) -> Result<(Vec2, f64, f64)> {
     Ok((c, r, sign))
 }
 fn path_stroke(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
-    a.validate(2..=128, &["width"])?;
+    a.validate_signature(&schema::STROKE_PATH)?;
     let half = a.get("width")?.positive()? / 2.;
     let mut start = point(&a.pos[0])?;
     if let [_, Expr::Call(name, args)] = a.pos.as_slice()
@@ -370,7 +371,7 @@ fn flatten_spline(
 }
 
 fn closed_spline(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
-    a.validate(1..=1, &[])?;
+    a.validate_signature(&schema::SPLINE_PROFILE)?;
     let mut stations = locations(&a.pos[0])?;
     if stations.len() > 3 && stations.first() == stations.last() {
         stations.pop();
@@ -386,7 +387,7 @@ fn closed_spline(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
 }
 
 fn path_segments(a: &Args, warnings: &mut Vec<Warning>, native: bool) -> Result<Vec<NamedSegment>> {
-    a.validate(2..=4096, &[])?;
+    a.validate_signature(&schema::PATH)?;
     let mut first = point(&a.pos[0])?;
     let mut p = first;
     let mut segments = Vec::new();
@@ -474,7 +475,7 @@ pub(super) fn locations(e: &Expr) -> Result<Vec<Vec2>> {
         }
         Expr::Call(kind, a) => match kind.as_str() {
             "grid" => {
-                a.validate(0..=0, &["count", "step", "center"])?;
+                a.validate_signature(&schema::GRID)?;
                 let c = center(a)?;
                 let step = point(a.get("step")?)?;
                 let [nx, ny] = a.get("count")?.list()? else {
@@ -496,7 +497,7 @@ pub(super) fn locations(e: &Expr) -> Result<Vec<Vec2>> {
                 }
             }
             "row" => {
-                a.validate(0..=0, &["count", "from", "to"])?;
+                a.validate_signature(&schema::ROW)?;
                 let (p, q) = (point(a.get("from")?)?, point(a.get("to")?)?);
                 let n = a.get("count")?.count()?;
                 for i in 0..n {
@@ -504,7 +505,7 @@ pub(super) fn locations(e: &Expr) -> Result<Vec<Vec2>> {
                 }
             }
             "ring" => {
-                a.validate(0..=0, &["center", "count", "d", "r", "start", "step"])?;
+                a.validate_signature(&schema::RING)?;
                 let n = a.get("count")?.count()?;
                 let start = a.opt("start").map(Expr::angle).transpose()?.unwrap_or(0.);
                 let (c, r) = (center(a)?, a.diameter()? / 2.);
@@ -518,7 +519,7 @@ pub(super) fn locations(e: &Expr) -> Result<Vec<Vec2>> {
                 }
             }
             "mirrored" => {
-                a.validate(1..=1, &["across"])?;
+                a.validate_signature(&schema::MIRRORED)?;
                 let axis = a.get("across")?.name()?;
                 if !matches!(axis, "x" | "y" | "both") {
                     return Err(Diagnostic::new("invalid mirror axis"));
@@ -537,7 +538,7 @@ pub(super) fn locations(e: &Expr) -> Result<Vec<Vec2>> {
                 }
             }
             "spread" => {
-                a.validate(1..=1, &["step", "margin", "stagger"])?;
+                a.validate_signature(&schema::SPREAD)?;
                 let (shape, boundary) = a.pos[0].call()?;
                 let c = center(boundary)?;
                 let step = a.get("step")?.positive()?;
@@ -628,7 +629,7 @@ impl SketchBuilder {
         let (k, a) = e.call()?;
         match k {
             "rect" => {
-                a.validate(2..=2, &["center", "corner", "turn"])?;
+                a.validate_signature(&schema::RECT)?;
                 let (width, height) = (a.pos[0].positive()?, a.pos[1].positive()?);
                 let o = center(a)?;
                 let mut r = Region::of(&Profile::rect(o, width, height))?;
@@ -646,7 +647,7 @@ impl SketchBuilder {
                 Ok(r)
             }
             "ellipse" => {
-                a.validate(2..=2, &["center"])?;
+                a.validate_signature(&schema::ELLIPSE)?;
                 let (rx, ry) = (a.pos[0].positive()? / 2., a.pos[1].positive()? / 2.);
                 let c = center(a)?;
                 w.push(Warning::new(
@@ -664,16 +665,16 @@ impl SketchBuilder {
                 )
             }
             "circle" => {
-                a.validate(0..=0, &["center", "d", "r"])?;
+                a.validate_signature(&schema::CIRCLE)?;
                 Ok(Region::of(&Profile::circle(center(a)?, a.diameter()?))?)
             }
             "spline" => closed_spline(a, w),
             "polygon" => {
-                a.validate(1..=1, &["corner"])?;
+                a.validate_signature(&schema::POLYGON)?;
                 polygon(locations(&a.pos[0])?, a.opt("corner"))
             }
             "ngon" => {
-                a.validate(1..=1, &["center", "across", "r", "d", "start"])?;
+                a.validate_signature(&schema::NGON)?;
                 let n = a.pos[0].count()?;
                 if n < 3 {
                     return Err(Diagnostic::new("ngon requires at least three sides"));
@@ -739,12 +740,12 @@ impl SketchBuilder {
                 }))
             }
             "move" => {
-                a.validate(1..=1, &["by"])?;
+                a.validate_signature(&schema::MOVE)?;
                 let by = point(a.get("by")?)?;
                 Ok(map(self.region(&a.pos[0], w)?, |p| p + by, false))
             }
             "turn" => {
-                a.validate(1..=2, &["angle", "center"])?;
+                a.validate_signature(&schema::TURN)?;
                 let angle = match (a.pos.get(1), a.opt("angle")) {
                     (Some(angle), None) | (None, Some(angle)) => angle.angle()?,
                     _ => return Err(Diagnostic::new("specify one turn angle")),
@@ -757,7 +758,7 @@ impl SketchBuilder {
                 ))
             }
             "mirror" => {
-                a.validate(1..=1, &["across"])?;
+                a.validate_signature(&schema::MIRROR_PROFILE)?;
                 let axis = a.get("across")?.name()?;
                 if !matches!(axis, "x" | "y") {
                     return Err(Diagnostic::new("invalid mirror axis"));

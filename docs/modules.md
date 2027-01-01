@@ -12,7 +12,7 @@ Enable at least one module. For example, `cargo build --locked --release --no-de
 
 ## Inspect and export
 
-With `brep`, the `preview_png` operation supports [offline previews](guide.md#preview-a-pose). Call `scene.preview_png(mechanics::View::default())?` on a session snapshot or use `mechanics::Preview::open(path, &settings, pose)?` to get a checked design and a view together. Call `view.png(mechanics::View::find("back")?)?` to encode it. Inspect `design.inspect().verification()` for root checks and read individual results in `details.checks`.
+With `brep`, the `preview_png` operation supports [offline previews](guide.md#preview-a-pose). Call `scene.preview_png(mechanics::View::default())?` on a session snapshot or use `mechanics::Preview::open(path, &settings, pose)?` to get a checked design and a view together. Call `view.png(mechanics::View::find("back")?)?` to encode it. For fixed-scale comparisons, call `view.render_png(camera, PreviewFraming { mm_per_pixel: Some(0.06), center_mm: Some([0., 0.]) })?` (types in `mechanics`), or `scene.render_preview(camera, framing)?`. The result contains the PNG and `metadata(pose)` for the actual viewport. Inspect `design.inspect().verification()` for root checks and read individual results in `details.checks`.
 
 When upgrading a Rust client, read `Diagnostic::check` for evidence on rejected checks. `Diagnostic::message` now uses `Box<str>` to keep the error size bounded. Use `.into_string()` if you need an owned `String`. The JSON message remains a string.
 
@@ -40,6 +40,61 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 Inspection, checks and parameter sweeps skip STEP encoding. Inspecting a board also skips its 3D envelope. To review warnings before export, call `design.prepare_export(format)?`, inspect the selected geometry with `prepared.inspect().details()` and call `prepared.encode()?` when ready. The CLI follows this sequence for `--strict`. A board's 3D report retains its original title and parameters.
 
 An unavailable feature or output returns `unavailable_capability`. Look at `choices` for supported alternatives. An encoding failure returns `export_failed` and the CLI leaves the output path untouched. Direct Rust callers upgrading from 0.1.0 should use `model.step()?` to propagate the diagnostic.
+
+## Discover operation signatures
+
+`acl modules --json` keeps its capability-level contract. Use the versioned
+ACL 1 signature catalogue to discover how to write individual calls:
+
+```sh
+acl schema mechanics --json
+acl schema mechanics --operation text --json
+acl schema electronics --operation pad --json
+```
+
+The same offline information is available through
+`ModuleInfo::find("mechanics")?.operation_schema(Some("text"))?`.
+An unavailable module reports the same diagnostic as `guide`. An unknown
+operation suggests up to 32 names, closest matches first. Omit
+`--operation` to list all signatures. Operation filtering retains all
+overloads of a name. Without `--json` the CLI prints indented JSON.
+
+`schema_version` describes the response format (currently 1), independently
+of the compiler version. `dialect` is `acl 1`. `operations` is an array of
+signatures with the following fields:
+
+- `operation`, `variant`, `context` and `result`: the call name, overload,
+  call site and result type. The same name may have different semantics in
+  different contexts, for example `ball` in a joint or sculpt.
+- `positional` in call order and `named`: argument descriptors with
+  `name`, `type`, normalized `unit` (or null), `required`, `default`
+  (ACL expression or contextual description, null when absent) and enum
+  `choices` when applicable. Positional labels are descriptive, not named
+  aliases. `min_positional` and `max_positional` specify arity; the last
+  positional descriptor represents repeated entries for variadic calls.
+- `constraints` and `example`: semantic restrictions and an ACL snippet
+  to use in that context. A snippet is not necessarily a standalone file.
+
+`capabilities` and `checks` remain the build-specific lists from
+`modules`. Capabilities such as `preview_png` and automatic checks such as
+`parameter_range` are not callable ACL expressions. Board import signatures
+are included only when both modules are linked.
+
+The catalogue covers the standard sketch/profile, point generators, solid
+features, selected path/selection and sculpt helpers, assembly bindings,
+joints, fits and checks, and the six electronics modelling calls.
+It is not a complete grammar or solver: expressions, statement syntax,
+dynamic child parameter names, specialized geometry selection, and
+Partdown compatibility are documented separately. Explicit semantic
+restrictions and live compiler diagnostics still take precedence.
+Examples should be compiled and checked before relying on geometry.
+
+Argument names and arity of many core calls share the same signature
+definitions as the compiler. Tests compile examples composed from the
+catalogue and check that reported argument choices match it. This is a
+representative test set, not independent execution of every schema example.
+For signatures not used directly by argument validation, the compiler remains
+the authority on accepted calls and geometry.
 
 ## Mechanical parts
 
@@ -168,6 +223,6 @@ Keep the language useful to an agent working from files and to an editor holding
 
 ## Adding a domain
 
-Implement `Module` in the library with a static descriptor, a guide and a compiler. Register the domain in `MODULES` and wire its typed `Design` variant into evaluation, inspection and export. The CLI discovers linked modules and their guides through the registry. Exercise each advertised output on the guide example with the feature enabled and check the diagnostic with it disabled.
+Implement `Module` in the library with a static descriptor, a guide and a compiler. Register the domain in `MODULES`, add its ACL 1 signatures to the operation schema registry and wire its typed `Design` variant into evaluation, inspection and export. The CLI discovers linked modules and their guides through the registry. Exercise each advertised output on the guide example with the feature enabled and check the diagnostic with it disabled.
 
 A packaged IC belongs to a board. Designing silicon would require a separate circuit or HDL representation, process libraries, layout rules and verification tools. A future biomechanics module could reuse dimensions and frames while providing its own material models, solvers and validation data.

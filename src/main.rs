@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod agent;
+mod cli_help;
 use ardor_cad::{Diagnostic, ModuleInfo, Overrides, compile_design, compile_design_file};
 use serde_json::{Value, json};
 use std::env;
@@ -8,20 +9,6 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "ACL • Agent CAD Language
-  acl modules [--json]
-  acl guide [MODULE] [--json]
-  acl sweep FILE [--json]
-  acl check FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
-  acl info  FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
-  acl preview FILE -o VIEW.png [--view NAME] [--set NAME=VALUE] [--pose NAME] [--strict] [--force] [--json]
-  acl build FILE -o OUTPUT [--set NAME=VALUE] [--pose NAME] [--strict] [--force] [--json]
-
-Use acl modules --json for available modules and output formats.
-Use --strict to treat warnings as errors.
-Repeat --set for more parameters. Length overrides are in mm.
-Use - to read source from stdin.\nExisting outputs are never replaced unless build or preview uses --force.";
-
 fn error(message: impl ToString) -> Value {
     json!({"code":"command_failed","message":message.to_string()})
 }
@@ -29,9 +16,15 @@ fn error(message: impl ToString) -> Value {
 fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     let mut args = args.iter().map(String::as_str).filter(|a| *a != "--json");
     let command = args.next().unwrap_or("--help");
+    if args.clone().any(|a| matches!(a, "-h" | "--help"))
+        && cli_help::requested(command, args.clone())
+    {
+        cli_help::show(Some(command), as_json);
+        return Ok(());
+    }
     match command {
         "-h" | "--help" => {
-            println!("{HELP}");
+            cli_help::show(None, as_json);
             return Ok(());
         }
         "-V" | "--version" => {
@@ -53,6 +46,37 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
                 println!("{}", json!({"ok":true,"module":name,"guide":content}));
             } else {
                 print!("{content}");
+            }
+            return Ok(());
+        }
+        "schema" => {
+            let name = args
+                .next()
+                .ok_or_else(|| error("schema requires a module"))?;
+            let module = ModuleInfo::find(name).map_err(|e| json!(e))?;
+            let operation = match args.next() {
+                None => None,
+                Some("--operation") => Some(
+                    args.next()
+                        .ok_or_else(|| error("expected operation name"))?,
+                ),
+                Some(_) => {
+                    return Err(error(
+                        "usage: acl schema MODULE [--operation NAME] [--json]",
+                    ));
+                }
+            };
+            if args.next().is_some() {
+                return Err(error(
+                    "usage: acl schema MODULE [--operation NAME] [--json]",
+                ));
+            }
+            let mut report = json!(module.operation_schema(operation).map_err(|e| json!(e))?);
+            report["ok"] = json!(true);
+            if as_json {
+                println!("{report}");
+            } else {
+                println!("{}", serde_json::to_string_pretty(&report).map_err(error)?);
             }
             return Ok(());
         }
@@ -85,6 +109,8 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     let mut output = None;
     let mut pose = None;
     let mut camera = None;
+    let mut mm_per_pixel = None;
+    let mut center_mm = None;
     let mut strict = false;
     let mut force = false;
     while let Some(flag) = args.next() {
@@ -96,6 +122,23 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
             }
             "--view" if command == "preview" && camera.is_none() => {
                 camera = Some(args.next().ok_or_else(|| error("expected view name"))?);
+            }
+            "--mm-per-pixel" if command == "preview" && mm_per_pixel.is_none() => {
+                mm_per_pixel = Some(
+                    args.next()
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|v| v.is_finite() && *v > 0.)
+                        .ok_or_else(|| error("--mm-per-pixel requires a finite positive length"))?,
+                );
+            }
+            "--center-mm" if command == "preview" && center_mm.is_none() => {
+                center_mm = Some(
+                    args.next()
+                        .and_then(|v| v.split_once(','))
+                        .and_then(|(x, y)| Some([x.parse::<f64>().ok()?, y.parse::<f64>().ok()?]))
+                        .filter(|v| v.iter().all(|n| n.is_finite()))
+                        .ok_or_else(|| error("--center-mm requires two finite numbers X,Y"))?,
+                );
             }
             "--set" => {
                 let (name, value) = args
@@ -124,11 +167,19 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     let extension = output
         .and_then(|path| Path::new(path).extension()?.to_str())
         .unwrap_or("");
-    if preview && (input == "-" || !extension.eq_ignore_ascii_case("png")) {
-        return Err(error("preview requires a project file and -o VIEW.png"));
+    if preview && !extension.eq_ignore_ascii_case("png") {
+        return Err(error("preview requires -o VIEW.png"));
     }
+    if input == "-" && pose.is_some() {
+        return Err(error("pose requires a project file"));
+    }
+    let source_name = if preview && input == "-" {
+        "<stdin>"
+    } else {
+        input
+    };
     let located = |mut error: Diagnostic| {
-        error.file.get_or_insert_with(|| input.into());
+        error.file.get_or_insert_with(|| source_name.into());
         json!(error)
     };
     #[cfg(feature = "brep")]
@@ -150,23 +201,22 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         );
         #[cfg(feature = "brep")]
         {
-            frame = ardor_cad::mechanics::Preview::pose(Path::new(input), &overrides, pose)
-                .map_err(located)?;
+            frame = if input == "-" {
+                let source = read_stdin().map_err(|e| {
+                    json!({"code":"command_failed","file":source_name,"message":format!("{source_name}: {e}")})
+                })?;
+                ardor_cad::mechanics::Preview::source(&source, &overrides)
+            } else {
+                ardor_cad::mechanics::Preview::pose(Path::new(input), &overrides, pose)
+            }
+            .map_err(located)?;
             image = Some(&frame.image);
             export = None;
             frame.inspect()
         }
     } else {
         design = if input == "-" {
-            if pose.is_some() {
-                return Err(error("pose requires a project file"));
-            }
-            let mut source = String::new();
-            std::io::stdin()
-                .take(1024 * 1024 + 1)
-                .read_to_string(&mut source)
-                .map_err(error)?;
-            compile_design(&source, &overrides)
+            compile_design(&read_stdin().map_err(error)?, &overrides)
         } else {
             compile_design_file(Path::new(input), &overrides, pose)
         }
@@ -185,7 +235,7 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         && let Some(first) = details.diagnostics.iter().max_by_key(|w| w.severity)
     {
         return Err(
-            json!({"code":"strict_warnings","file":first.file.as_deref().unwrap_or_else(||Path::new(input)),
+            json!({"code":"strict_warnings","file":first.file.as_deref().unwrap_or_else(||Path::new(source_name)),
             "line":first.line,"column":first.column, "message":first.message,
             "warnings":details.warnings, "diagnostics":details.diagnostics, "verification":view.verification()}),
         );
@@ -194,16 +244,24 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         write_output(path, &export.encode().map_err(located)?, force)?;
     }
     #[cfg(feature = "brep")]
-    if let (Some(path), Some(image)) = (output, image) {
-        write_output(path, &image.png(camera).map_err(located)?, force)?;
-    }
+    let preview_metadata = if let (Some(path), Some(image)) = (output, image) {
+        let framing = ardor_cad::mechanics::PreviewFraming {
+            mm_per_pixel,
+            center_mm,
+        };
+        let rendered = image.render_png(camera, framing).map_err(located)?;
+        write_output(path, &rendered.png, force)?;
+        Some(rendered.metadata(pose))
+    } else {
+        None
+    };
     if as_json {
         let mut report = view.report();
         report["ok"] = json!(true);
         report["output"] = json!(output);
         #[cfg(feature = "brep")]
-        if preview {
-            report["preview"] = ardor_cad::mechanics::Preview::metadata(camera, pose);
+        if let Some(metadata) = preview_metadata {
+            report["preview"] = metadata;
         }
         println!("{report}");
         return Ok(());
@@ -246,6 +304,14 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         println!("Wrote {path}");
     }
     Ok(())
+}
+
+fn read_stdin() -> std::io::Result<String> {
+    let mut source = String::new();
+    std::io::stdin()
+        .take(1024 * 1024 + 1)
+        .read_to_string(&mut source)?;
+    Ok(source)
 }
 
 fn write_output(path: &str, data: &[u8], force: bool) -> Result<(), Value> {

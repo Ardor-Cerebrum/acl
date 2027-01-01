@@ -2,6 +2,7 @@ use super::{
     Args, Brep, Details, Diagnostic, Expr, Feature, Geometry, Part, Plane, Result, Sketch, Vec3,
     axes, extremum, measure, paths, profile, threads, vector,
 };
+use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
 use springrep::{
     boolean, distance, loft, primitive, sweep,
@@ -18,6 +19,12 @@ fn stack(parts: Vec<Brep>) -> Result<Brep> {
         return Err(Diagnostic::new("empty feature"));
     }
     Ok(out)
+}
+fn no_removal(id: &str) -> Warning {
+    Warning::new(
+        WarningCode::NoMaterialRemoved,
+        format!("'{id}' removes no material. Check its position and direction"),
+    )
 }
 pub(super) fn caps(p: Plane, h: f64) -> Result<(Plane, Plane)> {
     // Look at each cap from outside. A reversed vertical face keeps
@@ -71,10 +78,30 @@ impl Part {
             if new.solid_ids().next().is_none() {
                 return Err(Diagnostic::new(format!("'{id}' removed the entire part")));
             }
+            if remove && self.cut_warning.is_none() {
+                self.check_removal(id, &new)?;
+            }
             self.solid = Some(new);
         }
         self.features
             .insert(id.into(), Feature { bounds, caps, tool });
+        Ok(())
+    }
+    fn check_removal(&mut self, id: &str, new: &Brep) -> Result<()> {
+        let old = self.body()?;
+        // A new wall or a change in solid count usually settles this cheaply.
+        // Mirrored cutters can retain the source feature's names.
+        if new.solid_ids().count() != old.solid_ids().count()
+            || new
+                .face_ids()
+                .any(|f| new.face(f).names.iter().any(|n| n.feature == id))
+        {
+            return Ok(());
+        }
+        let before = measure::volume(old);
+        if before - measure::volume(new) <= before.abs() * 32. * f64::EPSILON {
+            self.cut_warning = Some(no_removal(id));
+        }
         Ok(())
     }
     fn loft(&self, id: &str, sketches: &Expr, ruled: bool) -> Result<Brep> {
@@ -174,9 +201,16 @@ impl Part {
         {
             return Err(Diagnostic::new("split plane must pass through the solid"));
         }
-        let mut kept = if positive { above } else { below };
+        let (mut kept, removed) = if positive {
+            (above, below)
+        } else {
+            (below, above)
+        };
         if kept.solid_ids().next().is_none() {
             return Err(Diagnostic::new("plane cut removed the entire part"));
+        }
+        if removed.solid_ids().next().is_none() {
+            self.cut_warning = Some(no_removal(id));
         }
         kept.rename_faces(|n| {
             let mut f = n.clone();
@@ -207,7 +241,7 @@ impl Part {
         match k {
             "sculpt" => self.sculpt(a, d),
             "split" => {
-                a.validate(0..=0, &["by", "half"])?;
+                a.validate_signature(&schema::SPLIT)?;
                 let positive = match a.get("half")?.scalar()? {
                     0. => false,
                     1. => true,
@@ -216,11 +250,11 @@ impl Part {
                 self.trim(id, self.plane(a.get("by")?)?, positive, true)
             }
             "cut" if a.opt("below").is_some() => {
-                a.validate(0..=0, &["below"])?;
+                a.validate_signature(&schema::CUT_BELOW)?;
                 self.trim(id, self.plane(a.get("below")?)?, true, false)
             }
             "cut" if a.opt("above").is_some() => {
-                a.validate(0..=0, &["above"])?;
+                a.validate_signature(&schema::CUT_ABOVE)?;
                 self.trim(id, self.plane(a.get("above")?)?, false, false)
             }
             "skin" => self.apply(
@@ -230,7 +264,7 @@ impl Part {
                 None,
             ),
             "cut" if a.opt("sew").is_some() => {
-                a.validate(0..=0, &["sew"])?;
+                a.validate_signature(&schema::CUT_SEW)?;
                 let tool = super::surface::sewn_tool(id, a.get("sew")?)?;
                 d.diagnostics.push(Warning::new(
                     WarningCode::GridInterpolation,
@@ -255,7 +289,7 @@ impl Part {
                 self.apply(id, tool, true, None)
             }
             "cut" if a.opt("loft").is_some() => {
-                a.validate(0..=0, &["loft", "ruled"])?;
+                a.validate_signature(&schema::CUT_LOFT)?;
                 let tool = self.loft(id, a.get("loft")?, a.flag("ruled")?)?;
                 self.cuts.insert(id.into(), tool.clone());
                 self.apply(id, tool, true, None)
@@ -285,6 +319,7 @@ impl Part {
                 if trimmed.solid_ids().next().is_none() {
                     return Err(Diagnostic::new("outside cut removed entire part"));
                 }
+                self.check_removal(id, &trimmed)?;
                 self.features.insert(
                     id.into(),
                     Feature {
@@ -299,14 +334,11 @@ impl Part {
             "cut" if a.opt("axis").is_some() => self.revolve(id, a, true),
             "extrude" | "cut" => {
                 let remove = k == "cut";
-                a.validate(
-                    if remove { 1..=1 } else { 2..=2 },
-                    if remove {
-                        &["depth", "both", "along", "from", "outside"]
-                    } else {
-                        &["down", "both"]
-                    },
-                )?;
+                a.validate_signature(if remove {
+                    &schema::CUT
+                } else {
+                    &schema::EXTRUDE
+                })?;
                 let mut sketch = self.get_sketch(&a.pos[0])?.clone();
                 if let Some(path) = a.opt("along") {
                     a.validate(1..=1, &["along"])?;
@@ -356,11 +388,11 @@ impl Part {
             "revolve" => self.revolve(id, a, false),
             "spin" => self.spin(id, a),
             "loft" => {
-                a.validate(1..=1, &["ruled"])?;
+                a.validate_signature(&schema::LOFT)?;
                 self.apply(id, self.loft(id, &a.pos[0], a.flag("ruled")?)?, false, None)
             }
             "mirror" => {
-                a.validate(1..=1, &["across"])?;
+                a.validate_signature(&schema::MIRROR_SOLID)?;
                 fn names(e: &Expr, out: &mut Vec<String>) -> Result<()> {
                     if let Expr::Binary(op, l, r) = e
                         && op == "+"
@@ -460,7 +492,11 @@ impl Part {
     }
 
     fn revolve(&mut self, id: &str, a: &Args, remove: bool) -> Result<()> {
-        a.validate(1..=1, &["axis", "at", "angle"])?;
+        a.validate_signature(if remove {
+            &schema::CUT_REVOLVE
+        } else {
+            &schema::REVOLVE
+        })?;
         let s = self.get_sketch(&a.pos[0])?;
         let f = s.plane;
         let (dir, perp) = match a.get("axis")?.name()? {
@@ -481,23 +517,7 @@ impl Part {
         self.apply(id, stack(parts)?, remove, None)
     }
     fn hole(&mut self, id: &str, a: &Args, d: &mut Details) -> Result<()> {
-        a.validate(
-            1..=1,
-            &[
-                "at",
-                "d",
-                "depth",
-                "thread",
-                "modeled",
-                "class",
-                "runout",
-                "hand",
-                "counterbore_d",
-                "counterbore_depth",
-                "countersink_d",
-                "countersink_angle",
-            ],
-        )?;
+        a.validate_signature(&schema::HOLE)?;
         if let Some(plate) = &mut self.plate {
             return plate.drill(id, a);
         }
@@ -677,6 +697,22 @@ impl Part {
                 });
             }
             tools.push(tool);
+        }
+        // A batch can remove material even if one of its bores misses. A drill
+        // that consumes a whole solid may leave no cylindrical wall to inspect.
+        if tools.len() > 1
+            && let Some(stock) = &self.solid
+        {
+            for (i, tool) in tools.iter().enumerate() {
+                if boolean::intersection(stock, tool)?
+                    .solid_ids()
+                    .next()
+                    .is_none()
+                {
+                    self.cut_warning = Some(no_removal(&format!("{id}[{i}]")));
+                    break;
+                }
+            }
         }
         if seat.is_none() && spacing > diameter {
             self.apply(id, stack(tools)?, true, None)?;

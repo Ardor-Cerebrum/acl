@@ -329,16 +329,7 @@ impl Project {
             (tokens, header, vars, None)
         };
         let child = syntax::parse(&tokens, &header)
-            .and_then(|program| {
-                super::evaluate(
-                    self,
-                    program,
-                    &header,
-                    vars,
-                    Default::default(),
-                    Some(&path),
-                )
-            })
+            .and_then(|program| super::evaluate(self, program, &header, vars, None, Some(&path)))
             .map_err(here)?;
         #[cfg(feature = "electronics")]
         let child = if board.is_some() {

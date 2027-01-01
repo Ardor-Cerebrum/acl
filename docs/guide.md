@@ -17,6 +17,19 @@ acl 1 module mechanics part "Plate" {
 
 Use `acl modules --json` to discover the design kinds supported by your compiler.
 
+## Discover command arguments
+
+Run `acl --help` for the command list or `acl preview --help` (also `-h`) for command-specific arguments, options and examples. Help does not open a project or create an output file.
+
+Agents can request the same descriptions as data:
+
+```sh
+acl --help --json
+acl preview --help --json
+```
+
+Both return `ok: true` and a `help` object on stdout. `help.schema_version` identifies the metadata format (currently `1`). Top-level help includes `usage`, `description`, `options` and `commands`; command help contains a single `command` with the same structure as an entry in `commands`. Read the command's `name`, `description`, `available`, `usage`, `arguments`, `options` and `examples`. Arguments list `name` and options list their accepted `names` and `value_name` (null for switches). Both include a description, requiredness, a textual default where applicable, and explicit choices where known. Options additionally report `repeatable`. Use `acl modules --json` for the installed compiler's modelling capabilities.
+
 ## Fix a clearance failure
 
 This walkthrough uses a build with `preview_png` in the mechanics operations. Run from the source or bundle root with that `acl` on PATH. Keep the four [sensor enclosure files](../examples/pcb-fit/) together.
@@ -46,8 +59,23 @@ The corrected gap measures 1 mm. The declared collision check passes at this pos
 
 ## Preview a pose
 
-`acl preview FILE -o view.png` uses a CPU renderer. It accepts `--view`, `--set`, `--pose`, `--strict`, `--force` and `--json`. It requires a file, its siblings and a PNG output path. No browser, display server or STEP file is required.
+`acl preview FILE -o view.png` uses a CPU renderer. It accepts `--view`, `--mm-per-pixel`, `--center-mm`, `--set`, `--pose`, `--strict`, `--force` and `--json`. It requires a PNG output path. No browser, display server or STEP file is required.
 
 Both `acl build` and `acl preview` refuse an existing output by default. For an output you own, pass `--force` with `-o PATH` to replace an existing regular file only after validation and encoding succeed. The CLI stages a private temporary file in the output directory and renames it atomically where supported. The replacement is a new file, so old ownership, permissions and other metadata are not preserved. It refuses symbolic links, directories and other non-regular targets. A failed validation, encoding or staged write leaves the old output untouched.
 
-The default 1024 × 768 orthographic view looks from (+1, −1, +1) toward the model with +Z up. The named views are `isometric` (default), `front` (from −Y), `back`, `left` (from −X), `right`, `top` and `bottom`. Views along an axis outline depth steps to reveal pockets and lettering. Steps below about 1/1000 of the drawn size do not show. Each image fits the projected mesh independently. Coordinates are in mm. The JSON `preview` field records the camera, units and pose (`null` at rest). Repeat a view with the same binary, files and settings. Triangulation can vary across targets. Use model measurements for comparisons. Board previews show the fit envelope. Unspecified colours come from a display palette.
+For a self-contained mechanical part or board, use `-` in place of FILE:
+
+```sh
+acl preview - --view top --strict --json -o jig.png < examples/jig.acl
+```
+
+The source must be UTF-8 and no larger than 1 MiB. Diagnostics identify this source as `<stdin>`. The `check`, `info` and `build` commands also accept self-contained source on stdin. Use a project file for assemblies, imports (including STEP/STL assets), named poses and `sweep`; stdin never resolves filesystem imports.
+
+The default 1024 × 768 orthographic view looks from (+1, −1, +1) toward the model with +Z up. The named views are `isometric` (default), `front` (from −Y), `back`, `left` (from −X), `right`, `top` and `bottom`. Views along an axis outline depth steps to reveal pockets and lettering. Steps below about 1/1000 of the drawn size do not show. By default each image fits the projected mesh independently. To compare variants, use a common `--view`, `--mm-per-pixel MM` (positive mm per pixel in the final PNG), and `--center-mm X,Y` (centre in the camera plane, positive right and down, in mm). The default centre is the projected mesh centre. For example:
+
+```sh
+acl preview examples/jig.acl --view top --set pitch=30 --mm-per-pixel 0.06 --center-mm 0,0 -o jig-30.png
+acl preview examples/jig.acl --view top --set pitch=24 --mm-per-pixel 0.06 --center-mm 0,0 -o jig-24.png
+```
+
+The 44 mm and 38 mm parts now differ by about 100 pixels in width. The JSON `preview` field records camera, units, pose (`null` at rest), actual `mm_per_pixel`, `center_mm` and `viewport_bounds_mm` (the two axes' `[min,max]` intervals). A viewport may crop the model; `clipped` is true if its projected bounds extend beyond the viewport. A completely invisible model returns an error. Repeat a view with the same binary, files and settings. Triangulation can vary across targets; use model measurements to verify dimensions precisely. Board previews show the fit envelope. Unspecified colours come from a display palette.

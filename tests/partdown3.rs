@@ -1,7 +1,7 @@
 #![cfg(feature = "brep")]
 
 use ardor_cad::{
-    Model, Overrides, compile, compile_file,
+    Model, Overrides, WarningCode, compile, compile_file,
     mechanics::{AssemblySession, Preview},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -142,6 +142,27 @@ fn spun_pockets_and_frames_share_the_same_axis_and_count() {
     close(seats[1].origin_mm[1], 7.);
     close(seats[3].origin_mm[1], -7.);
     invalid(&src.replace("spin(first", "spin(plate"));
+    let missed = part(&src.replace("on xy(4) { pocket", "on xy(9) { pocket"));
+    close(missed.solid.volume_mm3(), 24. * 24. * 4.);
+    assert_eq!(
+        missed.details.diagnostics[0].code,
+        WarningCode::NoMaterialRemoved
+    );
+    let pattern = "stray=hole(body.top,at:[[0,0],[40,0]],d:2,depth:1)";
+    let bores = part(&format!("{src} {pattern}"));
+    let expected = m.solid.volume_mm3() - PI;
+    close(bores.solid.volume_mm3(), expected);
+    assert_eq!(
+        bores.details.diagnostics[0].code,
+        WarningCode::NoMaterialRemoved
+    );
+    assert!(bores.details.diagnostics[0].message.contains("stray[1]"));
+
+    // The second drill can remove a whole plug without leaving a bore wall.
+    let plug = "sketch tip on xy(3) { pin=circle(d:1,center:[40,0]) } plug=extrude(tip,1)";
+    let both = part(&format!("{src} {plug} {pattern}"));
+    close(both.solid.volume_mm3(), expected);
+    assert!(both.details.diagnostics.is_empty());
 }
 
 #[test]
@@ -590,9 +611,28 @@ fn split_preserves_both_volumes_and_the_selected_side() {
         close(trimmed.solid.volume_mm3(), expected);
     }
     invalid(&src.replace("split(by:xy(3),half:0)", "cut(above:xy(3),below:xy(6))"));
+    let trim = part(&src.replace("split(by:xy(3),half:0)", "cut(above:xy(10))"));
+    close(trim.solid.volume_mm3(), 240.);
+    assert_eq!(
+        trim.details.diagnostics[0].code,
+        WarningCode::NoMaterialRemoved
+    );
     assert_eq!(a.details.metadata["color_points"][0]["near_mm"][2], 2.);
     invalid(&src.replace("half:0", "half:2"));
     invalid(&src.replace("xy(3)", "xy(-1)"));
+}
+
+#[test]
+fn mirrored_loft_removes_material_even_when_faces_keep_the_source_name() {
+    let src = "sketch s on xy { p=rect(30,20) } blank=extrude(s,5)
+        sketch low on xy(-1) { a=circle(d:4,center:[6,0]) }
+        sketch high on xy(6) { b=circle(d:2,center:[6,0]) }
+        bore=cut(loft:[low,high])";
+    let removed = 3000. - part(src).solid.volume_mm3();
+    let pair = part(&format!("{src} other=mirror(bore,across:yz)"));
+    assert!(removed > 0.);
+    close(pair.solid.volume_mm3(), 3000. - 2. * removed);
+    assert!(pair.details.diagnostics.is_empty());
 }
 
 #[test]

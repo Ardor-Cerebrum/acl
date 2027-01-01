@@ -50,6 +50,7 @@ For a per-user installation, run the following from the extracted directory. Omi
 sh install.sh --skill
 export PATH="$HOME/.local/bin:$PATH"
 acl modules --json
+acl schema mechanics --operation text --json
 acl guide mechanics
 acl guide electronics
 ```

@@ -3,11 +3,11 @@
 mod motion;
 pub mod scene;
 use super::{Args, Component, Details, Diagnostic, Expr, Frame, Geometry, Result, Unit, json};
+use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Default)]
 pub(super) struct Motion<'a> {
     pub pose: Option<&'a str>,
     pub drives: Option<&'a Args>,
@@ -136,12 +136,7 @@ impl Joint {
             return Err(Diagnostic::new("expected a function call"));
         };
         let (motion, limit, tilt_limit) = if kind == "ball" {
-            args.validate(
-                2..=2,
-                &[
-                    "same_way", "limit", "twist", "at", "offset_a", "angle", "gap",
-                ],
-            )?;
+            args.validate_signature(&schema::BALL)?;
             let limit = args
                 .opt("limit")
                 .map(|v| v.value(Unit::Angle))
@@ -159,19 +154,13 @@ impl Joint {
                 .unwrap_or(true);
             (twist.then_some(Unit::Angle), None, Some(limit))
         } else {
-            args.validate(
-                2..=2,
-                &[
-                    "same_way", "limit", "at", "follows", "ratio", "offset", "angle", "gap",
-                    "offset_a", "motor", "per_turn",
-                ],
-            )?;
-            let motion = match kind.as_str() {
-                "fixed" => None,
-                "prismatic" => Some(Unit::Length),
-                "revolute" => Some(Unit::Angle),
+            let (motion, signature) = match kind.as_str() {
+                "fixed" => (None, &schema::FIXED),
+                "prismatic" => (Some(Unit::Length), &schema::PRISMATIC),
+                "revolute" => (Some(Unit::Angle), &schema::REVOLUTE),
                 _ => return Err(Diagnostic::new(format!("unsupported joint '{kind}'"))),
             };
+            args.validate_signature(signature)?;
             let limit = match (motion, args.opt("limit")) {
                 (Some(unit), Some(range)) => Some(range.range(unit)?),
                 _ => None,
@@ -228,7 +217,7 @@ impl Joint {
                 )));
             }
             if let Some(m) = motor
-                && (self.kind != "revolute" || !instances.contains_key(m) || m == owner)
+                && (!instances.contains_key(m) || m == owner)
             {
                 return Err(Diagnostic::new(
                     "expected a separate motor component for a revolute joint",
@@ -345,15 +334,8 @@ impl Joint {
             } else {
                 c.travel += position
             }
-        } else if self.tilt_limit.is_some() {
-            if drive.is_some() || a.opt("at").is_some() {
-                return Err(Diagnostic::new("ball twist is disabled"));
-            }
-        } else if ["limit", "at", "follows", "ratio", "offset", "per_turn"]
-            .iter()
-            .any(|k| a.opt(k).is_some())
-        {
-            return Err(Diagnostic::new("fixed joint cannot move"));
+        } else if self.tilt_limit.is_some() && (drive.is_some() || a.opt("at").is_some()) {
+            return Err(Diagnostic::new("ball twist is disabled"));
         }
         if !c.angle.is_finite() || !c.travel.is_finite() {
             return Err(Diagnostic::new("non-finite joint coordinate"));
@@ -477,17 +459,35 @@ struct Interferences {
     pairs: Vec<String>,
     engagements: Vec<serde_json::Value>,
 }
+fn contact_error(err: Diagnostic, kind: &str, left: &str, right: &str) -> Diagnostic {
+    if err.code != crate::ErrorCode::UnavailableCapability {
+        return err;
+    }
+    err.with_check(json!({
+        "kind":kind, "status":"unsupported", "representation":"sampled",
+        "pairs":[format!("({left}, {right})")]
+    }))
+}
+
 fn collisions(placed: &BTreeMap<String, Geometry>, threads: &Threads) -> Result<Interferences> {
     let mut result = Interferences::default();
     let bodies = placed
         .iter()
-        .map(|(id, g)| Ok((id.as_str(), g.contact_body()?)))
+        .map(|(id, g)| Ok((id.as_str(), g, g.contact_body()?)))
         .collect::<Result<Vec<_>>>()?;
     let owns = |key: &str, name: &str| {
         key == name || name.split_once('[').is_some_and(|(base, _)| base == key)
     };
-    for (i, (name, g)) in bodies.iter().enumerate() {
-        'pair: for (other, h) in &bodies[i + 1..] {
+    for (i, (name, a, g)) in bodies.iter().enumerate() {
+        'pair: for (other, b, h) in &bodies[i + 1..] {
+            let (Some(g), Some(h)) = (g, h) else {
+                if a.sampled_overlap(b)
+                    .map_err(|err| contact_error(err, "no_collisions", name, other))?
+                {
+                    result.pairs.push(format!("({name}, {other})"));
+                }
+                continue;
+            };
             let shared = g.shared(h)?;
             if shared == 0. {
                 continue;
@@ -519,6 +519,9 @@ pub(super) struct Mechanism {
     // Only declarations and inherited notices belong here. Each placement
     // produces its own world frames, check results and pose-specific notices.
     base: Details,
+    // An imported assembly first supplies frames and geometry. Check its
+    // rest pose only if an instance actually uses it, once per definition.
+    checked_rest: Option<std::cell::OnceCell<Details>>,
 }
 impl Mechanism {
     pub fn new(
@@ -551,7 +554,15 @@ impl Mechanism {
                 .bind(&components, &instance_owners, &mut children)
                 .map_err(|e| e.at_statement(joint.line, joint.column))?;
         }
+        let needs_checks = !plan.checks.is_empty()
+            || components.values().any(|c| {
+                c.design
+                    .mechanism
+                    .as_ref()
+                    .is_some_and(|m| m.checked_rest.is_some())
+            });
         Ok(Self {
+            checked_rest: needs_checks.then(std::cell::OnceCell::new),
             mirrored,
             children,
             plan,
@@ -572,8 +583,8 @@ impl Mechanism {
                 Diagnostic::new(format!("unknown pose '{name}'")).choices(self.plan.poses.keys())
             })
     }
-    pub fn build(&self, motion: Motion<'_>) -> Result<(Geometry, Details)> {
-        let active = self.pose_args(motion.pose)?;
+    pub fn build(&self, motion: Option<Motion<'_>>) -> Result<(Geometry, Details)> {
+        let active = self.pose_args(motion.as_ref().and_then(|m| m.pose))?;
         for (line, column, values) in self.plan.poses.values() {
             if let Err(mut err) = self.validate(values) {
                 // A broken default joint is independent of any named pose.
@@ -583,6 +594,11 @@ impl Mechanism {
                 return Err(err);
             }
         }
+        let Some(motion) = motion else {
+            let mut details = self.base.clone();
+            let rest = self.place_pose(None, &mut details, None)?;
+            return Ok((rest.geometry, details));
+        };
         let (pose, details) = self.solve(motion.drives.unwrap_or(&active), motion.pose, None)?;
         Ok((pose.geometry, details))
     }
@@ -594,9 +610,30 @@ impl Mechanism {
     ) -> Result<(Pose, Details)> {
         let mut details = self.base.clone();
         details.pose = pose.map(str::to_owned);
-        let placement = self.place_pose(active, &mut details, previous)?;
+        let placement = self.place_pose(Some(active), &mut details, previous)?;
         Ok((placement, details))
     }
+    pub fn rest_details(&self, path: &str) -> Result<Option<&Details>> {
+        let Some(cache) = &self.checked_rest else {
+            return Ok(None);
+        };
+        if let Some(checked) = cache.get() {
+            return Ok(Some(checked));
+        }
+        let (_, checked) = self
+            .solve(&Args::default(), None, None)
+            .map_err(|err| self.child_error(path, err))?;
+        Ok(Some(cache.get_or_init(|| checked)))
+    }
+
+    fn child_error(&self, id: &str, err: Diagnostic) -> Diagnostic {
+        let err = instance_error(id, err);
+        match &self.plan.source {
+            Some(file) => err.in_file(file),
+            None => err,
+        }
+    }
+
     fn child(&self, path: &str) -> Result<&Self> {
         self.instance_owners
             .get(path)
@@ -667,14 +704,14 @@ fn include_instance(path: &str, child: &Details, checks: &mut Vec<Value>, joints
 impl Mechanism {
     fn place_pose(
         &self,
-        pose: &Args,
+        pose: Option<&Args>,
         details: &mut Details,
         previous: Option<&Pose>,
     ) -> Result<Pose> {
         let Self {
             plan, components, ..
         } = self;
-        let (active, children) = self.split_pose(pose);
+        let (active, children) = pose.map(|args| self.split_pose(args)).unwrap_or_default();
         let values = coordinates(&plan.joints, &active)?;
         let mut posed = BTreeMap::new();
         let mut local_poses = BTreeMap::new();
@@ -690,13 +727,9 @@ impl Mechanism {
                     &rest
                 }
             };
-            let (mut child, mut child_details) = m.solve(&args, None, Some(last)).map_err(|e| {
-                let err = instance_error(&id, e);
-                match &m.plan.source {
-                    Some(file) => err.in_file(file),
-                    None => err,
-                }
-            })?;
+            let (mut child, mut child_details) = m
+                .solve(&args, None, Some(last))
+                .map_err(|e| m.child_error(&id, e))?;
             let mut geometry = child.geometry.clone();
             if let Some(plane) = &component.mirror {
                 let reflected = last
@@ -818,7 +851,12 @@ impl Mechanism {
             };
             relationships.insert(name, data);
         }
-        for (line, column, e) in &plan.checks {
+        let checks = if pose.is_some() {
+            plan.checks.as_slice()
+        } else {
+            &[]
+        };
+        for (line, column, e) in checks {
             let start = details.diagnostics.len();
             let unsupported = || {
                 Diagnostic::new("an assembly check supports clearance(a, b) >= limit, no_collisions() or a comparison of dimensions")
@@ -837,7 +875,7 @@ impl Mechanism {
                         }
                         _ => return super::compare("comparison", op, l.number()?, r),
                     };
-                    a.validate(2..=2, &[])?;
+                    a.validate_signature(&schema::CLEARANCE)?;
                     let (left, right) = (a.pos[0].name()?, a.pos[1].name()?);
                     let limit = limit.mm()?;
                     if limit < 0. {
@@ -848,11 +886,29 @@ impl Mechanism {
                             .get(id)
                             .ok_or_else(|| Diagnostic::new(format!("unknown component '{id}'")))
                     };
-                    let gap = get(left)?.clearance(get(right)?)?;
+                    let contact = get(left)?
+                        .clearance(get(right)?)
+                        .map_err(|err| contact_error(err, "clearance", left, right))?;
+                    let gap = contact.mm;
                     let detail =
                         format!("clearance({left}, {right}) is {gap:.4} mm (>= {limit} mm)");
                     let mut result = json!({"kind":"clearance","name":format!("clearance({left}, {right}) >= {limit} mm"),
                         "measured":gap,"limit":limit,"unit":"mm","detail":detail});
+                    if contact.guard > 0. {
+                        result["representation"] = "sampled".into();
+                        result["resolution_guard_mm"] = contact.guard.into();
+                        if !contact.shared && (gap - limit).abs() <= contact.guard {
+                            let msg = format!(
+                                "clearance({left}, {right}) of {gap:.6} mm is within {:.6} mm of the {limit} mm limit",
+                                contact.guard
+                            );
+                            result["status"] = "unsupported".into();
+                            result["detail"] = msg.clone().into();
+                            return Err(Diagnostic::new(msg)
+                                .code(crate::ErrorCode::UnavailableCapability)
+                                .with_check(result));
+                        }
+                    }
                     if gap + 1e-8 < limit {
                         result["status"] = "failed".into();
                         return Err(Diagnostic::new(detail).with_check(result));
@@ -861,7 +917,7 @@ impl Mechanism {
                 } else if let Expr::Call(k, a) = e
                     && k == "no_collisions"
                 {
-                    a.validate(0..=0, &["sweep", "continuous"])?;
+                    a.validate_signature(&schema::NO_COLLISIONS)?;
                     let continuous = a.flag("continuous")?;
                     let Interferences { pairs, engagements } = collisions(&placed, &threads)?;
                     if !pairs.is_empty() {
@@ -984,8 +1040,19 @@ impl Mechanism {
                     Err(unsupported())
                 }
             };
-            let result =
-                check().map_err(|err| super::check_error(e, err).at_statement(*line, *column))?;
+            let mut outcome =
+                check().map_err(|err| super::check_error(e, err).at_statement(*line, *column));
+            let evidence = match &mut outcome {
+                Ok(result) => Some(result),
+                Err(err) => err.check.as_deref_mut(),
+            };
+            if let Some(result) = evidence
+                && result["kind"] == "no_collisions"
+                && placed.values().any(Geometry::sampled)
+            {
+                result["representation"] = "sampled".into();
+            }
+            let result = outcome?;
             super::record_check(details, result, plan.source.as_deref(), *line, *column);
             for w in &mut details.diagnostics[start..] {
                 w.locate(plan.source.as_deref(), *line, *column);
@@ -993,7 +1060,18 @@ impl Mechanism {
         }
         // Keep the local records first and use the child state from this pose.
         for (path, design) in &instances {
-            include_instance(path, &design.details, &mut details.checks, &mut joints);
+            let mut child = &design.details;
+            if pose.is_some()
+                && !posed.contains_key(path)
+                && let Some(m) = &components[&self.instance_owners[path]].design.mechanism
+                && let Some(checked) = m.rest_details(path)?
+            {
+                child = checked;
+                details
+                    .diagnostics
+                    .extend(child.diagnostics.iter().cloned());
+            }
+            include_instance(path, child, &mut details.checks, &mut joints);
         }
         details.metadata["joints"] = joints.into();
         details.metadata["relationships"] = json!(relationships);
