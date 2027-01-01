@@ -165,11 +165,19 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     let extension = output
         .and_then(|path| Path::new(path).extension()?.to_str())
         .unwrap_or("");
-    if preview && (input == "-" || !extension.eq_ignore_ascii_case("png")) {
-        return Err(error("preview requires a project file and -o VIEW.png"));
+    if preview && !extension.eq_ignore_ascii_case("png") {
+        return Err(error("preview requires -o VIEW.png"));
     }
+    if input == "-" && pose.is_some() {
+        return Err(error("pose requires a project file"));
+    }
+    let source_name = if preview && input == "-" {
+        "<stdin>"
+    } else {
+        input
+    };
     let located = |mut error: Diagnostic| {
-        error.file.get_or_insert_with(|| input.into());
+        error.file.get_or_insert_with(|| source_name.into());
         json!(error)
     };
     #[cfg(feature = "brep")]
@@ -191,23 +199,22 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         );
         #[cfg(feature = "brep")]
         {
-            frame = ardor_cad::mechanics::Preview::pose(Path::new(input), &overrides, pose)
-                .map_err(located)?;
+            frame = if input == "-" {
+                let source = read_stdin().map_err(|e| {
+                    json!({"code":"command_failed","file":source_name,"message":format!("{source_name}: {e}")})
+                })?;
+                ardor_cad::mechanics::Preview::source(&source, &overrides)
+            } else {
+                ardor_cad::mechanics::Preview::pose(Path::new(input), &overrides, pose)
+            }
+            .map_err(located)?;
             image = Some(&frame.image);
             export = None;
             frame.inspect()
         }
     } else {
         design = if input == "-" {
-            if pose.is_some() {
-                return Err(error("pose requires a project file"));
-            }
-            let mut source = String::new();
-            std::io::stdin()
-                .take(1024 * 1024 + 1)
-                .read_to_string(&mut source)
-                .map_err(error)?;
-            compile_design(&source, &overrides)
+            compile_design(&read_stdin().map_err(error)?, &overrides)
         } else {
             compile_design_file(Path::new(input), &overrides, pose)
         }
@@ -226,7 +233,7 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         && let Some(first) = details.diagnostics.iter().max_by_key(|w| w.severity)
     {
         return Err(
-            json!({"code":"strict_warnings","file":first.file.as_deref().unwrap_or_else(||Path::new(input)),
+            json!({"code":"strict_warnings","file":first.file.as_deref().unwrap_or_else(||Path::new(source_name)),
             "line":first.line,"column":first.column, "message":first.message,
             "warnings":details.warnings, "diagnostics":details.diagnostics, "verification":view.verification()}),
         );
@@ -295,6 +302,14 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
         println!("Wrote {path}");
     }
     Ok(())
+}
+
+fn read_stdin() -> std::io::Result<String> {
+    let mut source = String::new();
+    std::io::stdin()
+        .take(1024 * 1024 + 1)
+        .read_to_string(&mut source)?;
+    Ok(source)
 }
 
 fn write_output(path: &str, data: &[u8]) -> Result<(), Value> {

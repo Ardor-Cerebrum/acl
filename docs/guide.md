@@ -59,7 +59,15 @@ The corrected gap measures 1 mm. The declared collision check passes at this pos
 
 ## Preview a pose
 
-`acl preview FILE -o view.png` uses a CPU renderer. It accepts `--view`, `--mm-per-pixel`, `--center-mm`, `--set`, `--pose`, `--strict` and `--json`. It requires a file, its siblings and an unused PNG path. No browser, display server or STEP file is required.
+`acl preview FILE -o view.png` uses a CPU renderer. It accepts `--view`, `--mm-per-pixel`, `--center-mm`, `--set`, `--pose`, `--strict` and `--json`. It requires an unused PNG path. No browser, display server or STEP file is required.
+
+For a self-contained mechanical part or board, use `-` in place of FILE:
+
+```sh
+acl preview - --view top --strict --json -o jig.png < examples/jig.acl
+```
+
+The source must be UTF-8 and no larger than 1 MiB. Diagnostics identify this source as `<stdin>`. The `check`, `info` and `build` commands also accept self-contained source on stdin. Use a project file for assemblies, imports (including STEP/STL assets), named poses and `sweep`; stdin never resolves filesystem imports.
 
 The default 1024 × 768 orthographic view looks from (+1, −1, +1) toward the model with +Z up. The named views are `isometric` (default), `front` (from −Y), `back`, `left` (from −X), `right`, `top` and `bottom`. Views along an axis outline depth steps to reveal pockets and lettering. Steps below about 1/1000 of the drawn size do not show. By default each image fits the projected mesh independently. To compare variants, use a common `--view`, `--mm-per-pixel MM` (positive mm per pixel in the final PNG), and `--center-mm X,Y` (centre in the camera plane, positive right and down, in mm). The default centre is the projected mesh centre. For example:
 

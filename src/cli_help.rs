@@ -115,7 +115,7 @@ fn describe(name: &str) -> Option<Command> {
             required: true,
             default: None,
             choices: Vec::new(),
-            description: if matches!(name, "preview" | "sweep") {
+            description: if name == "sweep" {
                 "Project entry file; keep imported files together."
             } else {
                 "Source path, or - for self-contained source on stdin."
