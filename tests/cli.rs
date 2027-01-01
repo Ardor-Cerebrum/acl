@@ -68,6 +68,116 @@ fn info_is_machine_readable() {
 }
 
 #[test]
+fn every_subcommand_has_text_and_json_help_without_a_model() {
+    let top = json(acl().arg("--help")).unwrap();
+    assert_eq!(top["help"]["schema_version"], 1);
+    assert_eq!(json(&mut acl()).unwrap(), top);
+    let commands = top["help"]["commands"].as_array().unwrap();
+    assert_eq!(
+        commands
+            .iter()
+            .map(|c| c["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "modules", "guide", "sweep", "check", "info", "preview", "build"
+        ]
+    );
+    for command in commands {
+        let name = command["name"].as_str().unwrap();
+        let help = json(acl().args([name, "--help"])).unwrap();
+        assert_eq!(help["help"]["schema_version"], 1);
+        assert_eq!(&help["help"]["command"], command);
+        assert_eq!(json(acl().args([name, "-h"])).unwrap(), help);
+        assert_eq!(
+            json(acl().args([name, "does-not-exist.acl", "--help"])).unwrap(),
+            help
+        );
+        assert!(!command["examples"].as_array().unwrap().is_empty());
+        let text = acl().args([name, "-h"]).output().unwrap();
+        assert!(text.status.success());
+        assert!(text.stderr.is_empty());
+        let text = String::from_utf8(text.stdout).unwrap();
+        assert!(text.contains(&format!("Usage: acl {name}")));
+        assert!(text.contains("--help"));
+        assert!(text.contains("--json"));
+        assert!(text.contains("Examples:"));
+    }
+    let guide = &json(acl().args(["guide", "--help"])).unwrap()["help"]["command"];
+    let module = &guide["arguments"][0];
+    assert_eq!(module["name"], "MODULE");
+    assert_eq!(module["default"], ardor_cad::DEFAULT_MODULE.name);
+    assert_eq!(
+        module["choices"],
+        serde_json::json!(
+            ardor_cad::MODULES
+                .iter()
+                .map(|m| m.name)
+                .collect::<Vec<_>>()
+        )
+    );
+    let preview = &json(acl().args(["preview", "--help"])).unwrap()["help"]["command"];
+    assert_eq!(preview["available"], cfg!(feature = "brep"));
+    let flag = |name: &str| {
+        preview["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| {
+                f["names"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|value| value.as_str() == Some(name))
+            })
+            .unwrap()
+    };
+    assert_eq!(flag("--output")["required"], true);
+    assert_eq!(flag("--set")["repeatable"], true);
+    let camera = flag("--view");
+    assert_eq!(camera["default"], "isometric");
+    #[cfg(feature = "brep")]
+    assert_eq!(
+        camera["choices"],
+        serde_json::json!(ardor_cad::mechanics::View::names().collect::<Vec<_>>())
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("should-not-be-written.png");
+    assert!(
+        json(
+            acl()
+                .args(["preview", "missing.acl", "-o"])
+                .arg(&output)
+                .arg("--help")
+        )
+        .is_ok()
+    );
+    assert!(!output.exists());
+    let text = acl().arg("--help").output().unwrap();
+    assert!(text.status.success());
+    assert!(text.stderr.is_empty());
+    assert!(
+        String::from_utf8(text.stdout)
+            .unwrap()
+            .contains("Commands:")
+    );
+}
+
+#[test]
+fn help_does_not_mask_invalid_input_or_an_option_value() {
+    let err = json(acl().args(["check"])).unwrap_err();
+    assert_eq!(err["code"], "command_failed");
+    assert_eq!(err["message"], "missing input file");
+    let err = json(acl().args(["check", "missing.acl"])).unwrap_err();
+    assert_eq!(err["code"], "invalid_design");
+    assert_eq!(err["file"], "missing.acl");
+    let err = json(acl().args(["check", "missing.acl", "--set", "--help"])).unwrap_err();
+    assert_eq!(err["message"], "expected --set NAME=VALUE");
+    let err = json(acl().args(["unknown-command", "--help"])).unwrap_err();
+    assert_eq!(err["message"], "unknown command. See acl --help");
+}
+
+#[test]
 fn linked_modules_export_their_guide_examples() {
     let report = json(acl().arg("modules")).unwrap();
     assert_eq!(report["modules"], serde_json::json!(ardor_cad::MODULES));
@@ -190,6 +300,21 @@ fn stl_precision_failure_keeps_the_model_inspectable() {
     let err = json(acl().arg("build").arg(&input).arg("-o").arg(&out)).unwrap_err();
     assert_eq!(err["code"], "export_failed");
     assert!(!out.exists());
+
+    let source = "acl 1 part \"Tangent\" {
+        sketch plan on xy { shape=rect(30,30)-rect(26,26) } wall=extrude(plan,10)
+        sketch pad on xy { post=circle(d:8,center:[9,0]) } post=extrude(pad,4)
+    }";
+    fs::write(&input, source).unwrap();
+    let err = json(acl().arg("check").arg(&input).arg("--strict")).unwrap_err();
+    assert_eq!(err["diagnostics"][0]["code"], "line_contact");
+    assert_eq!(err["line"], 3);
+    let err = json(acl().arg("build").arg(&input).arg("-o").arg(&out)).unwrap_err();
+    let message = err["message"].as_str().unwrap();
+    assert!(
+        message.contains("near [13.000, 0.000, 2.000] mm"),
+        "{message}"
+    );
 }
 
 #[cfg(feature = "brep")]

@@ -17,6 +17,19 @@ acl 1 module mechanics part "Plate" {
 
 Use `acl modules --json` to discover the design kinds supported by your compiler.
 
+## Discover command arguments
+
+Run `acl --help` for the command list or `acl preview --help` (also `-h`) for command-specific arguments, options and examples. Help does not open a project or create an output file.
+
+Agents can request the same descriptions as data:
+
+```sh
+acl --help --json
+acl preview --help --json
+```
+
+Both return `ok: true` and a `help` object on stdout. `help.schema_version` identifies the metadata format (currently `1`). Top-level help includes `usage`, `description`, `options` and `commands`; command help contains a single `command` with the same structure as an entry in `commands`. Read the command's `name`, `description`, `available`, `usage`, `arguments`, `options` and `examples`. Arguments list `name` and options list their accepted `names` and `value_name` (null for switches). Both include a description, requiredness, a textual default where applicable, and explicit choices where known. Options additionally report `repeatable`. Use `acl modules --json` for the installed compiler's modelling capabilities.
+
 ## Fix a clearance failure
 
 This walkthrough uses a build with `preview_png` in the mechanics operations. Run from the source or bundle root with that `acl` on PATH. Keep the four [sensor enclosure files](../examples/pcb-fit/) together.

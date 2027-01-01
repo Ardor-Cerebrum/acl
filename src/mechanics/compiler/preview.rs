@@ -42,10 +42,16 @@ impl View {
         Self { name, from, up }
     }
 
+    /// Names accepted by the built-in orthographic cameras.
+    pub fn names() -> impl Iterator<Item = &'static str> {
+        VIEWS.into_iter().map(|view| view.name)
+    }
+
     pub fn find(name: &str) -> Result<Self> {
-        VIEWS.into_iter().find(|v| v.name == name).ok_or_else(|| {
-            Diagnostic::new(format!("unknown view '{name}'")).choices(VIEWS.map(|v| v.name))
-        })
+        VIEWS
+            .into_iter()
+            .find(|v| v.name == name)
+            .ok_or_else(|| Diagnostic::new(format!("unknown view '{name}'")).choices(Self::names()))
     }
 
     fn axes(self) -> [Vec3; 3] {
