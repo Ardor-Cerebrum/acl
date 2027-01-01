@@ -39,7 +39,7 @@ Read the relevant [module guidelines](modules.md) and review the full diff again
 
 - Reuse existing helpers. Remove duplication, dead code, temporary logging and generated exports. Keep unrelated refactoring separate.
 - Extend the closest existing test first. Add a new test only for a behavior or regression the suite would otherwise miss. Remove obsolete or redundant tests while preserving coverage for supported dialects.
-- Run [`/simplify`](https://code.claude.com/docs/en/commands) in Claude Code before requesting review and after each round of code changes. Check that its edits preserve behavior. See [Anthropic’s code simplifier guidelines](https://github.com/anthropics/claude-plugins-official/blob/main/plugins/code-simplifier/agents/code-simplifier.md).
+- Run the [`code-simplifier` skill](https://github.com/anthropics/claude-plugins-official/blob/main/plugins/code-simplifier/agents/code-simplifier.md) before requesting review and after each round of code changes. Check that its edits preserve behavior.
 - Then rerun the [relevant checks](#check-a-change). For CAD changes, check a concrete result on a representative model, such as a dimension, pose or diagnostic.
 
 ## Submit a pull request
