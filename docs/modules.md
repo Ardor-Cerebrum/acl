@@ -54,8 +54,9 @@ acl schema electronics --operation pad --json
 
 The same offline information is available through
 `ModuleInfo::find("mechanics")?.operation_schema(Some("text"))?`.
-An unavailable module reports the same diagnostic as `guide`; an unknown
-operation returns the available names. Operation filtering retains all
+An unavailable module reports the same diagnostic as `guide`. An unknown
+operation suggests up to 32 names, closest matches first. Omit
+`--operation` to list all signatures. Operation filtering retains all
 overloads of a name. Without `--json` the CLI prints indented JSON.
 
 `schema_version` describes the response format (currently 1), independently

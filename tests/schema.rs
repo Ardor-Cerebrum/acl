@@ -48,22 +48,24 @@ fn operation_schema_is_versioned_and_matches_linked_modules() {
                     assert!(arg["default"].is_null());
                 }
             }
+            if sig["variant"] == "joint" {
+                assert_eq!(args.contains("motor"), name == "revolute", "{name}");
+            }
         }
+        let (typo, expected) = if info.name == "mechanics" {
+            ("slto", "slot")
+        } else {
+            ("conect", "connect")
+        };
         let output = Command::new(env!("CARGO_BIN_EXE_acl"))
-            .args([
-                "schema",
-                info.name,
-                "--operation",
-                "not_an_operation",
-                "--json",
-            ])
+            .args(["schema", info.name, "--operation", typo, "--json"])
             .output()
             .unwrap();
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(error["error"]["code"], "invalid_selection");
-        assert!(!error["error"]["choices"].as_array().unwrap().is_empty());
+        assert_eq!(error["error"]["choices"][0], expected);
     }
     for (name, enabled) in [
         ("mechanics", cfg!(feature = "brep")),

@@ -1006,7 +1006,7 @@ sig!(
         req!("import", "sibling_filename_or_part_reference"),
         opt!("origin", "point3_or_frame", "mm", Some("[0,0,0]"))
     ],
-    "Sibling file or bound part; position in workpiece coordinates.",
+    "The origin is a point or frame on the cutter in its local coordinates. ACL aligns it with the workpiece origin. [0,0,2] moves the cutter by -2 mm along Z.",
     "pocket = cut(import: tool, origin: [0,0,2])"
 );
 
@@ -1076,7 +1076,6 @@ sig!(
         opt!("angle", "angle", "deg", Some("0 deg")),
         opt!("gap", "length", "mm", Some("0 mm")),
         opt!("offset_a", "frame_offset", None),
-        opt!("motor", "component_reference", None),
     ],
     "Fixed joint has no independent motion; use mounting settings.",
     "joint base = fixed(world, slider.origin, same_way: true)"
@@ -1103,7 +1102,6 @@ sig!(
         opt!("angle", "angle", "deg", Some("0 deg")),
         opt!("gap", "length", "mm", Some("0 mm")),
         opt!("offset_a", "frame_offset", None),
-        opt!("motor", "component_reference", None),
         opt!("per_turn", "length", "mm", None)
     ],
     "Limited travel along parent Z; a follower cannot be driven independently.",
@@ -1133,7 +1131,7 @@ sig!(
         opt!("offset_a", "frame_offset", None),
         opt!("motor", "component_reference", None)
     ],
-    "Rotation about parent Z; a follower cannot be driven independently.",
+    "Rotation about parent Z. A follower cannot be driven independently. The optional motor must reference a separate component.",
     "joint turn = revolute(base.origin, rotor.origin, limit: 0..90 deg, at: 0 deg, same_way: true)"
 );
 sig!(

@@ -81,9 +81,30 @@ pub struct OperationSchema {
     pub operations: Vec<&'static OperationSignature>,
 }
 
+// Operation names are ASCII. Count a swapped neighbouring pair as one typo.
+fn edit_distance(input: &str, name: &str) -> usize {
+    let mut previous: Vec<_> = (0..=name.len()).collect();
+    let mut older = previous.clone();
+    let mut row = previous.clone();
+    for (i, a) in input.bytes().enumerate() {
+        row[0] = i + 1;
+        for (j, b) in name.bytes().enumerate() {
+            row[j + 1] = (previous[j] + usize::from(a != b))
+                .min(previous[j + 1] + 1)
+                .min(row[j] + 1);
+            if i > 0 && j > 0 && a == name.as_bytes()[j - 1] && b == input.as_bytes()[i - 1] {
+                row[j + 1] = row[j + 1].min(older[j - 1] + 1);
+            }
+        }
+        std::mem::swap(&mut older, &mut previous);
+        std::mem::swap(&mut previous, &mut row);
+    }
+    previous[name.len()]
+}
+
 impl ModuleInfo {
     /// Return signatures for ACL 1 in this linked module. A filtered schema
-    /// retains all overloads; an absent operation yields available names.
+    /// retains all overloads. An unknown name yields the closest matches.
     pub fn operation_schema(&self, operation: Option<&str>) -> Result<OperationSchema, Diagnostic> {
         let all: &'static [&'static OperationSignature] = match self.domain {
             #[cfg(feature = "brep")]
@@ -96,14 +117,18 @@ impl ModuleInfo {
             .copied()
             .filter(|s| operation.is_none_or(|name| s.operation == name))
             .collect();
-        if operations.is_empty() {
-            let names: std::collections::BTreeSet<_> = all.iter().map(|s| s.operation).collect();
-            return Err(Diagnostic::new(format!(
-                "unknown operation '{}' in {}",
-                operation.unwrap_or_default(),
-                self.name
-            ))
-            .choices(names));
+        if let Some(query) = operation
+            && operations.is_empty()
+        {
+            let mut names: Vec<_> = all.iter().map(|s| s.operation).collect();
+            names.sort_unstable();
+            names.dedup();
+            // Rank before the shared limit on diagnostic choices.
+            names.sort_by_cached_key(|name| edit_distance(query, name));
+            return Err(
+                Diagnostic::new(format!("unknown operation '{query}' in {}", self.name))
+                    .choices(names),
+            );
         }
         Ok(OperationSchema {
             schema_version: OPERATION_SCHEMA_VERSION,
