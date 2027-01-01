@@ -308,7 +308,6 @@ fn force_replaces_only_successful_exports_and_previews() {
             json(&mut call)
         };
 
-        // Explicit replacement is also allowed when there is no output yet.
         let first = export("pitch=30", true).unwrap();
         assert_eq!(first["size_mm"][0], 44.0);
         let original = fs::read(&path).unwrap();
@@ -338,7 +337,6 @@ fn force_replaces_only_successful_exports_and_previews() {
         assert_eq!(strict_err["code"], "strict_warnings");
         assert_eq!(fs::read(&path).unwrap(), replaced);
 
-        // Invalid source must leave the previous successful output untouched.
         let invalid = dir.path().join("invalid.acl");
         fs::write(&invalid, "not a design").unwrap();
         assert!(
@@ -354,7 +352,6 @@ fn force_replaces_only_successful_exports_and_previews() {
         assert_eq!(fs::read(&path).unwrap(), replaced);
         fs::remove_file(invalid).unwrap();
     }
-    // No temporary outputs or partial files have leaked.
     assert_eq!(dir.path().read_dir().unwrap().count(), 3);
 }
 
@@ -476,7 +473,6 @@ fn force_requires_an_output_command_and_path() {
 fn stl_precision_failure_keeps_the_model_inspectable() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("plate.acl");
-    // Adjacent vertices of a 1 µm corner coincide at STL precision on this plate.
     let source = include_str!("../examples/pad.acl").replace(
         "rect(width, 12 mm)",
         "rect(5000 mm, 5000 mm, corner: 0.001 mm)",
@@ -817,7 +813,6 @@ fn stdin_preview_never_uses_the_working_directory_as_a_project() {
     assert_eq!(err["message"], "a sibling import requires a file");
     assert!(!out.exists());
 
-    // Existing stock files are forbidden too, rather than read from the working directory.
     fs::write(dir.path().join("stock.step"), "not a solid").unwrap();
     let stock = r#"acl 1 part "Stock" { body = import("stock.step") }"#;
     let err = stdin_json(
@@ -1065,13 +1060,13 @@ fn nested_board_errors_identify_the_statement_and_its_importers() {
                 "role: power_in, voltage: 5 V",
             ),
             "electrical",
-            38,
+            36,
             3,
         ),
         (
             board.replace("size: [10, 4.5]", "size: [10, -4.5]"),
             "invalid_design",
-            26,
+            24,
             5,
         ),
     ] {

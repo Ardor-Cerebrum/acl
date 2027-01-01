@@ -1,4 +1,3 @@
-//! Standalone reader. No ACL parser or SpringRep code is linked into this process.
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 

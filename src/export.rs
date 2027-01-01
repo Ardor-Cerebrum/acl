@@ -1,4 +1,3 @@
-//! Inspect a checked design or select an output. Only 3D board exports need a solid.
 #[cfg(feature = "electronics")]
 use crate::electronics::Electronics;
 use crate::{Design, Diagnostic, ErrorCode, ModuleInfo, document::Module};

@@ -1,6 +1,3 @@
-//! Interference checks on placed shapes. Keep one meshed body per component
-//! during a check. An explicitly declared threaded fit can account for the
-//! annulus between a coaxial smooth shank and a modelled pilot bore.
 use super::{Brep, Diagnostic, Geometry, Plane, Result, Transform, mesh, sculpt};
 use springrep::{
     boolean,
@@ -25,8 +22,6 @@ impl ContactBody {
     }
 }
 
-/// Distance between the actual representations. The resolution guard
-/// prevents clients from treating a grid or chord as an exact surface.
 pub(in crate::mechanics::compiler) struct Gap {
     pub mm: f64,
     pub guard: f64,
@@ -48,7 +43,6 @@ impl Geometry {
             .fold(CHORD, f64::max)
     }
 
-    // Positive when separated on any axis. Negative for overlapping boxes.
     fn box_separation(&self, other: &Self) -> f64 {
         let (a, b) = (self.bounds(), other.bounds());
         [a.min - b.max, b.min - a.max]
@@ -57,8 +51,6 @@ impl Geometry {
             .fold(f64::NEG_INFINITY, f64::max)
     }
 
-    // Split groups before meshing. Treating a compound as one closed
-    // manifold could discard an overlapping shell or fill a cavity.
     fn facets(&self) -> Result<mesh::Mesh> {
         if !self.sampled() {
             return mesh::tessellate(self.brep(), &mesh::MeshOptions::new(CHORD, 0.08))
@@ -106,7 +98,6 @@ impl Geometry {
         }
         let (a, b) = (self.facets()?, other.facets()?);
         let guard = self.guard() + other.guard();
-        // Surface distance alone misses a component entirely inside a solid.
         let separation = self.box_separation(other);
         if separation <= 0.
             && let Some(volume) = sculpt::intersection_volume(&a, &b).map_err(unresolved)?
@@ -161,9 +152,6 @@ struct Sleeve {
 }
 const EPS: f64 = 1e-6;
 
-// Require a complete cylindrical wall bounded by two circular ends. An
-// interrupted bore, pocket, partial arc or arbitrary declared pair fails
-// closed. Derive limits from the final solid, including any later cuts.
 fn sleeve(body: &Brep, id: FaceId, inside: bool) -> Option<Sleeve> {
     let f = body.face(id);
     let Surface::Cylinder(c) = &f.surface else {
@@ -218,8 +206,6 @@ fn sleeve(body: &Brep, id: FaceId, inside: bool) -> Option<Sleeve> {
 }
 
 impl ContactBody {
-    /// This is solely a check on the idealised thread envelopes. Never
-    /// change either design or its exports. Recheck all residual material.
     pub fn thread_contact(&self, receiver: &Self) -> Result<bool> {
         let fastener = self.0.brep();
         let target = receiver.0.brep();
@@ -242,8 +228,6 @@ impl ContactBody {
                 if a.x.hypot(a.y) > EPS || end - start < EPS {
                     continue;
                 }
-                // Retain the core and anything larger than the shank,
-                // including a head, boss or shoulder at either end.
                 let axis = bore.base.translated(bore.base.z * (-EPS));
                 let major = primitive::cylinder(
                     &axis,

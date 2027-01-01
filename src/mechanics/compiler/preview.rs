@@ -1,4 +1,3 @@
-//! Offline, orthographic views of a checked design. Retain the scene only on request.
 use super::{
     Result,
     scene::{Assets, Mesh, Scene, Transform},
@@ -117,7 +116,6 @@ impl Preview {
         let path = Path::new("<stdin>");
         let located = |e: Diagnostic| e.in_file(path);
         let mut design = crate::compile_design(source, settings).map_err(located)?;
-        // Attach a display label after checking, never a path for imports to resolve.
         match &mut design {
             Design::Mechanics(model) => {
                 for warning in &mut model.details.diagnostics {
@@ -233,8 +231,6 @@ fn color(hex: &str) -> Option<Color> {
     Some([r, g, b])
 }
 
-/// The scale is in supersampled pixels/mm, since the raster is twice the
-/// dimensions of the encoded PNG.
 struct Projection {
     scale: f64,
     center: Point,
@@ -384,7 +380,6 @@ impl Raster {
         if det.abs() < 1e-10 {
             return;
         }
-        // The depth plane gives the same lighting for either winding.
         let dx = (u[2] * v[1] - u[1] * v[2]) / det;
         let dy = (u[0] * v[2] - u[2] * v[0]) / det;
         let light = (0.35 * dx + 0.75 * dy + 0.55) / (dx * dx + dy * dy + 1.).sqrt();
@@ -414,7 +409,6 @@ impl Raster {
         }
     }
 
-    // A slope changes depth evenly. Only a step or a sharp crease bends the profile.
     fn outline(&mut self) {
         const BEND_PX: f32 = 1.5;
         for y in 1..H - 1 {

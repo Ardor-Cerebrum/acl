@@ -1,5 +1,3 @@
-//! Offline ACL 1 operation discovery. Module capabilities are deliberately
-//! separate from language signatures: e.g. preview_png is not an ACL call.
 use crate::{Diagnostic, Domain, ModuleInfo};
 use serde::Serialize;
 
@@ -81,7 +79,6 @@ pub struct OperationSchema {
     pub operations: Vec<&'static OperationSignature>,
 }
 
-// Operation names are ASCII. Count a swapped neighbouring pair as one typo.
 fn edit_distance(input: &str, name: &str) -> usize {
     let mut previous: Vec<_> = (0..=name.len()).collect();
     let mut older = previous.clone();
@@ -123,7 +120,6 @@ impl ModuleInfo {
             let mut names: Vec<_> = all.iter().map(|s| s.operation).collect();
             names.sort_unstable();
             names.dedup();
-            // Rank before the shared limit on diagnostic choices.
             names.sort_by_cached_key(|name| edit_distance(query, name));
             return Err(
                 Diagnostic::new(format!("unknown operation '{query}' in {}", self.name))

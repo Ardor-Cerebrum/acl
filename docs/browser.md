@@ -48,13 +48,14 @@ and 20 more slider open, move and close cycles.
 Serve [client.js](../web/client.js), [worker.js](../web/worker.js) and the
 generated `ardor_cad.js` and `ardor_cad_bg.wasm` in one directory. Use
 `application/wasm` for the binary. Supply the source text yourself.
+In the example, `entry` is `main.asm` and `files` maps each filename to its
+source text.
 
 ```js
 import { connect } from "./client.js";
 
 const { send, terminate } = connect();
 try {
-  // The example server returns { entry: "main.asm", files: { "main.asm": "...", ... } }.
   const project = await (await fetch("./slider.json")).json();
   const { result: scene } = await send("open", project);
   const { result: delta } = await send("move", { values: { lift: 4.5 } });

@@ -33,8 +33,6 @@ fn blind_cut_can_begin_above_its_sketch() {
 
 #[test]
 fn partial_revolution_uses_the_sketch_normal() {
-    // A quarter-turn from positive sketch X about sketch Y occupies -Y
-    // in world coordinates when the sketch lies on XZ.
     let m = part(
         "sketch s on xz { p=rect(2 mm,4 mm,center:[5 mm,2 mm]) }
         rim=revolve(s,axis:y,angle:90 deg)

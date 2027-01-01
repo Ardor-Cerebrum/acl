@@ -18,7 +18,6 @@ fi
 mkdir -p "$(dirname "$bin")"
 if [ "${1:-}" = "--skill" ]; then
     mkdir -p "$(dirname "$skill")"
-    # Only roll back a directory this invocation created. mkdir also rejects symlinks.
     mkdir "$skill"
     trap 'rm -rf -- "$skill"' EXIT
     cp -R skills/ardor-acl/. "$skill/"

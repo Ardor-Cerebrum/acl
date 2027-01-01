@@ -59,7 +59,6 @@ fn electrical(board: &Board) -> Result<BTreeMap<&str, &str>> {
     Ok(assigned)
 }
 
-// A trace is a segment swept by a disc. A pad or drill is a zero-length trace.
 struct Stroke {
     from: Point,
     to: Point,
@@ -236,7 +235,6 @@ fn check_clearance(outline: &Outline, strokes: &[Stroke]) -> Result<()> {
             if matches!((a.layer,other.layer),(Some(x),Some(y)) if x!=y) {
                 continue;
             }
-            // A track can terminate on its own pad. Two pads still need a gap.
             if a.net.is_some() && a.net == other.net && (a.from != a.to || other.from != other.to) {
                 continue;
             }

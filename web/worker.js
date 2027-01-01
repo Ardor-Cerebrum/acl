@@ -1,6 +1,5 @@
 import init, { Assembly } from "./ardor_cad.js";
 
-// One worker owns one assembly. Never fetch a file named by a model.
 let session;
 
 function run({ op, entry, files, values, pose }) {
@@ -43,10 +42,9 @@ self.onmessage = async ({ data }) => {
     const result = run(data);
     self.postMessage({ id, result, memoryBytes: memory.buffer.byteLength });
   } catch (error) {
-    // Rust diagnostics retain file, line, column, choices and import chain.
     let detail = { code: "worker_error", message: String(error) };
     if (typeof error === "string") {
-      try { detail = JSON.parse(error); } catch { /* Non-ACL error. */ }
+      try { detail = JSON.parse(error); } catch {}
     }
     self.postMessage({ id, error: detail });
   }

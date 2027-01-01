@@ -325,7 +325,6 @@ fn write_output(path: &str, data: &[u8], force: bool) -> Result<(), Value> {
         .map_err(|e| error(format!("{path}: {e}")))?;
     if let Err(cause) = file.write_all(data).and_then(|()| file.sync_all()) {
         drop(file);
-        // create_new succeeded, so this output was created by this invocation.
         if let Err(cleanup) = std::fs::remove_file(path) {
             return Err(error(format!(
                 "{path}: {cause}. Could not remove incomplete output: {cleanup}"
@@ -355,13 +354,10 @@ fn replace_output(path: &Path, data: &[u8]) -> std::io::Result<()> {
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    // Stage in the destination directory so persistence uses a same-filesystem
-    // rename. A failed write, sync or rename drops the temporary file.
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
     staged.write_all(data)?;
     staged.as_file().sync_all()?;
     check_target(path)?;
-    // Persist replaces the directory entry, rather than following a symlink.
     staged.persist(path).map_err(|e| e.error)?;
     Ok(())
 }

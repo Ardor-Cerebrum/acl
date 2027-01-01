@@ -1,4 +1,3 @@
-//! Metric V profiles and their placement. Distances are in millimetres.
 use super::{
     Args, Brep, Details, Diagnostic, Part, Plane, Result, Vec2, axes,
     paths::{hand, helix, turns},
@@ -22,8 +21,6 @@ pub(super) struct Thread {
     pub end: f64,
 }
 
-// Fundamental deviations from the basic profile. At maximum material
-// 6H starts at the basic size, and 6g lowers the screw diameters.
 pub(super) fn tolerance(major: f64, pitch: f64, class: Option<&str>, inside: bool) -> Result<f64> {
     let Some(class) = class else { return Ok(0.) };
     if class != if inside { "6H" } else { "6g" } {
@@ -158,7 +155,6 @@ impl Part {
             return Err(Diagnostic::new("invalid thread runout or root"));
         }
         if allowance > 0. {
-            // Turn the blank down to the upper major limit before cutting flanks.
             let sleeve = primitive::cylinder(&axis, radius + 0.05 * pitch, length, id)?;
             let core = primitive::cylinder(&axis, crest, length, id)?;
             self.apply(id, boolean::difference(&sleeve, &core)?, true, None)?;
@@ -169,7 +165,6 @@ impl Part {
         let cutter = flanks(z, (outer, half_width), (inner, pitch / 12.));
         let mut tool = groove(id, &axis, &cutter, pitch, length, hand)?;
         if runout > 0. {
-            // A conical core progressively shallows the groove towards the shoulder.
             let extra = 0.06 * pitch;
             let begin = axis.translated(-axis.z * extra);
             let core = primitive::cone(
@@ -199,8 +194,6 @@ impl Part {
         Ok(())
     }
 
-    // A supplied radial depth describes a custom profile. Do not infer an
-    // ISO fit or tolerance class for it.
     fn custom_thread(
         &self,
         id: &str,
@@ -245,8 +238,6 @@ impl Part {
         };
         let cutter = flanks(0., outer, inner);
         let start = axis.translated(axis.z * (lo - pitch));
-        // Extend by one turn at both ends so a helix end face cannot
-        // truncate a flank. Trim the tool at any blind end.
         let hand = hand(a)?;
         let mut tool = groove(id, &start, &cutter, pitch, length + 2. * pitch, hand)?;
         if lo > body_lo + 1e-8 {
@@ -362,16 +353,12 @@ impl Metric {
         if depth - runout < p {
             return Err(Diagnostic::new("thread needs at least one pitch of depth"));
         }
-        // The 60° flanks cross the basic minor diameter at ±3P/8.
-        // Extend slightly into the bore to give the boolean a clean overlap.
         let (outer, inner) = (self.major / 2., self.minor() / 2. - 0.04 * p);
         let (a, b) = (p / 16., p * (3. / 8. + 0.04 / 3_f64.sqrt()));
         let cutter = flanks(-0.5 * p, (outer, a), (inner, b));
         if runout == 0. {
             return groove(id, axis, &cutter, p, depth, sign);
         }
-        // Taper the blind thread into the pilot. Extend the tool through
-        // both limits so no helical end cap truncates the full turns.
         let tool = groove(id, axis, &cutter, p, depth + p, sign)?;
         let minor = self.minor() / 2.;
         let extra = 0.05 * runout;
@@ -386,8 +373,6 @@ impl Metric {
     }
 }
 
-// A helical groove is periodic in axial distance. Resolve both phases
-// along the screw X ray, even if the tap was cut from the opposite face.
 impl Thread {
     fn groove_at(&self, direction: super::Vec3) -> f64 {
         let angle = direction.dot(self.axis.y).atan2(direction.dot(self.axis.x));
@@ -395,8 +380,6 @@ impl Thread {
         self.pitch * (initial + self.hand * angle / std::f64::consts::TAU)
     }
 
-    // A later pocket may have removed the nominal contact. Check both
-    // flanks on the final solid at four points along every engaged turn.
     fn verify_flanks(&self, body: &Brep, lo: f64, hi: f64) -> Result<()> {
         let distance = springrep::distance::Nearest::boundary(body)?;
         let pitch_radius = (self.major - self.allowance - 3. * 3f64.sqrt() * self.pitch / 8.) / 2.;

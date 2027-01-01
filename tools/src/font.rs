@@ -3,7 +3,6 @@ use anyhow::Context;
 use std::collections::BTreeMap;
 use ttf_parser::{Face, OutlineBuilder};
 
-// Keep the four steps per quadratic segment used by the committed outlines.
 #[derive(Default)]
 struct Pen {
     contours: Vec<Vec<[i32; 2]>>,
@@ -44,7 +43,6 @@ impl OutlineBuilder for Pen {
         if points.first() == points.last() {
             points.pop();
         }
-        // TrueType may contain isolated points with no printable outline.
         if points.len() < 2 {
             self.contours.pop();
         }

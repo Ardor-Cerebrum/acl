@@ -1,6 +1,3 @@
-//! Conservative subdivision of one coordinated path. For every interval
-//! compare the separation at its midpoint with an upper bound on relative
-//! movement. An inconclusive interval can never produce a successful check.
 use super::super::{Design, Geometry};
 use super::{
     Args, BTreeMap, Coordinate, Diagnostic, Expr, Frame, Mechanism, Result, Unit, coordinates,
@@ -30,8 +27,6 @@ impl Path<'_> {
             }
             coordinates(&self.mechanism.plan.joints, &args)
         };
-        // A follower is affine in its leader. Endpoint differences therefore
-        // bound its travel too, even if no independent driver names it.
         let start = at(0.)?;
         let end = at(1.)?;
         let parents: BTreeMap<_, _> = self
@@ -75,12 +70,11 @@ impl Path<'_> {
             let mut uncertain = None;
             for (i, (a, first, u)) in paths.iter().enumerate() {
                 for (b, second, v) in &paths[i + 1..] {
-                    // Rigid motion shared by both bodies cannot change their gap.
                     let common = u.iter().zip(v).take_while(|(x, y)| x.0 == y.0).count();
                     let reach: f64 = u[common..].iter().chain(&v[common..]).map(|p| p.1).sum();
                     if reach == 0. {
                         continue;
-                    } // static pairs were checked at the selected pose
+                    }
                     let gap = first.clearance(second).map_err(|err| {
                         let mut err = super::contact_error(err, "no_collisions", a, b);
                         if let Some(check) = err.check.as_deref_mut() {
@@ -116,8 +110,6 @@ impl Path<'_> {
     }
 }
 
-// Apply ancestor transforms first. Each joint sees the original distances
-// to its axis because the preceding transforms move pivot and body together.
 fn travel(body: &Geometry, axis: &Frame, from: &Coordinate, to: &Coordinate, span: f64) -> f64 {
     let distance = (to.travel - from.travel).abs() * span;
     let angle = (to.angle - from.angle).abs().to_radians() * span;

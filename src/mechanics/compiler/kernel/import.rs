@@ -1,4 +1,3 @@
-//! Imported stock stays within the same file and geometry limits as native parts.
 mod repair;
 
 use super::{Args, Diagnostic, Expr, Geometry, Part, Result, Transform, Vec3, mesh, vector};
@@ -26,7 +25,6 @@ fn vertices(data: &[u8]) -> Result<Vec<Vec3>> {
             .collect());
     }
     let s = std::str::from_utf8(data).map_err(|_| invalid())?.trim();
-    // Some exported projects store a binary STL as a single base64 string.
     if !s.starts_with("solid ") && !s.starts_with("solid\n") && !s.starts_with("solid\r") {
         let bytes = STANDARD.decode(s).map_err(|_| invalid())?;
         binary(&bytes).ok_or_else(invalid)?;
@@ -126,8 +124,6 @@ impl Part {
         }
         let cut = a.opt("import").is_some();
         if cut {
-            // A cutter's origin is given in its own coordinates. Bring that
-            // frame to the workpiece origin without changing the shared source.
             if let Some(origin) = a.opt("origin") {
                 let placement = match origin {
                     Expr::List(_) => Transform::translation(-vector(origin, false)?),

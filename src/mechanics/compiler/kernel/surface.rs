@@ -1,4 +1,3 @@
-//! Interpolate surface grids for height-field cuts and normal-offset skins.
 use super::{
     Args, Brep, Diagnostic, Expr, Part, Plane, Result, Vec2, Vec3, extremum, measure, vector,
 };
@@ -41,8 +40,6 @@ fn samples(grid: &Expr) -> Result<(Vec<Vec3>, usize, usize)> {
     Ok((points, nu, nv))
 }
 
-// Parameterize the whole family of sections together. Give boundary
-// curves twice the weight of an interior curve when spacing the knots.
 fn stations(points: &[Vec3], count: usize, stride: usize) -> Result<Vec<f64>> {
     let across = points.len() / count;
     let step = if stride == 1 { count } else { 1 };
@@ -94,7 +91,6 @@ fn interpolate(samples: &[Vec3], u: &[f64], v: &[f64]) -> Result<NurbsSurface> {
     )?)
 }
 
-// A ring of ruled strips is closed by a planar loop at each end.
 pub(super) fn sewn_tool(id: &str, strips: &Expr) -> Result<Brep> {
     let strips = strips.list()?;
     if !(3..=32).contains(&strips.len()) {
@@ -139,8 +135,6 @@ fn bisect(t: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-// The normal offset is generally not a spline. Validate between the
-// interpolation stations and refine the approximation before sewing.
 fn offset_skin(
     surface: &NurbsSurface,
     mut u: Vec<f64>,
@@ -172,8 +166,6 @@ fn offset_skin(
             for &b in &fine_v {
                 let (target, normal) = offset(a, b)?;
                 let (p, du, dv) = inner.d1(a, b);
-                // A double inversion preserves the normal but reverses both
-                // principal stretches. Test their sum as well as their product.
                 let (_, x, y) = surface.d1(a, b);
                 if du.cross(dv).dot(normal) <= 0. || (du.cross(y) + x.cross(dv)).dot(normal) <= 0. {
                     return Err(Diagnostic::new("skin offset folds at this thickness"));
@@ -236,8 +228,6 @@ pub(super) fn inward(a: &Args) -> Result<bool> {
     }
 }
 
-// The two grid directions orient the exposed face. Preserve this order
-// even when the part lies on an inclined plane or the grid is reversed.
 pub(super) fn skin(id: &str, a: &Args, cut: bool, warnings: &mut Vec<Warning>) -> Result<Brep> {
     let grid = if cut {
         a.validate_signature(&schema::CUT_SKIN)?;
@@ -328,8 +318,6 @@ impl Part {
                 ));
             }
         }
-        // On a uniform grid a quadratic has vanishing third differences.
-        // Test every row and column, including the samples we will discard.
         let quadratic = |start: usize, stride: usize, len: usize| {
             let at = |i| samples[start + i * stride];
             (0..len - 3).all(|i| (at(i + 3) - at(i) - (at(i + 2) - at(i + 1)) * 3.).norm() < 1e-10)
@@ -420,10 +408,6 @@ impl Part {
             .collect()
     }
 
-    /// For a prism capped by a sampled surface and rounded around its entire
-    /// rim, the inner shape is the inset profile capped by a parallel surface
-    /// with the rolling radius reduced by the wall. Rebuild in that order to
-    /// avoid trying to move the seam curves of the individual blend patches.
     pub(super) fn grid_cavity(&self, id: &str, open: FaceId, wall: f64) -> Result<Option<Brep>> {
         let Some(radius) = self.rounded_grid else {
             return Ok(None);
@@ -468,7 +452,6 @@ impl Part {
         let mut samples = Vec::with_capacity(N * N);
         for i in 0..N {
             for j in 0..N {
-                // Leave one wall of margin for the normal's lateral shift.
                 let at = |k: usize, d: Vec3| {
                     let m = wall / d.norm();
                     m + (1. - 2. * m) * k as f64 / (N - 1) as f64

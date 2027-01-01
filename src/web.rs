@@ -1,4 +1,3 @@
-//! Browser bindings for the same checked session used by native clients.
 use crate::{Diagnostic, Overrides, mechanics::AssemblySession};
 use serde::{Serialize, de::DeserializeOwned};
 use std::io::{self, BufWriter, Write};
@@ -18,7 +17,6 @@ impl Assembly {
 
     pub fn scene(&self) -> Result<Vec<JsValue>, JsValue> {
         let frame = self.frame(self.0.scene().map_err(error)?);
-        // A single JSON allocation can exceed the remaining wasm32 address space.
         let mut chunks = Chunks(Vec::new());
         let mut out = BufWriter::with_capacity(256 * 1024, &mut chunks);
         serde_json::to_writer(&mut out, &frame).map_err(|e| error(Diagnostic::new(e)))?;

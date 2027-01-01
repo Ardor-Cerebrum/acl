@@ -1,4 +1,3 @@
-//! Compile the coordinate-dependent part of a cut once, before visiting the lattice.
 use super::{Diagnostic, Expr, Result, Vec3};
 use crate::language::eval::{self, Scope};
 
@@ -93,8 +92,6 @@ impl Scalar {
     }
 }
 
-/// Only unconditional cuts with a constant depth bound constrain the
-/// whole shell. Local masks may leave different thicknesses at each point.
 pub(super) fn shell_thickness(cuts: &[Vec<Mask>]) -> Result<Option<f64>> {
     let (mut outer, mut inner) = (0.0_f64, f64::INFINITY);
     for layer in cuts {
@@ -137,7 +134,6 @@ impl Mask {
         if self.depth {
             return Ok(v);
         }
-        // A dimensionless inequality needs a local scale in mm near its zero set.
         let epsilon = 0.01;
         let change = |axis: Vec3| self.expr.value(p + axis * epsilon, inside).map(|u| u - v);
         let normal = Vec3::new(change(Vec3::X)?, change(Vec3::Y)?, change(Vec3::Z)?);

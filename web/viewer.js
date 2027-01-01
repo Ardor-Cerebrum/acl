@@ -1,6 +1,5 @@
 import { connect } from "./client.js";
 
-// Keep the two local meshes on the GPU. A pose only replaces world matrices.
 function renderer(canvas, assets, transforms) {
   const gl = canvas.getContext("webgl2", { antialias: true });
   if (!gl) throw new Error("This viewer needs WebGL 2");

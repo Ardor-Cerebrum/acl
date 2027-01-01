@@ -1,5 +1,3 @@
-//! Resolve edits against the current solid. A witness picks a surviving face,
-//! so geometry removed by an earlier operation cannot be selected again.
 use super::{Args, Brep, Diagnostic, Expr, Part, Result, Vec3, vector};
 use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
@@ -251,8 +249,6 @@ impl Part {
         let inward = super::surface::inward(a)?;
         if let Some(exceptions) = a.opt("except") {
             let sign = if inward { -1. } else { 1. };
-            // A removed face stays on its original plane as a cap on the cutter.
-            // The other surfaces retreat by the local wall thickness.
             let mut offsets = std::collections::HashMap::new();
             for entry in exceptions.list()? {
                 let [target, thickness] = entry.list()? else {

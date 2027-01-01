@@ -124,8 +124,6 @@ fn schema_examples_compose_checked_mechanical_models() {
         .inspect()
         .report();
     assert_eq!(report["holes"], 2);
-    // The metadata is executable documentation: use the actual examples from
-    // the published schema, and compare unknown-argument choices against it.
     let invalid = design.replace("align: center", "color: blue");
     let error = ardor_cad::compile_design(&invalid, &Default::default()).unwrap_err();
     let metadata = schema("mechanics", Some("text"));

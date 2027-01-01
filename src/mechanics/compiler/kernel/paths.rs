@@ -1,5 +1,3 @@
-//! Paths are computed from evaluated dimensions. They can be parameterized
-//! just like the rest of the feature tree.
 use super::{Args, Brep, Diagnostic, Expr, Part, Plane, Result, Sketch, Vec2, Vec3, vector};
 use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
@@ -54,8 +52,6 @@ impl Part {
         )?)
     }
 }
-// Free tube ends have zero second derivative. Chord length sets the
-// parameter scale, so adding a long span need not tilt a distant port.
 fn tube_path(points: &[Vec3]) -> Result<BSpline> {
     if !(2..=5120).contains(&points.len()) {
         return Err(Diagnostic::new("expected 2 to 5120 spline points"));
@@ -75,7 +71,6 @@ fn tube_path(points: &[Vec3]) -> Result<BSpline> {
     let span = |i: usize| knots[i + 4] - knots[i + 3];
     let slope = |i: usize| (points[i + 1] - points[i]) / span(i);
 
-    // Tridiagonal solve for the natural cubic's second derivatives.
     let mut upper = vec![0.; points.len()];
     let mut second = vec![Vec3::ZERO; points.len()];
     for i in 1..last {
@@ -88,8 +83,6 @@ fn tube_path(points: &[Vec3]) -> Result<BSpline> {
         second[i] = second[i] - second[i + 1] * upper[i];
     }
 
-    // Each interior B-spline control point is the cubic blossom at
-    // three consecutive knots. A clamped end repeats the end knot.
     let mut control = vec![points[0]];
     for i in 0..last {
         let a = if i == 0 { 0. } else { span(i - 1) };

@@ -1,6 +1,4 @@
 acl 1 module electronics board "XIAO ESP32C3 sensor carrier" {
-  // Fit prototype. The module supplies USB-C and the regulator.
-  // Check actual headers, USB stack height, antenna keep-out and pull-ups before manufacture.
   param shift = 0 mm in -4..4 mm
   param thickness = 1.6 mm in 1.2..2 mm
   outline = rect(50 mm, 36 mm, thickness: thickness, clearance: 0.2 mm, min_track: 0.2 mm)

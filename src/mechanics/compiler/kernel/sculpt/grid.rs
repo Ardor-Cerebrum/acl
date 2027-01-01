@@ -1,4 +1,3 @@
-//! A bounded Cartesian lattice and a conforming tetrahedral isosurface.
 use super::{Aabb, Diagnostic, Result, Vec3, mask::Mask, shape::Source};
 use std::collections::HashMap;
 
@@ -15,8 +14,6 @@ impl Lattice {
             return Err(Diagnostic::new("expected positive sculpt detail"));
         }
         let extent = (bounds.max - bounds.min).to_array();
-        // The legacy field grid budgets both cells and the longest axis.
-        // The origin and the effective pitch affect where thin masks meet.
         let step = detail
             .max((extent.iter().product::<f64>() / 950_000.).cbrt())
             .max(extent.into_iter().fold(0., f64::max) / 320.);
@@ -116,8 +113,6 @@ impl Grid {
                     if cube.iter().all(|&n| (surface.values[n] > 0.) == side) {
                         continue;
                     }
-                    // Every cell uses the same body diagonal, so neighbouring
-                    // tetrahedra agree on both the face split and its vertices.
                     for pair in [1, 3, 2, 6, 4, 5, 1].windows(2) {
                         surface.tetra([index, cube[pair[0]], cube[pair[1]], cube[7]])?;
                     }
@@ -163,15 +158,12 @@ struct Contour<'a> {
 
 impl Contour<'_> {
     fn crossing(&mut self, a: usize, b: usize) -> Result<usize> {
-        // The first endpoint is always inside. Adjacent tetrahedra share one root.
         if let Some(&index) = self.vertices.get(&(a, b)) {
             return Ok(index);
         }
         let (p, q) = (self.grid.point(a), self.grid.point(b));
         let mut t = self.values[a] / (self.values[a] - self.values[b]);
         if !self.masks.is_empty() {
-            // Minima of the field and the cut constraints have corners. Locate
-            // the zero on the original field without adding cells or triangles.
             let (mut lo, mut hi) = (0., 1.);
             let (mut positive, mut negative) = (self.values[a], self.values[b]);
             for step in 0..12 {
@@ -187,8 +179,6 @@ impl Contour<'_> {
                     hi = t;
                     negative = value;
                 }
-                // Linear interpolation converges quickly on smooth segments.
-                // Fall back to bisection if a corner stalls the estimate.
                 t = if step < 3 {
                     lo + (hi - lo) * positive / (positive - negative)
                 } else {
@@ -196,7 +186,6 @@ impl Contour<'_> {
                 };
             }
         }
-        // Keep ties off the corner to avoid welding surfaces in binary STL.
         let index = self.points.len();
         self.points.push(p.lerp(q, t.clamp(0.001, 0.999)));
         self.vertices.insert((a, b), index);

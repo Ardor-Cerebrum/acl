@@ -1,4 +1,3 @@
-//! ACL lettering. Regenerate the ASCII outlines with `cargo xtask font`.
 //! Font copyright and redistribution terms in docs/notices/dejavu.txt.
 use super::{Args, Diagnostic, Result, Vec2, point};
 use crate::schema::mechanics as schema;
@@ -46,7 +45,6 @@ pub(super) fn text(a: &Args) -> Result<Region> {
                 .map(|[u, v]| Vec2::new(x + u * scale, at.y + v * scale))
                 .collect::<Vec<_>>();
             let mut contour = Region::polygon(&points);
-            // TrueType exteriors wind clockwise, counters anticlockwise.
             let area = points
                 .iter()
                 .zip(points.iter().cycle().skip(1))

@@ -82,7 +82,7 @@ fn wiring_and_rules_fail_at_the_broken_statement() {
     }
     let loose = invalid(&PCB.replacen("role: nc", "role: input", 1));
     assert_eq!(loose.code, ardor_cad::ErrorCode::Electrical);
-    assert_eq!(loose.line, 12);
+    assert_eq!(loose.line, 10);
     assert!(loose.message.contains("unconnected pin U1.D0"));
     let err = invalid(&PCB.replace("U1.SDA, [", "U1.SAD, ["));
     assert!(err.choices.contains(&"U1.SDA".to_owned()));
@@ -205,7 +205,6 @@ fn enclosure_uses_the_board_port_and_exported_dimensions() {
             serde_json::to_value(live).unwrap(),
             board.inspect().report()["board"]
         );
-        // The square gauge corner is 0.3 mm from both coordinates of the R0.8 arc centre.
         let expected = 0.8 - 0.3 * std::f64::consts::SQRT_2;
         let gap = fit.details.checks[0]["measured"].as_f64().unwrap();
         assert!((gap - expected).abs() < 1e-6);

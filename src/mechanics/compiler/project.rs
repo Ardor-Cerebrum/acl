@@ -1,5 +1,3 @@
-//! Only referenced sibling files are read. Resolving a project does not
-//! create, modify or execute files. Each child retains its own dialect.
 use super::{Design, Diagnostic, Expr, Parameter, Result, Unit, eval::Scope, syntax};
 use crate::{SourceHeader, document};
 use std::{
@@ -38,8 +36,6 @@ impl Dependency {
     }
 }
 
-// Keep units on incoming arguments. Only after validation can an explicit
-// argument and an omitted default share a definition by parameter value.
 #[derive(Eq, PartialEq, Ord, PartialOrd)]
 enum Binding {
     Arguments {
@@ -164,7 +160,6 @@ impl Project {
             },
         ))
     }
-    // Files stay frozen until reopen. Only live definitions can be reused.
     pub fn next(&self) -> Self {
         Self {
             files: self.files.clone(),
@@ -298,8 +293,6 @@ impl Project {
         if self.builds > 512 {
             return Err(Diagnostic::new("too many component evaluations"));
         }
-        // Board overrides apply before the fit envelope is generated. Its
-        // coordinates are ordinary mechanical dimensions for the parent.
         #[cfg(feature = "electronics")]
         let empty = Scope::new();
         #[cfg(feature = "electronics")]
@@ -333,7 +326,6 @@ impl Project {
             .map_err(here)?;
         #[cfg(feature = "electronics")]
         let child = if board.is_some() {
-            // The generated envelope has no parameters or feature lines of its own in the board file.
             Design {
                 board,
                 features: BTreeMap::new(),
@@ -354,7 +346,6 @@ impl Project {
         if params.is_empty() {
             return Rc::new(child);
         }
-        // The frozen file fixes parameter order, kinds and default expressions.
         let key = Binding::Parameters {
             file: name.into(),
             values: params.iter().map(|p| p.value.to_bits()).collect(),

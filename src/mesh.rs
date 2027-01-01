@@ -42,11 +42,6 @@ pub(crate) fn write_mesh(vertices: &[Vertex], faces: &[[usize; 3]]) -> Result<Ve
     Ok(bytes)
 }
 
-/// STL stores coordinates in binary32. A tiny edge of a curved patch can
-/// become a point in that representation. Contract only an existing edge
-/// with exactly equal endpoints. The link test prevents merging distinct
-/// shells, pinches and the disappearance of a tetrahedron. No other
-/// positions move. Recheck every triangle and oriented edge on output.
 pub(crate) fn write_quantized(
     vertices: &[Vertex],
     faces: &mut Vec<[usize; 3]>,
@@ -68,8 +63,6 @@ pub(crate) fn write_quantized(
         if a == b {
             return Err(DEGENERATE.into());
         }
-        // A cluster may collapse onto one binary32 vertex. Resolve both
-        // endpoints before applying the link test to the remaining mesh.
         while let Some(&v) = merged.get(&a) {
             a = v;
         }
@@ -120,8 +113,6 @@ pub(crate) fn write_quantized(
 }
 
 fn split_collinear(vertices: &[Vertex], faces: &mut [[usize; 3]]) -> Result<(), String> {
-    // Three distinct vertices can round onto one line. Split the face
-    // across the long edge at the middle vertex, preserving its exact area.
     let mut splits = 0;
     for i in 0..faces.len() {
         let [p, q, r] = faces[i].map(|v| vertices[v]);
@@ -180,13 +171,11 @@ mod quantization {
         ];
         let bytes = write_quantized(&p, &mut split).unwrap();
         assert_eq!(bytes.len(), 84 + 4 * 50);
-        // Identical coordinates on an independent body stay independent.
         let mut q = p.to_vec();
         q.extend(p);
         let mut both = split.clone();
         both.extend(split.iter().map(|f| f.map(|i| i + p.len())));
         assert_eq!(write_quantized(&q, &mut both).unwrap().len(), 84 + 8 * 50);
-        // A second collapse can remove an edge still waiting in the queue.
         let mut cluster = p.to_vec();
         cluster.push(p[0]);
         let mut patch = vec![
@@ -201,7 +190,6 @@ mod quantization {
         ];
         let bytes = write_quantized(&cluster, &mut patch).unwrap();
         assert_eq!(bytes.len(), 84 + 4 * 50);
-        // The offset is lost only when the fifth point becomes binary32.
         let mut rounded = p.map(|[x, y, z]| [x, y + 1., z]);
         rounded[4] = [0.5, 1. + 1e-8, 0.];
         let rounded = rounded.map(|pt| pt.map(|x| x as f32 as f64));
@@ -216,7 +204,6 @@ mod quantization {
         assert_eq!(write_mesh(&rounded, &sliver).unwrap_err(), DEGENERATE);
         let bytes = write_quantized(&rounded, &mut sliver).unwrap();
         assert_eq!(bytes.len(), 84 + 6 * 50);
-        // A collapsed tetrahedron has no representable interior.
         let mut flat = p;
         flat[1] = flat[0];
         assert!(write_quantized(&flat, &mut split).is_err());

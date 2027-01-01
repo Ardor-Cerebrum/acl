@@ -79,7 +79,6 @@ fn lengths_and_ranges_use_millimetres() {
     assert_eq!(changed.solid.size_mm(), [15., 15., 2.]);
     let expr = PAD.replace("24 mm", "(1 inch + 2 * 1 cm) / 2");
     near(model(&expr).solid.size_mm()[0], 22.7);
-    // An explicit sketch centre takes the general feature path.
     for source in [
         PAD.to_owned(),
         PAD.replace("sketch plan", "color \"#456782\" sketch plan"),
@@ -205,8 +204,6 @@ fn step_preserves_analytic_surfaces_and_encodes_user_text() {
     assert!(step.ends_with("END-ISO-10303-21;\n"));
 }
 
-// Integrate the signed tetrahedra of the actual binary export, independent
-// of the analytic volume implementation.
 fn stl_volume(bytes: &[u8]) -> f64 {
     let count = u32::from_le_bytes(bytes[80..84].try_into().unwrap()) as usize;
     assert_eq!(bytes.len(), 84 + 50 * count);
