@@ -477,17 +477,35 @@ struct Interferences {
     pairs: Vec<String>,
     engagements: Vec<serde_json::Value>,
 }
+fn contact_error(err: Diagnostic, kind: &str, left: &str, right: &str) -> Diagnostic {
+    if err.code != crate::ErrorCode::UnavailableCapability {
+        return err;
+    }
+    err.with_check(json!({
+        "kind":kind, "status":"unsupported", "representation":"sampled",
+        "pairs":[format!("({left}, {right})")]
+    }))
+}
+
 fn collisions(placed: &BTreeMap<String, Geometry>, threads: &Threads) -> Result<Interferences> {
     let mut result = Interferences::default();
     let bodies = placed
         .iter()
-        .map(|(id, g)| Ok((id.as_str(), g.contact_body()?)))
+        .map(|(id, g)| Ok((id.as_str(), g, g.contact_body()?)))
         .collect::<Result<Vec<_>>>()?;
     let owns = |key: &str, name: &str| {
         key == name || name.split_once('[').is_some_and(|(base, _)| base == key)
     };
-    for (i, (name, g)) in bodies.iter().enumerate() {
-        'pair: for (other, h) in &bodies[i + 1..] {
+    for (i, (name, a, g)) in bodies.iter().enumerate() {
+        'pair: for (other, b, h) in &bodies[i + 1..] {
+            let (Some(g), Some(h)) = (g, h) else {
+                if a.sampled_overlap(b)
+                    .map_err(|err| contact_error(err, "no_collisions", name, other))?
+                {
+                    result.pairs.push(format!("({name}, {other})"));
+                }
+                continue;
+            };
             let shared = g.shared(h)?;
             if shared == 0. {
                 continue;
@@ -848,11 +866,29 @@ impl Mechanism {
                             .get(id)
                             .ok_or_else(|| Diagnostic::new(format!("unknown component '{id}'")))
                     };
-                    let gap = get(left)?.clearance(get(right)?)?;
+                    let contact = get(left)?
+                        .clearance(get(right)?)
+                        .map_err(|err| contact_error(err, "clearance", left, right))?;
+                    let gap = contact.mm;
                     let detail =
                         format!("clearance({left}, {right}) is {gap:.4} mm (>= {limit} mm)");
                     let mut result = json!({"kind":"clearance","name":format!("clearance({left}, {right}) >= {limit} mm"),
                         "measured":gap,"limit":limit,"unit":"mm","detail":detail});
+                    if contact.guard > 0. {
+                        result["representation"] = "sampled".into();
+                        result["resolution_guard_mm"] = contact.guard.into();
+                        if !contact.shared && (gap - limit).abs() <= contact.guard {
+                            let msg = format!(
+                                "clearance({left}, {right}) of {gap:.6} mm is within {:.6} mm of the {limit} mm limit",
+                                contact.guard
+                            );
+                            result["status"] = "unsupported".into();
+                            result["detail"] = msg.clone().into();
+                            return Err(Diagnostic::new(msg)
+                                .code(crate::ErrorCode::UnavailableCapability)
+                                .with_check(result));
+                        }
+                    }
                     if gap + 1e-8 < limit {
                         result["status"] = "failed".into();
                         return Err(Diagnostic::new(detail).with_check(result));
@@ -984,8 +1020,19 @@ impl Mechanism {
                     Err(unsupported())
                 }
             };
-            let result =
-                check().map_err(|err| super::check_error(e, err).at_statement(*line, *column))?;
+            let mut outcome =
+                check().map_err(|err| super::check_error(e, err).at_statement(*line, *column));
+            let evidence = match &mut outcome {
+                Ok(result) => Some(result),
+                Err(err) => err.check.as_deref_mut(),
+            };
+            if let Some(result) = evidence
+                && result["kind"] == "no_collisions"
+                && placed.values().any(Geometry::sampled)
+            {
+                result["representation"] = "sampled".into();
+            }
+            let result = outcome?;
             super::record_check(details, result, plan.source.as_deref(), *line, *column);
             for w in &mut details.diagnostics[start..] {
                 w.locate(plan.source.as_deref(), *line, *column);

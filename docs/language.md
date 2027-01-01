@@ -99,7 +99,9 @@ acl 1 part "Grip" {
 - `cut(where: [...])` removes points meeting every inequality. It accepts `x`, `y`, `z`, `inside`, parameters, arithmetic, `min` and `max`. Positive `inside` approximates depth in the original field. Successive cuts share that field, including after an untransformed part import. Apply them before plane trims, extrusions and drilling. These operations convert the field to triangles.
 - `detail` requests a grid spacing in mm (default 1). The grid targets at most 950,000 cells and 320 intervals along its longest axis before padding. Check the actual spacing in diagnostics. Changing the cut spacing only resamples the original field. Small features can disappear. On sampled stock, `round(profile, radius)` uses polygon offsets. A rectangle's `turn` rotates around its centre.
 
-Inspect with `acl info grip.acl --json` and preview with `acl build grip.acl -o grip.stl`. A `sampled_surface` diagnostic blocks strict mode. STEP export and solid collision or clearance checks fail if they need a sampled body. Compare sections and feature positions before relying on mesh dimensions or volume.
+Inspect with `acl info grip.acl --json` and preview with `acl build grip.acl -o grip.stl`. A `sampled_surface` diagnostic blocks strict mode. The binary STL header identifies sampled output. STEP export remains unavailable.
+
+`clearance` and `no_collisions` test the placed mesh, including mirrored copies and motion. A measured clearance reports `representation: "sampled"` and `resolution_guard_mm`. If the gap or the margin to the limit is too small to resolve, the check returns `unsupported`. Review sections and thin features before relying on a result. See [mesh checks and measurements](sampled-checks.md).
 
 ### Sheet development
 
