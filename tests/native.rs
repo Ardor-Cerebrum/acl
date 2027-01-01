@@ -226,7 +226,6 @@ fn reversed_joint_declaration_order_does_not_change_the_pose() {
         json!([second, first, second])
     );
 
-    // second depends on this cycle, but only first, third and fourth form it.
     let nested = src.replace("copies:2", "copies:4").replace(
         "limit:-90..90 deg)",
         "follows:third)

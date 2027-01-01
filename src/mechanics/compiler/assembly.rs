@@ -344,8 +344,6 @@ impl Joint {
     }
 }
 
-// Only trace dependencies when a full pass has stalled. Every unresolved joint
-// then follows another unresolved joint or names a leader that does not exist.
 fn follower_error<'a>(plan: &'a Plan, mut joint: &'a Joint) -> Diagnostic {
     let by_name: BTreeMap<_, _> = plan.joints.iter().map(|j| (j.name.as_str(), j)).collect();
     let mut seen = BTreeMap::new();
@@ -354,7 +352,6 @@ fn follower_error<'a>(plan: &'a Plan, mut joint: &'a Joint) -> Diagnostic {
         let index = path.len();
         path.push(joint);
         if let Some(start) = seen.insert(&joint.name, index) {
-            // The prefix depends on the cycle but does not participate in it.
             break &path[start..];
         }
         let leader = match joint.args.get("follows").and_then(Expr::name) {
