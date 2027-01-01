@@ -27,7 +27,7 @@ Use the CLI directly. Prefer a trusted `acl` on PATH or `$HOME/.local/bin/acl`. 
 
 ## Example using the bundled XIAO project
 
-Run from the bundle or source root with the trusted compiler on PATH. Choose fresh outputs.
+Run from the bundle or source root with the trusted compiler on PATH. Choose fresh outputs by default. Use `--force` with `build` or `preview` only for a generated output you own; failed validation leaves the previous file untouched.
 
 ```sh
 acl info examples/xiao/carrier.acl --json

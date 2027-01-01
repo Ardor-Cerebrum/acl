@@ -131,10 +131,15 @@ fn describe(name: &str) -> Option<Command> {
             } else {
                 "OUTPUT"
             }),
-            "Required fresh output path; existing files are never replaced.",
+            "Required output path. By default the file must be new.",
         );
         output.required = true;
         options.push(output);
+        options.push(Flag::new(
+            &["--force"],
+            None,
+            "Replace a regular output file only after validation and encoding succeed.",
+        ));
     }
     if name == "preview" {
         let mut view = Flag::new(&["--view"], Some("NAME"), "Named orthographic camera.");

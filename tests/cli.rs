@@ -287,6 +287,192 @@ fn builds_do_not_clobber_existing_files_or_write_invalid_parts() {
 
 #[cfg(feature = "brep")]
 #[test]
+fn force_replaces_only_successful_exports_and_previews() {
+    let dir = tempfile::tempdir().unwrap();
+    for (command, extension) in [("build", "stl"), ("build", "step"), ("preview", "png")] {
+        let path = dir.path().join(format!("jig.{extension}"));
+        let export = |value: &str, force: bool| {
+            let mut call = acl();
+            call.args([
+                command,
+                "examples/jig.acl",
+                "--set",
+                value,
+                "--strict",
+                "-o",
+            ])
+            .arg(&path);
+            if force {
+                call.arg("--force");
+            }
+            json(&mut call)
+        };
+
+        // Explicit replacement is also allowed when there is no output yet.
+        let first = export("pitch=30", true).unwrap();
+        assert_eq!(first["size_mm"][0], 44.0);
+        let original = fs::read(&path).unwrap();
+        assert!(!original.is_empty());
+        assert_eq!(
+            export("pitch=24", false).unwrap_err()["code"],
+            "command_failed"
+        );
+        assert_eq!(fs::read(&path).unwrap(), original);
+
+        let second = export("pitch=24", true).unwrap();
+        assert_eq!(second["size_mm"][0], 38.0);
+        let replaced = fs::read(&path).unwrap();
+        assert_ne!(replaced, original);
+        assert_eq!(
+            export("pitch=0", true).unwrap_err()["code"],
+            "invalid_parameter"
+        );
+        assert_eq!(fs::read(&path).unwrap(), replaced);
+
+        let strict_err = json(
+            acl()
+                .args([command, "examples/pinion.acl", "--strict", "--force", "-o"])
+                .arg(&path),
+        )
+        .unwrap_err();
+        assert_eq!(strict_err["code"], "strict_warnings");
+        assert_eq!(fs::read(&path).unwrap(), replaced);
+
+        // Invalid source must leave the previous successful output untouched.
+        let invalid = dir.path().join("invalid.acl");
+        fs::write(&invalid, "not a design").unwrap();
+        assert!(
+            json(
+                acl()
+                    .arg(command)
+                    .arg(&invalid)
+                    .args(["--strict", "--force", "-o"])
+                    .arg(&path)
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(&path).unwrap(), replaced);
+        fs::remove_file(invalid).unwrap();
+    }
+    // No temporary outputs or partial files have leaked.
+    assert_eq!(dir.path().read_dir().unwrap().count(), 3);
+}
+
+#[cfg(feature = "brep")]
+#[test]
+fn force_accepts_relative_output_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/jig.acl");
+    let out = dir.path().join("jig.stl");
+    fs::write(&out, b"previous output").unwrap();
+    let report = json(
+        acl()
+            .current_dir(dir.path())
+            .arg("build")
+            .arg(input)
+            .args(["--set", "pitch=24", "--strict", "--force", "-o", "jig.stl"]),
+    )
+    .unwrap();
+    assert_eq!(report["size_mm"][0], 38.0);
+    assert!(fs::read(out).unwrap().len() > 84);
+}
+
+#[cfg(feature = "brep")]
+#[test]
+fn force_refuses_non_regular_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    for (command, extension) in [("build", "stl"), ("preview", "png")] {
+        let folder = dir.path().join(format!("folder.{extension}"));
+        fs::create_dir(&folder).unwrap();
+        let err = json(
+            acl()
+                .args([command, "examples/jig.acl", "--force", "-o"])
+                .arg(&folder),
+        )
+        .unwrap_err();
+        assert_eq!(err["code"], "command_failed");
+        assert!(err["message"].as_str().unwrap().contains("non-regular"));
+        assert!(folder.is_dir());
+
+        #[cfg(unix)]
+        {
+            let target = dir.path().join(format!("target.{extension}"));
+            let link = dir.path().join(format!("link.{extension}"));
+            fs::write(&target, b"unrelated contents").unwrap();
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            let err = json(
+                acl()
+                    .args([command, "examples/jig.acl", "--force", "-o"])
+                    .arg(&link),
+            )
+            .unwrap_err();
+            assert_eq!(err["code"], "command_failed");
+            assert!(err["message"].as_str().unwrap().contains("symbolic links"));
+            assert_eq!(fs::read(&target).unwrap(), b"unrelated contents");
+            assert_eq!(fs::read_link(&link).unwrap(), target);
+
+            fs::remove_file(&target).unwrap();
+            let err = json(
+                acl()
+                    .args([command, "examples/jig.acl", "--force", "-o"])
+                    .arg(&link),
+            )
+            .unwrap_err();
+            assert_eq!(err["code"], "command_failed");
+            assert!(!target.exists());
+            assert!(link.is_symlink());
+        }
+    }
+}
+
+#[cfg(feature = "electronics")]
+#[test]
+fn force_replaces_board_outputs() {
+    let dir = tempfile::tempdir().unwrap();
+    for extension in ["kicad_pcb", "json"] {
+        let path = dir.path().join(format!("board.{extension}"));
+        let build = |shift: &str, force: bool| {
+            let mut call = acl();
+            call.args([
+                "build",
+                "examples/xiao/carrier.acl",
+                "--set",
+                shift,
+                "--strict",
+                "-o",
+            ])
+            .arg(&path);
+            if force {
+                call.arg("--force");
+            }
+            json(&mut call)
+        };
+        build("shift=0", false).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        assert_eq!(
+            build("shift=4", false).unwrap_err()["code"],
+            "command_failed"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        build("shift=4", true).unwrap();
+        let replacement = std::fs::read(&path).unwrap();
+        assert_ne!(replacement, original);
+        assert!(build("shift=100", true).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), replacement);
+    }
+    assert_eq!(dir.path().read_dir().unwrap().count(), 2);
+}
+
+#[test]
+fn force_requires_an_output_command_and_path() {
+    for command in ["check", "info", "build", "preview"] {
+        let err = json(acl().args([command, "examples/jig.acl", "--force"])).unwrap_err();
+        assert_eq!(err["code"], "command_failed");
+    }
+}
+
+#[cfg(feature = "brep")]
+#[test]
 fn stl_precision_failure_keeps_the_model_inspectable() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("plate.acl");
@@ -317,6 +503,17 @@ fn stl_precision_failure_keeps_the_model_inspectable() {
         message.contains("near [13.000, 0.000, 2.000] mm"),
         "{message}"
     );
+    fs::write(&out, b"previous export").unwrap();
+    let err = json(
+        acl()
+            .arg("build")
+            .arg(&input)
+            .args(["--force", "-o"])
+            .arg(&out),
+    )
+    .unwrap_err();
+    assert_eq!(err["code"], "export_failed");
+    assert_eq!(fs::read(&out).unwrap(), b"previous export");
 }
 
 #[cfg(feature = "brep")]

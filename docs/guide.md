@@ -59,7 +59,9 @@ The corrected gap measures 1 mm. The declared collision check passes at this pos
 
 ## Preview a pose
 
-`acl preview FILE -o view.png` uses a CPU renderer. It accepts `--view`, `--mm-per-pixel`, `--center-mm`, `--set`, `--pose`, `--strict` and `--json`. It requires an unused PNG path. No browser, display server or STEP file is required.
+`acl preview FILE -o view.png` uses a CPU renderer. It accepts `--view`, `--mm-per-pixel`, `--center-mm`, `--set`, `--pose`, `--strict`, `--force` and `--json`. It requires a PNG output path. No browser, display server or STEP file is required.
+
+Both `acl build` and `acl preview` refuse an existing output by default. For an output you own, pass `--force` with `-o PATH` to replace an existing regular file only after validation and encoding succeed. The CLI stages a private temporary file in the output directory and renames it atomically where supported. The replacement is a new file, so old ownership, permissions and other metadata are not preserved. It refuses symbolic links, directories and other non-regular targets. A failed validation, encoding or staged write leaves the old output untouched.
 
 For a self-contained mechanical part or board, use `-` in place of FILE:
 
