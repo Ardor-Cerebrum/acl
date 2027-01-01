@@ -635,6 +635,23 @@ fn successive_field_cuts_measure_depth_from_the_imported_surface() {
         model.step().unwrap_err().code,
         ardor_cad::ErrorCode::ExportFailed
     );
+    // A coarse cell diagonal used to punch three tunnels through this rim
+    // despite every mesh edge having a partner. A closed dome has V - F/2 = 2.
+    let dome = skin.replace("0.25)", "1.5)\n        rim = cut(where: [z < 0.37])");
+    fs::write(&file, &dome).unwrap();
+    let cap = compile_file(&file, &Overrides::new(), None).unwrap();
+    let bytes = cap.stl().unwrap();
+    let faces = bytes[84..].chunks_exact(50);
+    let vertices: std::collections::HashSet<_> = faces
+        .clone()
+        .flat_map(|t| t[12..48].chunks_exact(12))
+        .collect();
+    assert_eq!(vertices.len(), faces.len() / 2 + 2);
+
+    fs::write(&file, dome.replace("1 + wall", "1.03")).unwrap();
+    let unresolved = compile_file(&file, &Overrides::new(), None).unwrap_err();
+    assert_eq!(unresolved.code, ardor_cad::ErrorCode::UnavailableCapability);
+
     fs::write(&file, skin.replace("1 + wall", "1 / (x - x)")).unwrap();
     let err = compile_file(&file, &Overrides::new(), None).unwrap_err();
     assert!(err.message.contains("non-finite"), "{err}");

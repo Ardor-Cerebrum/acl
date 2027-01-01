@@ -287,19 +287,34 @@ impl Part {
             .map(|v| Mask::parse(v, scope, &mut remaining))
             .collect::<Result<Vec<_>>>()?;
         *budget -= limit - remaining;
-        if let Some(e) = a.opt("detail") {
-            let detail = eval::resolve(e, scope, budget)?.positive()?;
-            let next = Lattice::new(field.layout.bounds, detail)?;
-            if next.step > detail && next.step != field.layout.step {
-                let pitch = next.step;
-                details.diagnostics.push(Warning::new(
-                    WarningCode::SampledSurface,
-                    format!("Grid limit raised the cut spacing from {detail} mm to {pitch:.4} mm."),
-                ));
-            }
-            field.layout = next;
-        }
         field.cuts.push(cut);
+        let detail = match a.opt("detail") {
+            Some(e) => eval::resolve(e, scope, budget)?.positive()?,
+            None => field.layout.step,
+        };
+        // A tetrahedron's longest edge is the body diagonal of its cell.
+        // Do not let it jump across both sides of a constant-depth wall.
+        let max_step =
+            mask::shell_thickness(&field.cuts)?.map_or(f64::INFINITY, |wall| wall / 3.0_f64.sqrt());
+        let next = Lattice::new(field.layout.bounds, detail.min(max_step))?;
+        let pitch = next.step;
+        if pitch > max_step {
+            return Err(Diagnostic::new(format!(
+                "sculpt wall requires grid spacing at most {max_step:.4} mm, below the grid limit of {pitch:.4} mm"
+            )).code(crate::ErrorCode::UnavailableCapability));
+        }
+        if pitch < detail {
+            details.diagnostics.push(Warning::new(
+                WarningCode::SampledSurface,
+                format!("Reduced cut spacing from {detail} mm to {pitch:.4} mm to resolve the sculpt wall."),
+            ));
+        } else if pitch > detail && pitch != field.layout.step {
+            details.diagnostics.push(Warning::new(
+                WarningCode::SampledSurface,
+                format!("Grid limit raised the cut spacing from {detail} mm to {pitch:.4} mm."),
+            ));
+        }
+        field.layout = next;
         Ok(())
     }
     pub(super) fn import_sample(&mut self, g: Geometry, a: &Args) -> Result<()> {
