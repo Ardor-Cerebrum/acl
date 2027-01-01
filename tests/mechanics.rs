@@ -400,6 +400,22 @@ fn copies_accept_their_reported_joint_paths_independently() {
     assert_eq!(session.state().details.checks, clean.details.checks);
     let rest = session.set_pose(None).unwrap();
     assert_eq!(rest.details.checks[3]["measured"], 1.);
+
+    // Both copies need a lift now. The child's default gap must only
+    // reject a copy that actually uses that pose.
+    let slider = fs::read_to_string(SLIDER)
+        .unwrap()
+        .replace("0.75 mm", "1.5 mm");
+    fs::write(dir.path().join("main.asm"), slider).unwrap();
+    let source = fs::read_to_string(&path).unwrap().replace(
+        "check no_collisions()",
+        "pose both = [pair[0].lift: 2 mm, pair[1].lift: 4.5 mm] check no_collisions()",
+    );
+    fs::write(&path, source).unwrap();
+    let mut lifted = AssemblySession::open(&path, &Overrides::new(), Some("both")).unwrap();
+    let err = lifted.set_pose(Some("raised")).unwrap_err();
+    assert_eq!(err.check.unwrap()["instance"], "pair[0]");
+    assert_eq!(lifted.state().details.pose.as_deref(), Some("both"));
 }
 
 #[test]
