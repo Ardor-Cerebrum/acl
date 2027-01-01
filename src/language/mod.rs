@@ -83,14 +83,32 @@ pub(crate) struct Args {
     pub partdown2: bool,
 }
 impl Args {
+    /// Share argument names and arity with the published ACL 1 signature.
+    pub fn validate_signature(&self, sig: &crate::OperationSignature) -> Result<()> {
+        self.validate_keys(
+            sig.min_positional..=sig.max_positional,
+            sig.named.iter().map(|p| p.name),
+        )
+    }
     pub fn validate(&self, count: std::ops::RangeInclusive<usize>, keys: &[&str]) -> Result<()> {
+        self.validate_keys(count, keys.iter().copied())
+    }
+    fn validate_keys<'a>(
+        &self,
+        count: std::ops::RangeInclusive<usize>,
+        keys: impl Iterator<Item = &'a str> + Clone,
+    ) -> Result<()> {
         if !count.contains(&self.pos.len()) {
             return Err(Diagnostic::new(format!(
                 "expected {count:?} positional arguments, got {}",
                 self.pos.len()
             )));
         }
-        if let Some(k) = self.named.keys().find(|k| !keys.contains(&k.as_str())) {
+        if let Some(k) = self
+            .named
+            .keys()
+            .find(|k| !keys.clone().any(|key| key == k.as_str()))
+        {
             return Err(Diagnostic::new(format!("unknown argument '{k}'")).choices(keys));
         }
         Ok(())

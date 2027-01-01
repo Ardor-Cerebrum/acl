@@ -2,8 +2,8 @@
 use serde::Serialize;
 use serde_json::json;
 
-const COMMANDS: [&str; 7] = [
-    "modules", "guide", "sweep", "check", "info", "preview", "build",
+const COMMANDS: [&str; 8] = [
+    "modules", "guide", "schema", "sweep", "check", "info", "preview", "build",
 ];
 
 #[derive(Serialize)]
@@ -94,14 +94,21 @@ fn describe(name: &str) -> Option<Command> {
     let mut options = Vec::new();
     let mut arguments = Vec::new();
     let available = name != "preview" || cfg!(feature = "brep");
-    if name == "guide" {
+    if matches!(name, "guide" | "schema") {
         arguments.push(Argument {
             name: "MODULE",
-            required: false,
-            default: Some(ardor_cad::DEFAULT_MODULE.name),
+            required: name == "schema",
+            default: (name == "guide").then_some(ardor_cad::DEFAULT_MODULE.name),
             choices: ardor_cad::MODULES.iter().map(|m| m.name).collect(),
-            description: "Module whose guide to read.",
+            description: "Linked module to inspect.",
         });
+        if name == "schema" {
+            options.push(Flag::new(
+                &["--operation"],
+                Some("NAME"),
+                "Limit signatures to one operation.",
+            ));
+        }
     } else if name != "modules" {
         arguments.push(Argument {
             name: "FILE",
@@ -189,6 +196,13 @@ fn describe(name: &str) -> Option<Command> {
         ),
         "guide" => (
             "Read the guide for a linked module.",
+            vec![example(&format!(
+                " {} --json",
+                ardor_cad::DEFAULT_MODULE.name
+            ))],
+        ),
+        "schema" => (
+            "List operation signatures for a linked module.",
             vec![example(&format!(
                 " {} --json",
                 ardor_cad::DEFAULT_MODULE.name

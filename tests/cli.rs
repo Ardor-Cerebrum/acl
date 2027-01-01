@@ -79,7 +79,7 @@ fn every_subcommand_has_text_and_json_help_without_a_model() {
             .map(|c| c["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
         [
-            "modules", "guide", "sweep", "check", "info", "preview", "build"
+            "modules", "guide", "schema", "sweep", "check", "info", "preview", "build"
         ]
     );
     for command in commands {

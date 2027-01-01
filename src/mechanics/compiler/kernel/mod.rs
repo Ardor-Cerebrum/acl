@@ -19,6 +19,7 @@ mod surface;
 mod threads;
 use super::{Args, Details, Diagnostic, Expr, Frame, Result};
 use crate::Warning;
+use crate::schema::mechanics as schema;
 use springrep::{
     math::{Aabb, Frame as Plane, Transform, Vec2, Vec3},
     measure, mesh, step,
@@ -605,7 +606,7 @@ impl Part {
         axes(name, a.pos[0].mm()?)
     }
     pub fn axes_for(&self, a: &Args) -> Result<Vec<Frame>> {
-        a.validate(1..=1, &["at", "x"])?;
+        a.validate_signature(&schema::AXIS)?;
         let centers = self
             .drills
             .get(a.pos[0].name()?)
@@ -634,7 +635,7 @@ impl Part {
             return Err(Diagnostic::new("expected place()"));
         }
         let (origin, normal, default_x) = if a.pos.is_empty() {
-            a.validate(0..=0, &["origin", "z", "x"])?;
+            a.validate_signature(&schema::PLACE_WORLD)?;
             let z = vector(a.get("z")?, true)?;
             let x = if z.cross(Vec3::X).norm() < 1e-8 {
                 Vec3::Y
@@ -643,7 +644,7 @@ impl Part {
             };
             (vector(a.get("origin")?, false)?, z, x)
         } else {
-            a.validate(1..=1, &["at", "x"])?;
+            a.validate_signature(&schema::PLACE_FACE)?;
             let f = self.plane(&a.pos[0])?;
             let at = a.opt("at").map(point).transpose()?.unwrap_or(Vec2::ZERO);
             (f.at(at.x, at.y), f.z, f.x)

@@ -3,6 +3,7 @@
 mod motion;
 pub mod scene;
 use super::{Args, Component, Details, Diagnostic, Expr, Frame, Geometry, Result, Unit, json};
+use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -135,12 +136,7 @@ impl Joint {
             return Err(Diagnostic::new("expected a function call"));
         };
         let (motion, limit, tilt_limit) = if kind == "ball" {
-            args.validate(
-                2..=2,
-                &[
-                    "same_way", "limit", "twist", "at", "offset_a", "angle", "gap",
-                ],
-            )?;
+            args.validate_signature(&schema::BALL)?;
             let limit = args
                 .opt("limit")
                 .map(|v| v.value(Unit::Angle))
@@ -158,19 +154,13 @@ impl Joint {
                 .unwrap_or(true);
             (twist.then_some(Unit::Angle), None, Some(limit))
         } else {
-            args.validate(
-                2..=2,
-                &[
-                    "same_way", "limit", "at", "follows", "ratio", "offset", "angle", "gap",
-                    "offset_a", "motor", "per_turn",
-                ],
-            )?;
-            let motion = match kind.as_str() {
-                "fixed" => None,
-                "prismatic" => Some(Unit::Length),
-                "revolute" => Some(Unit::Angle),
+            let (motion, signature) = match kind.as_str() {
+                "fixed" => (None, &schema::FIXED),
+                "prismatic" => (Some(Unit::Length), &schema::PRISMATIC),
+                "revolute" => (Some(Unit::Angle), &schema::REVOLUTE),
                 _ => return Err(Diagnostic::new(format!("unsupported joint '{kind}'"))),
             };
+            args.validate_signature(signature)?;
             let limit = match (motion, args.opt("limit")) {
                 (Some(unit), Some(range)) => Some(range.range(unit)?),
                 _ => None,
@@ -227,7 +217,7 @@ impl Joint {
                 )));
             }
             if let Some(m) = motor
-                && (self.kind != "revolute" || !instances.contains_key(m) || m == owner)
+                && (!instances.contains_key(m) || m == owner)
             {
                 return Err(Diagnostic::new(
                     "expected a separate motor component for a revolute joint",
@@ -344,15 +334,8 @@ impl Joint {
             } else {
                 c.travel += position
             }
-        } else if self.tilt_limit.is_some() {
-            if drive.is_some() || a.opt("at").is_some() {
-                return Err(Diagnostic::new("ball twist is disabled"));
-            }
-        } else if ["limit", "at", "follows", "ratio", "offset", "per_turn"]
-            .iter()
-            .any(|k| a.opt(k).is_some())
-        {
-            return Err(Diagnostic::new("fixed joint cannot move"));
+        } else if self.tilt_limit.is_some() && (drive.is_some() || a.opt("at").is_some()) {
+            return Err(Diagnostic::new("ball twist is disabled"));
         }
         if !c.angle.is_finite() || !c.travel.is_finite() {
             return Err(Diagnostic::new("non-finite joint coordinate"));
@@ -892,7 +875,7 @@ impl Mechanism {
                         }
                         _ => return super::compare("comparison", op, l.number()?, r),
                     };
-                    a.validate(2..=2, &[])?;
+                    a.validate_signature(&schema::CLEARANCE)?;
                     let (left, right) = (a.pos[0].name()?, a.pos[1].name()?);
                     let limit = limit.mm()?;
                     if limit < 0. {
@@ -934,7 +917,7 @@ impl Mechanism {
                 } else if let Expr::Call(k, a) = e
                     && k == "no_collisions"
                 {
-                    a.validate(0..=0, &["sweep", "continuous"])?;
+                    a.validate_signature(&schema::NO_COLLISIONS)?;
                     let continuous = a.flag("continuous")?;
                     let Interferences { pairs, engagements } = collisions(&placed, &threads)?;
                     if !pairs.is_empty() {

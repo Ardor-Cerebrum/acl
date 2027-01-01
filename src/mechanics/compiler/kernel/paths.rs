@@ -1,6 +1,7 @@
 //! Paths are computed from evaluated dimensions. They can be parameterized
 //! just like the rest of the feature tree.
 use super::{Args, Brep, Diagnostic, Expr, Part, Plane, Result, Sketch, Vec2, Vec3, vector};
+use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
 use springrep::{
     geom::{BSpline, Curve},
@@ -165,7 +166,7 @@ fn coil(id: &str, p: &Profile, a: &Args, warnings: &mut Vec<Warning>) -> Result<
     constant(pitch.positive()?, t.scalar()?)
 }
 pub(super) fn tube(id: &str, a: &Args, warnings: &mut Vec<Warning>) -> Result<Brep> {
-    a.validate(0..=1, &["along", "bend", "d", "r", "wall"])?;
+    a.validate_signature(&schema::TUBE)?;
     let path = match (a.pos.first(), a.opt("along")) {
         (Some(p), None) | (None, Some(p)) => p,
         _ => return Err(Diagnostic::new("tube requires exactly one path")),

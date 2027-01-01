@@ -1,6 +1,7 @@
 //! Resolve edits against the current solid. A witness picks a surviving face,
 //! so geometry removed by an earlier operation cannot be selected again.
 use super::{Args, Brep, Diagnostic, Expr, Part, Result, Vec3, vector};
+use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
 use springrep::{
     blend, boolean, distance, edit, sweep,
@@ -238,7 +239,7 @@ impl Part {
         Ok(finished)
     }
     pub(super) fn shell(&self, id: &str, a: &Args, details: &mut super::Details) -> Result<Brep> {
-        a.validate(0..=0, &["open", "wall", "except", "side"])?;
+        a.validate_signature(&schema::SHELL)?;
         let open = a
             .opt("open")
             .map(|e| self.faces(e))
@@ -319,7 +320,7 @@ impl Part {
         }
     }
     pub(super) fn draft(&self, a: &Args) -> Result<Brep> {
-        a.validate(1..=1, &["angle", "from"])?;
+        a.validate_signature(&schema::DRAFT)?;
         let angle = a.get("angle")?.angle()?;
         if !(1e-10..std::f64::consts::FRAC_PI_2).contains(&angle.abs()) {
             return Err(Diagnostic::new(

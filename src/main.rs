@@ -49,6 +49,37 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
             }
             return Ok(());
         }
+        "schema" => {
+            let name = args
+                .next()
+                .ok_or_else(|| error("schema requires a module"))?;
+            let module = ModuleInfo::find(name).map_err(|e| json!(e))?;
+            let operation = match args.next() {
+                None => None,
+                Some("--operation") => Some(
+                    args.next()
+                        .ok_or_else(|| error("expected operation name"))?,
+                ),
+                Some(_) => {
+                    return Err(error(
+                        "usage: acl schema MODULE [--operation NAME] [--json]",
+                    ));
+                }
+            };
+            if args.next().is_some() {
+                return Err(error(
+                    "usage: acl schema MODULE [--operation NAME] [--json]",
+                ));
+            }
+            let mut report = json!(module.operation_schema(operation).map_err(|e| json!(e))?);
+            report["ok"] = json!(true);
+            if as_json {
+                println!("{report}");
+            } else {
+                println!("{}", serde_json::to_string_pretty(&report).map_err(error)?);
+            }
+            return Ok(());
+        }
         "sweep" => {
             let file = args
                 .next()
