@@ -81,10 +81,15 @@ impl Path<'_> {
                     if reach == 0. {
                         continue;
                     } // static pairs were checked at the selected pose
-                    let gap = first.clearance(second)?;
-                    if gap <= reach + 1e-7 {
-                        if gap == 0. && first.contact_body()?.shared(&second.contact_body()?)? > 0.
-                        {
+                    let gap = first.clearance(second).map_err(|err| {
+                        let mut err = super::contact_error(err, "no_collisions", a, b);
+                        if let Some(check) = err.check.as_deref_mut() {
+                            check["path_fraction"] = mid.into();
+                        }
+                        err
+                    })?;
+                    if gap.mm <= reach + gap.guard + 1e-7 {
+                        if gap.shared {
                             return Err(Diagnostic::new(format!(
                                 "no_collisions failed at path t={mid:.9}: ({a}, {b})"
                             ))

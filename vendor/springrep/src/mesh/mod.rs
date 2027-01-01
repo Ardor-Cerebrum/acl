@@ -68,6 +68,15 @@ pub struct Mesh {
     pub faces: Vec<(FaceId, Range<usize>)>,
 }
 
+/// Minimum distance between triangle surfaces. A body wholly inside
+/// another can have a positive surface gap. Check containment separately.
+pub fn surface_gap(a: &Mesh, b: &Mesh) -> f64 {
+    let triangle = |m: &Mesh, i: usize| m.triangles[i].map(|v| m.positions[v as usize]);
+    bvh::Bvh::new(a).least(&bvh::Bvh::new(b), |i, j| {
+        bvh::triangles(&triangle(a, i), &triangle(b, j))
+    })
+}
+
 /// `opt` with its deflection between a ten-thousandth and a thousandth of `b`'s size: for a mesh
 /// that seeds exact searches over `b` (rays, distances), whose triangles must stand near the faces
 /// however small the part, and need not be finer than the search's own margin however large.

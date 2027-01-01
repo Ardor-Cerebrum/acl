@@ -33,8 +33,11 @@ pub(crate) fn write_mesh(vertices: &[Vertex], faces: &[[usize; 3]]) -> Result<Ve
         }
         bytes.extend([0; 2]);
     }
-    if !edges.values().all(|n| *n == [1, 1]) {
-        return Err("STL mesh is not closed and oriented".into());
+    if let Some(((i, j), _)) = edges.iter().find(|(_, n)| **n != [1, 1]) {
+        let [x, y, z] = [0, 1, 2].map(|k| (vertices[*i][k] + vertices[*j][k]) * 0.5);
+        return Err(format!(
+            "STL mesh is not closed and oriented near [{x:.3}, {y:.3}, {z:.3}] mm"
+        ));
     }
     Ok(bytes)
 }
@@ -60,9 +63,21 @@ pub(crate) fn write_quantized(
     if pairs.len() > 128 {
         return Err(DEGENERATE.into());
     }
-    for (a, b) in pairs {
+    let mut merged = BTreeMap::new();
+    for (mut a, mut b) in pairs {
         if a == b {
             return Err(DEGENERATE.into());
+        }
+        // A cluster may collapse onto one binary32 vertex. Resolve both
+        // endpoints before applying the link test to the remaining mesh.
+        while let Some(&v) = merged.get(&a) {
+            a = v;
+        }
+        while let Some(&v) = merged.get(&b) {
+            b = v;
+        }
+        if a == b {
+            continue;
         }
         let mut adjacent = [BTreeSet::new(), BTreeSet::new()];
         let mut links = [BTreeSet::new(), BTreeSet::new()];
@@ -87,6 +102,7 @@ pub(crate) fn write_quantized(
         {
             return Err(DEGENERATE.into());
         }
+        merged.insert(b, a);
         faces.retain_mut(|face| {
             if face.contains(&a) && face.contains(&b) {
                 return false;
@@ -99,7 +115,47 @@ pub(crate) fn write_quantized(
             true
         });
     }
+    split_collinear(vertices, faces)?;
     write_mesh(vertices, faces)
+}
+
+fn split_collinear(vertices: &[Vertex], faces: &mut [[usize; 3]]) -> Result<(), String> {
+    // Three distinct vertices can round onto one line. Split the face
+    // across the long edge at the middle vertex, preserving its exact area.
+    let mut splits = 0;
+    for i in 0..faces.len() {
+        let [p, q, r] = faces[i].map(|v| vertices[v]);
+        if normal(p, q, r).is_ok() {
+            continue;
+        }
+        splits += 1;
+        if splits > 128 {
+            return Err(DEGENERATE.into());
+        }
+        let [u, v, w] = faces[i];
+        let [a, m, b] = [[u, v, w], [v, w, u], [w, u, v]]
+            .into_iter()
+            .find(|&[a, m, b]| {
+                let (a, m, b) = (vertices[a], vertices[m], vertices[b]);
+                m != a
+                    && m != b
+                    && (0..3).all(|k| (a[k].min(b[k])..=a[k].max(b[k])).contains(&m[k]))
+            })
+            .ok_or(DEGENERATE)?;
+        let mut neighbors = faces.iter().enumerate().filter_map(|(j, t)| {
+            let k = t.iter().position(|&v| v == a)?;
+            (t[(k + 1) % 3] == b).then_some((j, t[(k + 2) % 3]))
+        });
+        let (j, d) = neighbors.next().ok_or(DEGENERATE)?;
+        if neighbors.next().is_some() || faces.iter().any(|t| t.contains(&d) && t.contains(&m)) {
+            return Err(DEGENERATE.into());
+        }
+        normal(vertices[a], vertices[m], vertices[d])?;
+        normal(vertices[m], vertices[b], vertices[d])?;
+        faces[i] = [a, m, d];
+        faces[j] = [m, b, d];
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -130,6 +186,36 @@ mod quantization {
         let mut both = split.clone();
         both.extend(split.iter().map(|f| f.map(|i| i + p.len())));
         assert_eq!(write_quantized(&q, &mut both).unwrap().len(), 84 + 8 * 50);
+        // A second collapse can remove an edge still waiting in the queue.
+        let mut cluster = p.to_vec();
+        cluster.push(p[0]);
+        let mut patch = vec![
+            [0, 4, 2],
+            [0, 2, 1],
+            [0, 1, 3],
+            [0, 3, 5],
+            [1, 2, 3],
+            [5, 3, 2],
+            [5, 2, 4],
+            [4, 0, 5],
+        ];
+        let bytes = write_quantized(&cluster, &mut patch).unwrap();
+        assert_eq!(bytes.len(), 84 + 4 * 50);
+        // The offset is lost only when the fifth point becomes binary32.
+        let mut rounded = p.map(|[x, y, z]| [x, y + 1., z]);
+        rounded[4] = [0.5, 1. + 1e-8, 0.];
+        let rounded = rounded.map(|pt| pt.map(|x| x as f32 as f64));
+        let mut sliver = vec![
+            [0, 2, 4],
+            [4, 2, 1],
+            [0, 4, 1],
+            [0, 1, 3],
+            [1, 2, 3],
+            [2, 0, 3],
+        ];
+        assert_eq!(write_mesh(&rounded, &sliver).unwrap_err(), DEGENERATE);
+        let bytes = write_quantized(&rounded, &mut sliver).unwrap();
+        assert_eq!(bytes.len(), 84 + 6 * 50);
         // A collapsed tetrahedron has no representable interior.
         let mut flat = p;
         flat[1] = flat[0];

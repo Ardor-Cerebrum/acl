@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod agent;
+mod cli_help;
 use ardor_cad::{Diagnostic, ModuleInfo, Overrides, compile_design, compile_design_file};
 use serde_json::{Value, json};
 use std::env;
@@ -8,21 +9,6 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "ACL • Agent CAD Language
-  acl modules [--json]
-  acl guide [MODULE] [--json]
-  acl schema MODULE [--operation NAME] [--json]
-  acl sweep FILE [--json]
-  acl check FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
-  acl info  FILE [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
-  acl preview FILE -o VIEW.png [--view NAME] [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
-  acl build FILE -o OUTPUT [--set NAME=VALUE] [--pose NAME] [--strict] [--json]
-
-Use acl modules --json for available modules and output formats.
-Use --strict to treat warnings as errors.
-Repeat --set for more parameters. Length overrides are in mm.
-Use - to read source from stdin. Existing files are never replaced.";
-
 fn error(message: impl ToString) -> Value {
     json!({"code":"command_failed","message":message.to_string()})
 }
@@ -30,9 +16,15 @@ fn error(message: impl ToString) -> Value {
 fn run(args: &[String], as_json: bool) -> Result<(), Value> {
     let mut args = args.iter().map(String::as_str).filter(|a| *a != "--json");
     let command = args.next().unwrap_or("--help");
+    if args.clone().any(|a| matches!(a, "-h" | "--help"))
+        && cli_help::requested(command, args.clone())
+    {
+        cli_help::show(Some(command), as_json);
+        return Ok(());
+    }
     match command {
         "-h" | "--help" => {
-            println!("{HELP}");
+            cli_help::show(None, as_json);
             return Ok(());
         }
         "-V" | "--version" => {

@@ -38,39 +38,64 @@ fn manifold(points: &[Vec3], faces: &[[usize; 3]]) -> Result<Manifold> {
     Manifold::new(&coords, faces.as_flattened()).map_err(Diagnostic::new)
 }
 
+fn from_triangles(mesh: &mesh::Mesh) -> Result<Manifold> {
+    let faces = mesh
+        .triangles
+        .iter()
+        .map(|t| t.map(|v| v as usize))
+        .collect::<Vec<_>>();
+    manifold(&mesh.positions, &faces)
+}
+
+pub(super) fn intersection_volume(a: &mesh::Mesh, b: &mesh::Mesh) -> Result<Option<f64>> {
+    let (a, b) = (from_triangles(a)?, from_triangles(b)?);
+    match compute_boolean(&a, &b, OpType::Intersect) {
+        // boolmesh 0.2.3 signals an empty result this way. Never accept
+        // this diagnostic while constructing either operand.
+        Err(e) if e == "empty pos matrix" => Ok(None),
+        Err(e) => Err(Diagnostic::new(e)),
+        Ok(m) if m.nf == 0 => Ok(None),
+        Ok(m) => measure_surface(&m).map(|(volume, _)| Some(volume)),
+    }
+}
+
 pub(super) enum Stock {
     Field(Field),
     Imported(Arc<Surface>),
-    Mesh(Box<Manifold>),
+    Mesh(Box<Manifold>, f64),
 }
 
 impl Stock {
+    fn pitch(&self) -> f64 {
+        match self {
+            Self::Field(f) => f.layout.step.max(f.source.layout.step),
+            Self::Imported(s) => s.pitch,
+            Self::Mesh(_, pitch) => *pitch,
+        }
+    }
     fn mesh(self) -> Result<Box<Manifold>> {
         match self {
             Self::Field(f) => f.mesh().map(Box::new),
             Self::Imported(s) => manifold(&s.points, &s.triangles).map(Box::new),
-            Self::Mesh(m) => Ok(m),
+            Self::Mesh(m, _) => Ok(m),
         }
     }
     fn boolean(self, tool: &Brep, op: OpType) -> Result<Self> {
         let mesh = mesh::tessellate(tool, &mesh::MeshOptions::new(0.01, 0.08))?;
-        let faces = mesh
-            .triangles
-            .iter()
-            .map(|t| t.map(|n| n as usize))
-            .collect::<Vec<_>>();
-        let tool = manifold(&mesh.positions, &faces)?;
+        let tool = from_triangles(&mesh)?;
+        let pitch = self.pitch();
         let stock = self.mesh()?;
         let result = compute_boolean(&stock, &tool, op).map_err(Diagnostic::new)?;
         if result.nf == 0 || result.nf > 1_000_000 {
             return Err(Diagnostic::new("empty or excessive sculpt surface"));
         }
-        Ok(Self::Mesh(Box::new(result)))
+        Ok(Self::Mesh(Box::new(result), pitch))
     }
     pub fn apply(self, tool: &Brep, cut: bool) -> Result<Self> {
         self.boolean(tool, if cut { OpType::Subtract } else { OpType::Add })
     }
     pub fn trim(self, plane: Plane, positive: bool) -> Result<Self> {
+        let pitch = self.pitch();
         let m = self.mesh()?;
         let mut span = 0.0_f64;
         let mut far = 0.0_f64;
@@ -83,7 +108,7 @@ impl Stock {
             far = far.max(d.dot(axis));
         }
         if near >= 0. {
-            return Ok(Self::Mesh(m));
+            return Ok(Self::Mesh(m, pitch));
         }
         if far <= 0. {
             return Err(Diagnostic::new("plane cut removed the entire part"));
@@ -95,15 +120,16 @@ impl Stock {
             far + 1.,
             "trim",
         )?;
-        Self::Mesh(m).boolean(&clip, OpType::Intersect)
+        Self::Mesh(m, pitch).boolean(&clip, OpType::Intersect)
     }
     pub fn finish(self) -> Result<Geometry> {
         let source = match &self {
             Self::Field(f) => Some(f.clone()),
             _ => None,
         };
+        let pitch = self.pitch();
         let m = self.mesh()?;
-        let surface = Surface::new(&m, source)?;
+        let surface = Surface::new(&m, source, pitch)?;
         Ok(Geometry {
             samples: vec![Sample {
                 surface: Arc::new(surface),
@@ -121,17 +147,53 @@ pub(super) struct Surface {
     pub triangles: Vec<[usize; 3]>,
     pub volume: f64,
     pub solids: usize,
+    pub pitch: f64,
     source: Option<Field>,
 }
 
-impl Surface {
-    fn new(m: &Manifold, source: Option<Field>) -> Result<Self> {
-        if m.hs
-            .iter()
-            .any(|e| e.tail >= m.ps.len() || e.pair >= m.hs.len())
-        {
-            return Err(Diagnostic::new("open or invalid sculpt surface"));
+fn measure_surface(m: &Manifold) -> Result<(f64, usize)> {
+    if m.hs
+        .iter()
+        .any(|e| e.tail >= m.ps.len() || e.pair >= m.hs.len())
+    {
+        return Err(Diagnostic::new("open or invalid sculpt surface"));
+    }
+    // Each outward connected shell contributes one body. Inward shells
+    // enclose voids and contribute negative signed volume instead.
+    let faces = m.hs.as_chunks::<3>().0;
+    let mut seen = vec![false; faces.len()];
+    let mut solids = 0;
+    let mut volume = 0.;
+    let mut stack = vec![];
+    for seed in 0..faces.len() {
+        if seen[seed] {
+            continue;
         }
+        let origin = m.ps[faces[seed][0].tail];
+        let mut sum = 0.;
+        stack.push(seed);
+        while let Some(i) = stack.pop() {
+            if std::mem::replace(&mut seen[i], true) {
+                continue;
+            }
+            let [a, b, c] = faces[i].each_ref().map(|e| m.ps[e.tail] - origin);
+            sum += a.dot(b.cross(c));
+            for edge in &faces[i] {
+                stack.push(edge.pair / 3);
+            }
+        }
+        solids += usize::from(sum > 0.);
+        volume += sum / 6.;
+    }
+    if volume <= 0. || !volume.is_finite() {
+        return Err(Diagnostic::new("invalid sculpt volume"));
+    }
+    Ok((volume, solids))
+}
+
+impl Surface {
+    fn new(m: &Manifold, source: Option<Field>, pitch: f64) -> Result<Self> {
+        let (volume, solids) = measure_surface(m)?;
         let points: Vec<_> =
             m.ps.iter()
                 .map(|v| Vec3::from_array(v.to_array()))
@@ -142,41 +204,13 @@ impl Surface {
                 .iter()
                 .map(|t| [t[0].tail, t[1].tail, t[2].tail])
                 .collect();
-        // Each outward connected shell contributes one body. Inward shells
-        // enclose voids and contribute negative signed volume instead.
-        let mut seen = vec![false; triangles.len()];
-        let mut solids = 0;
-        let mut volume = 0.;
-        let mut stack = vec![];
-        for seed in 0..triangles.len() {
-            if seen[seed] {
-                continue;
-            }
-            let origin = points[triangles[seed][0]];
-            let mut sum = 0.;
-            stack.push(seed);
-            while let Some(i) = stack.pop() {
-                if std::mem::replace(&mut seen[i], true) {
-                    continue;
-                }
-                let [a, b, c] = triangles[i].map(|j| points[j] - origin);
-                sum += a.dot(b.cross(c));
-                for edge in &m.hs[3 * i..3 * i + 3] {
-                    stack.push(edge.pair / 3);
-                }
-            }
-            solids += usize::from(sum > 0.);
-            volume += sum / 6.;
-        }
-        if volume <= 0. || !volume.is_finite() {
-            return Err(Diagnostic::new("invalid sculpt volume"));
-        }
         Ok(Self {
             points,
             triangles,
             source,
             volume,
             solids,
+            pitch,
         })
     }
 }
@@ -254,19 +288,34 @@ impl Part {
             .map(|v| Mask::parse(v, scope, &mut remaining))
             .collect::<Result<Vec<_>>>()?;
         *budget -= limit - remaining;
-        if let Some(e) = a.opt("detail") {
-            let detail = eval::resolve(e, scope, budget)?.positive()?;
-            let next = Lattice::new(field.layout.bounds, detail)?;
-            if next.step > detail && next.step != field.layout.step {
-                let pitch = next.step;
-                details.diagnostics.push(Warning::new(
-                    WarningCode::SampledSurface,
-                    format!("Grid limit raised the cut spacing from {detail} mm to {pitch:.4} mm."),
-                ));
-            }
-            field.layout = next;
-        }
         field.cuts.push(cut);
+        let detail = match a.opt("detail") {
+            Some(e) => eval::resolve(e, scope, budget)?.positive()?,
+            None => field.layout.step,
+        };
+        // A tetrahedron's longest edge is the body diagonal of its cell.
+        // Do not let it jump across both sides of a constant-depth wall.
+        let max_step =
+            mask::shell_thickness(&field.cuts)?.map_or(f64::INFINITY, |wall| wall / 3.0_f64.sqrt());
+        let next = Lattice::new(field.layout.bounds, detail.min(max_step))?;
+        let pitch = next.step;
+        if pitch > max_step {
+            return Err(Diagnostic::new(format!(
+                "sculpt wall requires grid spacing at most {max_step:.4} mm, below the grid limit of {pitch:.4} mm"
+            )).code(crate::ErrorCode::UnavailableCapability));
+        }
+        if pitch < detail {
+            details.diagnostics.push(Warning::new(
+                WarningCode::SampledSurface,
+                format!("Reduced cut spacing from {detail} mm to {pitch:.4} mm to resolve the sculpt wall."),
+            ));
+        } else if pitch > detail && pitch != field.layout.step {
+            details.diagnostics.push(Warning::new(
+                WarningCode::SampledSurface,
+                format!("Grid limit raised the cut spacing from {detail} mm to {pitch:.4} mm."),
+            ));
+        }
+        field.layout = next;
         Ok(())
     }
     pub(super) fn import_sample(&mut self, g: Geometry, a: &Args) -> Result<()> {
