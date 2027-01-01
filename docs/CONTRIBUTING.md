@@ -33,9 +33,18 @@ For the [browser worker](browser.md), run the Chrome comparison with the default
 
 For export changes, run `cargo build --release --locked` and `cargo xtask verify examples`. The [external comparisons](compatibility.md#reproduce-the-comparisons) are optional. See [known warnings](mechanics-audit.md) when interpreting results.
 
+## Review a pull request
+
+Read the relevant [module guidelines](modules.md) and review the full diff against the target branch. Check that the change solves the reported problem and follows the conventions in nearby code.
+
+- Reuse existing helpers. Remove duplication, dead code, temporary logging and generated exports. Keep unrelated refactoring separate.
+- Extend the closest existing test first. Add a new test only for a behavior or regression the suite would otherwise miss. Remove obsolete or redundant tests while preserving coverage for supported dialects.
+- Run [`/simplify`](https://code.claude.com/docs/en/commands) in Claude Code before requesting review and after each round of code changes. Check that its edits preserve behavior. See [Anthropic’s code simplifier guidelines](https://github.com/anthropics/claude-plugins-official/blob/main/plugins/code-simplifier/agents/code-simplifier.md).
+- Then rerun the [relevant checks](#check-a-change). For CAD changes, check a concrete result on a representative model, such as a dimension, pose or diagnostic.
+
 ## Submit a pull request
 
-Work on a branch in your fork and target `main`. Explain what changes for a user and how you verified it. Extend a nearby test when it covers the same case. For new fixtures, record the source and redistribution terms. Keep generated exports out of the diff.
+Work on a branch in your fork and target `main`. Explain what changes for a user and how you verified it. For new fixtures, record the source and redistribution terms.
 
 Use `feat:` for new capabilities and `fix:` for corrections. Mark an incompatible change with `!` before the colon, as in `feat(cli)!:`. The [release preview](release.md#prepare-a-release) uses these hints.
 
