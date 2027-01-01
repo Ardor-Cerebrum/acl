@@ -142,6 +142,8 @@ fn spun_pockets_and_frames_share_the_same_axis_and_count() {
     close(seats[1].origin_mm[1], 7.);
     close(seats[3].origin_mm[1], -7.);
     invalid(&src.replace("spin(first", "spin(plate"));
+    invalid(&src.replace("on xy(4) { pocket", "on xy(9) { pocket"));
+    invalid(&format!("{src} stray=hole(body.top,at:[40,0],d:2)"));
 }
 
 #[test]
@@ -590,6 +592,7 @@ fn split_preserves_both_volumes_and_the_selected_side() {
         close(trimmed.solid.volume_mm3(), expected);
     }
     invalid(&src.replace("split(by:xy(3),half:0)", "cut(above:xy(3),below:xy(6))"));
+    invalid(&src.replace("split(by:xy(3),half:0)", "cut(above:xy(10))"));
     assert_eq!(a.details.metadata["color_points"][0]["near_mm"][2], 2.);
     invalid(&src.replace("half:0", "half:2"));
     invalid(&src.replace("xy(3)", "xy(-1)"));

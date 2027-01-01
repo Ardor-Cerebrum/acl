@@ -19,6 +19,11 @@ fn stack(parts: Vec<Brep>) -> Result<Brep> {
     }
     Ok(out)
 }
+fn no_removal(id: &str) -> Diagnostic {
+    Diagnostic::new(format!(
+        "'{id}' removes no material. Check its position and direction"
+    ))
+}
 pub(super) fn caps(p: Plane, h: f64) -> Result<(Plane, Plane)> {
     // Look at each cap from outside. A reversed vertical face keeps
     // world up, so horizontal coordinates flip. The underside of an
@@ -71,10 +76,25 @@ impl Part {
             if new.solid_ids().next().is_none() {
                 return Err(Diagnostic::new(format!("'{id}' removed the entire part")));
             }
+            if remove {
+                self.require_removal(id, &new)?;
+            }
             self.solid = Some(new);
         }
         self.features
             .insert(id.into(), Feature { bounds, caps, tool });
+        Ok(())
+    }
+    // A cut leaves a wall named after it unless it removes whole solids.
+    fn require_removal(&self, id: &str, new: &Brep) -> Result<()> {
+        let old = self.body()?;
+        if new.solid_ids().count() == old.solid_ids().count()
+            && !new
+                .face_ids()
+                .any(|f| new.face(f).names.iter().any(|n| n.feature == id))
+        {
+            return Err(no_removal(id));
+        }
         Ok(())
     }
     fn loft(&self, id: &str, sketches: &Expr, ruled: bool) -> Result<Brep> {
@@ -174,9 +194,16 @@ impl Part {
         {
             return Err(Diagnostic::new("split plane must pass through the solid"));
         }
-        let mut kept = if positive { above } else { below };
+        let (mut kept, removed) = if positive {
+            (above, below)
+        } else {
+            (below, above)
+        };
         if kept.solid_ids().next().is_none() {
             return Err(Diagnostic::new("plane cut removed the entire part"));
+        }
+        if removed.solid_ids().next().is_none() {
+            return Err(no_removal(id));
         }
         kept.rename_faces(|n| {
             let mut f = n.clone();
@@ -285,6 +312,7 @@ impl Part {
                 if trimmed.solid_ids().next().is_none() {
                     return Err(Diagnostic::new("outside cut removed entire part"));
                 }
+                self.require_removal(id, &trimmed)?;
                 self.features.insert(
                     id.into(),
                     Feature {
