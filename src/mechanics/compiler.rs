@@ -152,10 +152,10 @@ fn load(input: &mut Input<'_>, drives: Option<&Args>) -> Result<Design> {
         syntax::parse(input.tokens, &input.header)?,
         &input.header,
         &vars,
-        assembly::Motion {
+        Some(assembly::Motion {
             pose: input.pose,
             drives,
-        },
+        }),
         input.path,
     )?;
     d.details.dependencies = project.names();
@@ -274,7 +274,7 @@ fn evaluate(
     program: Program,
     header: &SourceHeader,
     vars: &Scope,
-    motion: assembly::Motion<'_>,
+    motion: Option<assembly::Motion<'_>>,
     path: Option<&Path>,
 ) -> Result<Design> {
     let drill_profile = kernel::can_sweep_plate(&program);
@@ -399,9 +399,17 @@ fn evaluate(
                             d.scope.insert(format!("{id}.{k}"), value);
                         }
                     }
+                    // A part cannot drive joints in an imported assembly.
+                    let mut inherited = &child.details;
+                    if !asm
+                        && let Some(m) = &child.mechanism
+                        && let Some(rest) = m.rest_details(&id)?
+                    {
+                        inherited = rest;
+                    }
                     d.details
                         .diagnostics
-                        .extend(child.details.diagnostics.iter().cloned());
+                        .extend(inherited.diagnostics.iter().cloned());
                     if asm {
                         parts.push(json!({
                             "id":id, "file":file, "copies":copies, "mirror":mirror,
