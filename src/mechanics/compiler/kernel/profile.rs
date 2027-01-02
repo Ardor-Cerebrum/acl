@@ -215,6 +215,9 @@ fn arc(p: Vec2, q: Vec2, b: &Args) -> Result<(Vec2, f64, f64)> {
     let r = q.dist(c);
     Ok((c, r, sign))
 }
+
+const SPLINE_TOLERANCE_MM: f64 = 0.002;
+
 fn path_stroke(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
     a.validate_signature(&schema::STROKE_PATH)?;
     let half = a.get("width")?.positive()? / 2.;
@@ -222,9 +225,15 @@ fn path_stroke(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
     if let [_, Expr::Call(name, args)] = a.pos.as_slice()
         && name == "spline"
     {
-        let curve = spline_run(start, None, args, warnings)?;
+        let curve = spline_run(start, SplineContext::Stroke, args, warnings)?;
         let mut chords = Vec::new();
-        flatten_spline(&curve, &mut chords, warnings)?;
+        if args.partdown2 {
+            let budget = SPLINE_TOLERANCE_MM / 2.;
+            flatten_spline(&curve, &mut chords, warnings, budget)?;
+            chords = merge_chords(&chords, budget);
+        } else {
+            flatten_spline(&curve, &mut chords, warnings, SPLINE_TOLERANCE_MM)?;
+        }
         let strips = chords
             .iter()
             .map(|chord| tapered_slot(chord.segment.start(), chord.segment.end(), half, half))
@@ -265,9 +274,15 @@ fn path_stroke(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
     }
     Ok(out)
 }
+
+enum SplineContext {
+    Stroke,
+    Path(Option<Vec2>),
+}
+
 fn spline_run(
     start: Vec2,
-    previous: Option<Vec2>,
+    context: SplineContext,
     b: &Args,
     warnings: &mut Vec<Warning>,
 ) -> Result<BSpline> {
@@ -276,6 +291,8 @@ fn spline_run(
     if pts.is_empty() || pts.len() > 512 {
         return Err(Diagnostic::new("expected 1 to 512 spline stations"));
     }
+    let smooth = b.opt("smooth").is_some();
+    let catmull_rom = b.partdown2 && matches!(context, SplineContext::Stroke) && !smooth;
     let mut p = start;
     let mut points = vec![Vec3::new(p.x, p.y, 0.)];
     let mut knots = vec![0.];
@@ -285,44 +302,92 @@ fn spline_run(
         if gap < 1e-8 {
             return Err(Diagnostic::new("repeated spline station"));
         }
-        knots.push(knots.last().unwrap() + gap.sqrt());
+        let step = if catmull_rom { 1. } else { gap.sqrt() };
+        knots.push(knots.last().unwrap() + step);
         points.push(Vec3::new(q.x, q.y, 0.));
         p = q;
     }
+    if catmull_rom {
+        let last = points.len() - 1;
+        return cubic_spans(&points, &knots, |i| {
+            (points[(i + 1).min(last)] - points[i.saturating_sub(1)]) * 0.5
+        });
+    }
     let curve = BSpline::interpolate_at(&points, &knots)?;
-    if b.opt("smooth").is_none() {
+    if !smooth {
         return Ok(curve);
     }
     if b.word("smooth", "")? != "start" {
         return Err(Diagnostic::new("expected smooth: start"));
     }
-    let delta =
-        start - previous.ok_or_else(|| Diagnostic::new("smooth start needs a preceding line"))?;
+    let SplineContext::Path(Some(previous)) = context else {
+        return Err(Diagnostic::new("smooth start needs a preceding line"));
+    };
+    let delta = start - previous;
     let t = Vec3::new(delta.x, delta.y, 0.)
         .unit()
         .ok_or_else(|| Diagnostic::new("zero tangent"))?;
-    let mut control = vec![points[0]];
-    let mut params = vec![0.; 4];
-    for (i, w) in knots.windows(2).enumerate() {
-        let size = (w[1] - w[0]) / 3.;
-        let u = curve.eval_ders(w[0], 1)[1];
-        let v = curve.eval_ders(w[1], 1)[1];
-        control.extend([
-            points[i] + if i == 0 { t * u.norm() } else { u } * size,
-            points[i + 1] - v * size,
-            points[i + 1],
-        ]);
-        params.extend([w[1]; 3]);
-    }
-    params.push(*knots.last().unwrap());
     warnings.push(Warning::new(
         WarningCode::SplineTangent,
         "Spline start matches the preceding line with an estimated tangent magnitude.",
     ));
+    cubic_spans(&points, &knots, |i| {
+        let tangent = curve.eval_ders(knots[i], 1)[1];
+        if i == 0 { t * tangent.norm() } else { tangent }
+    })
+}
+
+fn cubic_spans(points: &[Vec3], knots: &[f64], tangent: impl Fn(usize) -> Vec3) -> Result<BSpline> {
+    let mut control = vec![points[0]];
+    let mut params = vec![0.; 4];
+    let mut start = tangent(0);
+    for (i, w) in knots.windows(2).enumerate() {
+        let size = (w[1] - w[0]) / 3.;
+        let end = tangent(i + 1);
+        control.extend([
+            points[i] + start * size,
+            points[i + 1] - end * size,
+            points[i + 1],
+        ]);
+        params.extend([w[1]; 3]);
+        start = end;
+    }
+    params.push(*knots.last().unwrap());
     Ok(BSpline::new(3, params, control)?)
 }
 
-fn flatten_span(curve: &BSpline, from: f64, to: f64, out: &mut Vec<NamedSegment>) -> Result<()> {
+fn merge_chords(chords: &[NamedSegment], tolerance: f64) -> Vec<NamedSegment> {
+    let mut result = Vec::new();
+    let mut pending = vec![chords];
+    while let Some(span) = pending.pop() {
+        let a = span[0].segment.start();
+        let (last, interior) = span.split_last().unwrap();
+        let b = last.segment.end();
+        let line = Geom::Line { a, b };
+        let farthest = interior
+            .iter()
+            .enumerate()
+            .map(|(i, chord)| (i + 1, line.closest(chord.segment.end()).0))
+            .max_by(|x, y| x.1.total_cmp(&y.1));
+        if let Some((index, distance)) = farthest
+            && (distance > tolerance || a.dist(b) < 1e-8)
+        {
+            let (left, right) = span.split_at(index);
+            pending.extend([right, left]);
+        } else {
+            result.push(NamedSegment::line(a, b, "side"));
+        }
+    }
+    result
+}
+
+fn flatten_span(
+    curve: &BSpline,
+    from: f64,
+    to: f64,
+    out: &mut Vec<NamedSegment>,
+    tol: f64,
+) -> Result<()> {
     let a = curve.eval_ders(from, 1);
     let b = curve.eval_ders(to, 1);
     let chord = b[0] - a[0];
@@ -330,7 +395,7 @@ fn flatten_span(curve: &BSpline, from: f64, to: f64, out: &mut Vec<NamedSegment>
     if out.len() >= 4096 {
         return Err(Diagnostic::new("too many sketch segments"));
     }
-    if error(a[1]).max(error(b[1])) <= 0.002 {
+    if error(a[1]).max(error(b[1])) <= tol {
         let xy = |p: Vec3| Vec2::new(p.x, p.y);
         out.push(NamedSegment::line(xy(a[0]), xy(b[0]), "side"));
         return Ok(());
@@ -339,19 +404,20 @@ fn flatten_span(curve: &BSpline, from: f64, to: f64, out: &mut Vec<NamedSegment>
     if mid <= from || mid >= to {
         return Err(Diagnostic::new("cannot meet the spline chord tolerance"));
     }
-    flatten_span(curve, from, mid, out)?;
-    flatten_span(curve, mid, to, out)
+    flatten_span(curve, from, mid, out, tol)?;
+    flatten_span(curve, mid, to, out, tol)
 }
 
 fn flatten_spline(
     curve: &BSpline,
     segments: &mut Vec<NamedSegment>,
     warnings: &mut Vec<Warning>,
+    tol: f64,
 ) -> Result<()> {
     let (start, end) = curve.domain();
     for span in curve.knots().windows(2) {
         if span[0] >= start && span[1] <= end && span[0] < span[1] {
-            flatten_span(curve, span[0], span[1], segments)?;
+            flatten_span(curve, span[0], span[1], segments, tol)?;
         }
     }
     warnings.push(Warning::new(
@@ -373,7 +439,7 @@ fn closed_spline(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
     let points: Vec<_> = stations.iter().map(|p| Vec3::new(p.x, p.y, 0.)).collect();
     let curve = BSpline::interpolate_periodic(&points)?;
     let mut segments = Vec::new();
-    flatten_spline(&curve, &mut segments, warnings)?;
+    flatten_spline(&curve, &mut segments, warnings, SPLINE_TOLERANCE_MM)?;
     Region::of(&Profile::outline(segments)).map_err(Into::into)
 }
 
@@ -386,7 +452,7 @@ fn path_segments(a: &Args, warnings: &mut Vec<Warning>, native: bool) -> Result<
     for e in &a.pos[1..] {
         let (name, b) = e.call()?;
         if name == "spline" {
-            let curve = spline_run(p, last_line, b, warnings)?;
+            let curve = spline_run(p, SplineContext::Path(last_line), b, warnings)?;
             let end = curve.eval(curve.domain().1);
             if native {
                 segments.push(NamedSegment::new(
@@ -397,7 +463,7 @@ fn path_segments(a: &Args, warnings: &mut Vec<Warning>, native: bool) -> Result<
                     "side",
                 ));
             } else {
-                flatten_spline(&curve, &mut segments, warnings)?
+                flatten_spline(&curve, &mut segments, warnings, SPLINE_TOLERANCE_MM)?
             }
             p = Vec2::new(end.x, end.y);
             last_line = None;
