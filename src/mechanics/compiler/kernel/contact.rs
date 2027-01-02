@@ -1,8 +1,8 @@
 use super::{Brep, Diagnostic, Geometry, Plane, Result, Transform, mesh, sculpt};
 use springrep::{
-    boolean,
+    boolean, check,
     geom::{Curve, Surface},
-    overlap, primitive,
+    measure, overlap, primitive,
     topo::FaceId,
 };
 
@@ -152,6 +152,24 @@ struct Sleeve {
 }
 const EPS: f64 = 1e-6;
 
+impl Sleeve {
+    fn span_on(&self, bore: &Self) -> Option<(f64, f64)> {
+        let start = bore.base.to_local(self.base.origin);
+        let end = bore
+            .base
+            .to_local(self.base.origin + self.base.z * self.length);
+        if self.base.z.cross(bore.base.z).norm() > 1e-8
+            || start.x.hypot(start.y) > EPS
+            || end.x.hypot(end.y) > EPS
+        {
+            return None;
+        }
+        let lo = start.z.min(end.z).max(0.);
+        let hi = start.z.max(end.z).min(bore.length);
+        (hi - lo >= EPS).then_some((lo, hi))
+    }
+}
+
 fn sleeve(body: &Brep, id: FaceId, inside: bool) -> Option<Sleeve> {
     let f = body.face(id);
     let Surface::Cylinder(c) = &f.surface else {
@@ -205,7 +223,71 @@ fn sleeve(body: &Brep, id: FaceId, inside: bool) -> Option<Sleeve> {
     })
 }
 
+pub(in crate::mechanics::compiler) struct PressContact {
+    pub measured_mm: Option<f64>,
+    pub shared_mm3: f64,
+    pub regions: usize,
+    pub confined: bool,
+}
+
 impl ContactBody {
+    pub fn press_contact(&self, holder: &Self) -> Result<Option<PressContact>> {
+        let shared = boolean::intersection(self.0.brep(), holder.0.brep())?;
+        let shared_mm3 = measure::volume(&shared);
+        if shared_mm3 <= overlap::TOUCHING_MM3 {
+            return Ok(None);
+        }
+        let pin = &boolean::unify(self.0.brep())?;
+        let socket = &boolean::unify(holder.0.brep())?;
+        let mut contact = PressContact {
+            measured_mm: None,
+            shared_mm3,
+            regions: shared.solid_ids().count(),
+            confined: false,
+        };
+        let mut seats = pin
+            .face_ids()
+            .filter_map(|f| sleeve(pin, f, false))
+            .flat_map(|shaft| {
+                socket.face_ids().filter_map(move |f| {
+                    let bore = sleeve(socket, f, true)?;
+                    let (lo, hi) = shaft.span_on(&bore)?;
+                    (shaft.radius > bore.radius).then_some((shaft.radius, bore, lo, hi))
+                })
+            });
+        let Some((radius, bore, lo, hi)) = seats.next() else {
+            return Ok(Some(contact));
+        };
+        if seats.next().is_some() {
+            return Ok(Some(contact));
+        }
+        contact.measured_mm = Some(2. * (radius - bore.radius));
+        if contact.regions != 1 || shared.face_count() != 4 || !check::check(&shared).is_empty() {
+            return Ok(Some(contact));
+        }
+        let wall = |inside, r: f64| {
+            shared
+                .face_ids()
+                .filter_map(|f| sleeve(&shared, f, inside))
+                .any(|s| {
+                    (s.radius - r).abs() <= EPS
+                        && (s.length - (hi - lo)).abs() <= EPS
+                        && s.span_on(&bore)
+                            .is_some_and(|(a, b)| (lo - a).abs() <= EPS && (hi - b).abs() <= EPS)
+                })
+        };
+        let volume =
+            std::f64::consts::PI * (radius * radius - bore.radius * bore.radius) * (hi - lo);
+        let caps = shared.face_ids().filter(|&f| {
+            matches!(&shared.face(f).surface, Surface::Plane(p) if p.frame.z.cross(bore.base.z).norm() <= 1e-8)
+        });
+        contact.confined = caps.count() == 2
+            && wall(false, radius)
+            && wall(true, bore.radius)
+            && (shared_mm3 - volume).abs() <= volume * 1e-6;
+        Ok(Some(contact))
+    }
+
     pub fn thread_contact(&self, receiver: &Self) -> Result<bool> {
         let fastener = self.0.brep();
         let target = receiver.0.brep();
@@ -218,14 +300,7 @@ impl ContactBody {
                     continue;
                 };
                 let ratio = bore.radius / shank.radius;
-                if !(0.75..1.).contains(&ratio) || shank.base.z.cross(bore.base.z).norm() > 1e-8 {
-                    continue;
-                }
-                let a = bore.base.to_local(shank.base.origin);
-                let b = a.z + shank.length * shank.base.z.dot(bore.base.z);
-                let start = a.z.min(b).max(0.);
-                let end = a.z.max(b).min(bore.length);
-                if a.x.hypot(a.y) > EPS || end - start < EPS {
+                if !(0.75..1.).contains(&ratio) || shank.span_on(&bore).is_none() {
                     continue;
                 }
                 let axis = bore.base.translated(bore.base.z * (-EPS));

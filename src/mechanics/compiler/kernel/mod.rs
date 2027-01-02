@@ -1,4 +1,5 @@
 mod contact;
+pub(super) use contact::ContactBody;
 mod features;
 mod finish;
 mod font;
@@ -269,6 +270,10 @@ impl Geometry {
     }
     pub fn group(&self, id: &str) -> Option<&Self> {
         self.groups.get(id)
+    }
+
+    pub fn groups(&self) -> &BTreeMap<String, Self> {
+        &self.groups
     }
 
     pub fn placed(&self, placement: Option<&Placement>, previous: Option<&Self>) -> Result<Self> {

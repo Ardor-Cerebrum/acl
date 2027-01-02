@@ -1169,7 +1169,7 @@ sig!(
         req!("holder", "component_reference")
     ],
     [req!("by", "positive_length", "mm")],
-    "Interference metadata does not waive collision checks.",
+    "by is shaft diameter minus bore diameter. no_collisions checks a single coaxial seat and reports press_fits. Unresolved or additional overlap fails.",
     "fit seat = pressed(pin, sleeve, by: 0.1 mm)"
 );
 sig!(

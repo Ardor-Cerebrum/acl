@@ -1,8 +1,10 @@
+mod collision;
 mod motion;
 pub mod scene;
 use super::{Args, Component, Details, Diagnostic, Expr, Frame, Geometry, Result, Unit, json};
 use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
+use collision::{Fits, Press};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,7 +35,7 @@ pub(super) struct Plan {
     pub source: Option<std::path::PathBuf>,
     pub joints: Vec<Joint>,
     pub poses: BTreeMap<String, (usize, usize, Args)>,
-    pub fits: Vec<(String, Expr)>,
+    pub fits: Vec<(usize, usize, String, Expr)>,
     pub checks: Vec<(usize, usize, Expr)>,
     pub pose_only: bool,
 }
@@ -494,12 +496,6 @@ fn place(
     }
     Ok(placed)
 }
-type Threads = BTreeSet<(String, String)>;
-#[derive(Default)]
-struct Interferences {
-    pairs: Vec<String>,
-    engagements: Vec<serde_json::Value>,
-}
 fn contact_error(err: Diagnostic, kind: &str, left: &str, right: &str) -> Diagnostic {
     if err.code != crate::ErrorCode::UnavailableCapability {
         return err;
@@ -510,44 +506,6 @@ fn contact_error(err: Diagnostic, kind: &str, left: &str, right: &str) -> Diagno
     }))
 }
 
-fn collisions(placed: &BTreeMap<String, Geometry>, threads: &Threads) -> Result<Interferences> {
-    let mut result = Interferences::default();
-    let bodies = placed
-        .iter()
-        .map(|(id, g)| Ok((id.as_str(), g, g.contact_body()?)))
-        .collect::<Result<Vec<_>>>()?;
-    let owns = |key: &str, name: &str| {
-        key == name || name.split_once('[').is_some_and(|(base, _)| base == key)
-    };
-    for (i, (name, a, g)) in bodies.iter().enumerate() {
-        'pair: for (other, b, h) in &bodies[i + 1..] {
-            let (Some(g), Some(h)) = (g, h) else {
-                if a.sampled_overlap(b)
-                    .map_err(|err| contact_error(err, "no_collisions", name, other))?
-                {
-                    result.pairs.push(format!("({name}, {other})"));
-                }
-                continue;
-            };
-            let shared = g.shared(h)?;
-            if shared == 0. {
-                continue;
-            }
-            for (bolt, pilot, fastener, recipient) in [(name, other, g, h), (other, name, h, g)] {
-                if threads.iter().any(|(a, b)| owns(a, bolt) && owns(b, pilot))
-                    && fastener.thread_contact(recipient)?
-                {
-                    result
-                        .engagements
-                        .push(json!({"fastener":bolt,"recipient":pilot,"shared_mm3":shared}));
-                    continue 'pair;
-                }
-            }
-            result.pairs.push(format!("({name}, {other})"))
-        }
-    }
-    Ok(result)
-}
 pub(super) struct Mechanism {
     plan: Plan,
     components: BTreeMap<String, Component>,
@@ -673,6 +631,78 @@ impl Mechanism {
             .and_then(|id| self.components[id].design.mechanism.as_ref())
             .ok_or_else(|| Diagnostic::new(format!("expected one subassembly '{path}'")))
     }
+    fn has_component(&self, path: &str) -> bool {
+        if let Some((owner, rest)) = path.split_once('.') {
+            return self.child(owner).is_ok_and(|m| m.has_component(rest));
+        }
+        self.components.contains_key(path) || self.instance_owners.contains_key(path)
+    }
+
+    fn fit<'a>(
+        &self,
+        name: &'a str,
+        e: &'a Expr,
+        placed: &BTreeMap<String, Geometry>,
+        fits: &mut Fits<'a>,
+    ) -> Result<Value> {
+        let (kind, a) = e.call()?;
+        a.validate(
+            2..=2,
+            match kind {
+                "pin_slot" => &["same_way"],
+                "pinched" | "pressed" => &["by"],
+                "threaded" => &["pitch", "min_engagement"],
+                _ => &[],
+            },
+        )?;
+        let (l, r) = (a.pos[0].name()?, a.pos[1].name()?);
+        for k in [l, r] {
+            if !self.has_component(k) {
+                return Err(Diagnostic::new(format!("unknown fit component '{k}'")));
+            }
+        }
+        let data = match kind {
+            "pinched" | "pressed" => {
+                let by = a.get("by")?.positive()?;
+                if kind == "pressed" {
+                    fits.presses.push(Press {
+                        name,
+                        held: l,
+                        holder: r,
+                        by,
+                    });
+                }
+                json!({"kind":kind,"held":l,"holder":r,"interference_mm":by})
+            }
+            "threaded" => {
+                let mut spec = json!({"kind":kind,"fastener":l,"recipient":r});
+                let pitch = a.opt("pitch").map(Expr::positive).transpose()?;
+                if let Some(p) = pitch {
+                    spec["pitch_mm"] = json!(p);
+                }
+                let required = a.opt("min_engagement").map(Expr::positive).transpose()?;
+                match (placed.get(l), placed.get(r)) {
+                    (Some(bolt), Some(nut)) if bolt.has_threads() && nut.has_threads() => {
+                        spec["engagement"] = bolt.engagement(nut, pitch, required)?;
+                    }
+                    _ if required.is_some() => {
+                        return Err(Diagnostic::new(
+                            "min_engagement requires two modeled components",
+                        ));
+                    }
+                    _ => {
+                        fits.threads.push((l, r));
+                    }
+                }
+                spec
+            }
+            "pin_slot" => json!({"kind":kind,"slot":l,"pin":r,"same_way":a.flag("same_way")?}),
+            "motor" => json!({"kind":kind,"drive":l,"driven":r}),
+            _ => return Err(Diagnostic::new("unsupported fit")),
+        };
+        Ok(data)
+    }
+
     fn validate(&self, args: &Args) -> Result<()> {
         let (own, children) = self.split_pose(args);
         coordinates(&self.plan, &own)?;
@@ -825,61 +855,11 @@ impl Mechanism {
             previous.map(|p| &p.geometry),
         )?;
         let mut relationships = BTreeMap::new();
-        let mut threads = Threads::new();
-        for (name, e) in &plan.fits {
-            let (kind, a) = e.call()?;
-            a.validate(
-                2..=2,
-                match kind {
-                    "pin_slot" => &["same_way"],
-                    "pinched" | "pressed" => &["by"],
-                    "threaded" => &["pitch", "min_engagement"],
-                    _ => &[],
-                },
-            )?;
-            let (l, r) = (a.pos[0].name()?, a.pos[1].name()?);
-            for k in [l, r] {
-                let nested = k.split_once('.').is_some_and(|(owner, item)| {
-                    instances.get(owner).is_some_and(|v| {
-                        v.details.metadata["components"]
-                            .as_array()
-                            .is_some_and(|cs| cs.iter().any(|c| c["id"] == item))
-                    })
-                });
-                if !components.contains_key(k) && !placed.contains_key(k) && !nested {
-                    return Err(Diagnostic::new(format!("unknown fit component '{k}'")));
-                }
-            }
-            let data = match kind {
-                "pinched" | "pressed" => {
-                    json!({"kind":kind,"held":l,"holder":r,"interference_mm":a.get("by")?.positive()?})
-                }
-                "threaded" => {
-                    let mut spec = json!({"kind":kind,"fastener":l,"recipient":r});
-                    let pitch = a.opt("pitch").map(Expr::positive).transpose()?;
-                    if let Some(p) = pitch {
-                        spec["pitch_mm"] = json!(p);
-                    }
-                    let required = a.opt("min_engagement").map(Expr::positive).transpose()?;
-                    match (placed.get(l), placed.get(r)) {
-                        (Some(bolt), Some(nut)) if bolt.has_threads() && nut.has_threads() => {
-                            spec["engagement"] = bolt.engagement(nut, pitch, required)?;
-                        }
-                        _ if required.is_some() => {
-                            return Err(Diagnostic::new(
-                                "min_engagement requires two modeled components",
-                            ));
-                        }
-                        _ => {
-                            threads.insert((l.to_owned(), r.to_owned()));
-                        }
-                    }
-                    spec
-                }
-                "pin_slot" => json!({"kind":kind,"slot":l,"pin":r,"same_way":a.flag("same_way")?}),
-                "motor" => json!({"kind":kind,"drive":l,"driven":r}),
-                _ => return Err(Diagnostic::new("unsupported fit")),
-            };
+        let mut fits = Fits::default();
+        for (line, column, name, expr) in &plan.fits {
+            let data = self
+                .fit(name, expr, &placed, &mut fits)
+                .map_err(|err| err.at_statement(*line, *column))?;
             relationships.insert(name, data);
         }
         let checks = if pose.is_some() {
@@ -950,12 +930,12 @@ impl Mechanism {
                 {
                     a.validate_signature(&schema::NO_COLLISIONS)?;
                     let continuous = a.flag("continuous")?;
-                    let Interferences { pairs, engagements } = collisions(&placed, &threads)?;
-                    if !pairs.is_empty() {
+                    let mut contacts = fits.collisions(&placed)?;
+                    if !contacts.pairs.is_empty() {
                         let mut msg = format!(
                             "no_collisions failed: {} colliding pairs: {}",
-                            pairs.len(),
-                            pairs.join(", ")
+                            contacts.pairs.len(),
+                            contacts.pairs.join(", ")
                         );
                         for (name, r) in &relationships {
                             if r["kind"] == "threaded" {
@@ -965,7 +945,7 @@ impl Mechanism {
                             }
                         }
                         return Err(Diagnostic::new(msg)
-                            .with_check(json!({"kind":k,"status":"failed","pairs":pairs})));
+                            .with_check(contacts.report(json!({"kind":k,"status":"failed"}))));
                     }
                     let mut samples = BTreeMap::new();
                     let mut drives = BTreeMap::new();
@@ -1018,28 +998,37 @@ impl Mechanism {
                                 let sampled = coordinates(plan, &at)?;
                                 let sample =
                                     place(self, &instances, &sampled, &mut world.clone(), None)?;
-                                let hits = collisions(&sample, &threads)?.pairs;
-                                if !hits.is_empty() {
+                                let hits = fits.collisions(&sample)?;
+                                if !hits.pairs.is_empty() {
                                     return Err(Diagnostic::new(format!(
                                         "no_collisions failed at {name}={q} {}: {}",
                                         if u == Unit::Length { "mm" } else { "deg" },
-                                        hits.join(", ")
+                                        hits.pairs.join(", ")
                                     ))
-                                    .with_check(json!({"kind":k,"status":"failed","pairs":hits,
-                                        "driver":name,"position":q,"unit":u.symbol()})));
+                                    .with_check(hits.report(json!({"kind":k,"status":"failed",
+                                        "driver":name,"position":q,"unit":u.symbol()}))));
+                                }
+                                for mut fit in hits.presses {
+                                    if !contacts.presses.iter().any(|p| {
+                                        p["held"] == fit["held"] && p["holder"] == fit["holder"]
+                                    }) {
+                                        fit["driver"] = name.into();
+                                        fit["position"] = q.into();
+                                        fit["unit"] = u.symbol().into();
+                                        contacts.presses.push(fit);
+                                    }
                                 }
                             }
                             samples.insert(name, 21);
                         }
                     }
-                    if !engagements.is_empty() {
+                    if !contacts.engagements.is_empty() {
                         details.diagnostics.push(Warning::new(WarningCode::ThreadFit, "Threaded fits account for interference confined to coaxial shank and pilot envelopes. Verify the thread form and material before manufacture."));
                     }
                     if plan.pose_only && !drives.is_empty() {
-                        return Ok(json!({"kind":k,"name":"no_collisions()","status":"not_run",
+                        return Ok(contacts.report(json!({"kind":k,"name":"no_collisions()","status":"not_run",
                             "continuous":continuous,"drivers":drives.keys().collect::<Vec<_>>(),
-                            "detail":"no component collisions at the selected pose. The motion sweep was not run",
-                            "thread_engagements":engagements}));
+                            "detail":"no component collisions at the selected pose. The motion sweep was not run"})));
                     }
                     if continuous {
                         let path = motion::Path {
@@ -1047,25 +1036,30 @@ impl Mechanism {
                             instances: &instances,
                             world: &world,
                         };
-                        let intervals = path.verify(&active, &drives)?;
-                        return Ok(json!({"kind":k,"name":"no_collisions()","continuous":true,
+                        let intervals = path.verify(&active, &drives, &fits)?;
+                        return Ok(contacts.report(json!({"kind":k,"name":"no_collisions()","continuous":true,
                             "intervals":intervals,"drivers":drives.keys().collect::<Vec<_>>(),
-                            "detail":"positive separation over synchronized linear travel from lower to upper limits",
-                            "thread_engagements":engagements}));
+                            "detail":"positive separation over synchronized linear travel from lower to upper limits"})));
                     }
                     let detail = if samples.is_empty() {
-                        if engagements.is_empty() {
+                        if !contacts.presses.is_empty() {
+                            "no collisions outside verified fits"
+                        } else if contacts.engagements.is_empty() {
                             "no component collisions detected"
                         } else {
                             "no collisions outside declared thread envelopes"
                         }
                     } else {
                         details.diagnostics.push(Warning::new(WarningCode::SampledMotion, "Collision sweep samples each joint independently. Collisions between samples or during combined motion can be missed."));
-                        "no component collisions at the selected pose and 21 samples per driver"
+                        if contacts.presses.is_empty() {
+                            "no component collisions at the selected pose and 21 samples per driver"
+                        } else {
+                            "no collisions outside verified fits at the selected pose and 21 samples per driver"
+                        }
                     };
                     Ok(
-                        json!({"kind":k,"name":"no_collisions()","measured":null,"limit":null,
-                        "unit":null,"detail":detail,"samples":samples,"thread_engagements":engagements}),
+                        contacts.report(json!({"kind":k,"name":"no_collisions()","measured":null,
+                        "limit":null,"unit":null,"detail":detail,"samples":samples})),
                     )
                 } else {
                     Err(unsupported())

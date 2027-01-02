@@ -275,6 +275,7 @@ fn run(args: &[String], as_json: bool) -> Result<(), Value> {
             println!("  poses: {}", details.poses.join(", "));
         }
         for c in &details.checks {
+            print_press_fits(c, false);
             if (command == "info" || c["status"] == "not_run")
                 && let Some(text) = c["detail"].as_str()
             {
@@ -370,6 +371,34 @@ fn replace_output(_: &Path, _: &[u8]) -> std::io::Result<()> {
     ))
 }
 
+fn print_press_fits(check: &Value, failed: bool) {
+    let Some(fits) = check["press_fits"].as_array() else {
+        return;
+    };
+    let prefix = check["instance"]
+        .as_str()
+        .map_or_else(String::new, |p| format!("[{p}] "));
+    for fit in fits {
+        let measured = fit["measured_mm"]
+            .as_f64()
+            .map_or_else(|| "unknown".into(), |v| format!("{v:.7} mm"));
+        let line = format!(
+            "{prefix}press fit {} ({}, {}): {}, declared {} mm, measured {measured}. {}",
+            fit["name"].as_str().unwrap_or_default(),
+            fit["held"].as_str().unwrap_or_default(),
+            fit["holder"].as_str().unwrap_or_default(),
+            fit["status"].as_str().unwrap_or_default(),
+            fit["declared_mm"],
+            fit["reason"].as_str().unwrap_or_default()
+        );
+        if failed {
+            eprintln!("{line}")
+        } else {
+            println!("{line}")
+        }
+    }
+}
+
 fn print_warning(w: &Value) {
     eprintln!(
         "{}:{}:{}: {} [{}] {}",
@@ -400,6 +429,7 @@ fn main() -> ExitCode {
                 eprint!("{path}:{line}:{column}: ");
             }
             eprintln!("{}", e["message"].as_str().unwrap_or("compilation failed"));
+            print_press_fits(&e["check"], true);
             if let Some(chain) = e["import_chain"].as_array() {
                 for parent in chain.iter().rev().filter_map(Value::as_str) {
                     eprintln!("  imported by {parent}");
