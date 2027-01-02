@@ -549,7 +549,7 @@ impl Part {
                 let thread = threads::Metric::parse(spec)?;
                 d.metadata["threads"][id] = serde_json::json!(spec);
                 if modeled {
-                    let sign = paths::hand(a)?;
+                    let sign = self.thread_hand(a)?;
                     let class = a.opt("class").map(Expr::text).transpose()?;
                     threads::tolerance(thread.major, thread.pitch, class, true)?;
                     tap = Some((thread, sign));

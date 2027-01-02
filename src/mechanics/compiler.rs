@@ -70,6 +70,7 @@ impl Brep {
 struct Design {
     title: String,
     file: String,
+    preserves_thread_hand: bool,
     features: BTreeMap<String, (usize, usize)>,
     face_colors: kernel::FaceColors,
     scope: Scope,
@@ -155,6 +156,7 @@ fn load(input: &mut Input<'_>, drives: Option<&Args>) -> Result<Design> {
             drives,
         }),
         input.path,
+        false,
     )?;
     d.details.dependencies = project.names();
     project.roots = std::mem::take(&mut d.imports);
@@ -272,6 +274,7 @@ fn evaluate(
     vars: &Scope,
     motion: Option<assembly::Motion<'_>>,
     path: Option<&Path>,
+    mirrored: bool,
 ) -> Result<Design> {
     let drill_profile = kernel::can_sweep_plate(&program);
     let mut d = Design {
@@ -383,7 +386,7 @@ fn evaluate(
                         None
                     };
                     let child = project
-                        .load(file, kind, &settings)
+                        .load(file, kind, &settings, mirrored ^ mirror.is_some())
                         .map_err(|e| assembly::instance_error(&id, e))?;
                     d.imports.insert(id.clone(), Dependency(child.clone()));
                     for (k, v) in &child.scope {
@@ -481,7 +484,7 @@ fn evaluate(
                         };
                         let g = match source {
                             Expr::Text(f) if f.ends_with(".part") || f.ends_with(".acl") => {
-                                let stock = project.load(f, "part", &Scope::new())?;
+                                let stock = project.load(f, "part", &Scope::new(), mirrored)?;
                                 d.imports.insert(id.clone(), Dependency(stock.clone()));
                                 d.details
                                     .diagnostics
@@ -503,6 +506,10 @@ fn evaluate(
                         };
                         part.import_stock(&id, g, a)?;
                     } else {
+                        if a.partdown2 && (op == "thread" || (op == "hole" && a.flag("modeled")?)) {
+                            d.preserves_thread_hand = true;
+                            part.reverse_threads = mirrored;
+                        }
                         part.feature(&id, op, a, &mut d.details, operation)?;
                     }
                     d.details.diagnostics.extend(part.cut_warning.take());
@@ -628,6 +635,10 @@ fn evaluate(
             .code(crate::ErrorCode::InvalidParameter)
             .choices(d.params.iter().map(|p| &p.name)));
     }
+    d.preserves_thread_hand |= d
+        .imports
+        .values()
+        .any(|child| child.0.preserves_thread_hand);
     d.geometry = if asm {
         d.details.metadata = json!({"components":parts});
         if components.values().any(|c| c.design.geometry.sampled()) {

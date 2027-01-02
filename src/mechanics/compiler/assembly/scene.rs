@@ -230,7 +230,7 @@ impl Assets {
                 self.collect(child, &format!("{path}."), mirror)?;
                 continue;
             }
-            let geometry = geometry_id(design);
+            let geometry = geometry_id(design, mirror.is_some());
             if let Entry::Vacant(entry) = self.geometries.entry(geometry.clone()) {
                 entry.insert(design.shared_mesh()?);
             }
@@ -261,8 +261,11 @@ impl Design {
     }
 }
 
-fn geometry_id(design: &Design) -> String {
+fn geometry_id(design: &Design, mirrored: bool) -> String {
     let mut id = design.file.clone();
+    if mirrored && design.preserves_thread_hand {
+        id.push_str(";mirrored_threads");
+    }
     for parameter in design.parameters() {
         id.push_str(&format!(";{}={}", parameter.name, parameter.value));
     }

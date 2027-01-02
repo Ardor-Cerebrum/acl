@@ -1000,6 +1000,88 @@ fn variable_pitch_and_profile_shift_produce_solids_and_disclose_approximations()
     }
 }
 
+fn check_custom_thread(
+    model: &ardor_cad::Model,
+    id: &str,
+    start: f64,
+    pitch: f64,
+    root: f64,
+    crest: f64,
+) {
+    use springrep::{math::Vec3, rays::Rays, step};
+    let profile = &model.details.metadata["thread_geometry"][id];
+    let flat = pitch / if root > crest { 4. } else { 6. };
+    let flank = (root - crest).abs() / 3_f64.sqrt();
+    assert_eq!(profile["included_angle_deg"], 60);
+    assert_eq!(profile.get("class"), Some(&serde_json::Value::Null));
+    close(profile["root_flat_mm"].as_f64().unwrap(), flat);
+    close(
+        profile["crest_flat_mm"].as_f64().unwrap(),
+        pitch - flat - 2. * flank,
+    );
+    assert_eq!(
+        model.details.diagnostics[0].code,
+        WarningCode::ThreadProfile
+    );
+    let solid = step::read_part(model.step().unwrap().as_bytes(), id).unwrap();
+    let rays = Rays::new(&solid).unwrap();
+    let mid = (flat + flank) / 2.;
+    for (z, r) in [
+        (0., root),
+        (mid, (root + crest) / 2.),
+        (pitch / 2., crest),
+        (pitch - mid, (root + crest) / 2.),
+        (pitch, root),
+    ] {
+        let origin = Vec3::new(0., 0., start + pitch / 4. + z);
+        let hits = rays
+            .cast(origin, Vec3::Y, (0., root.max(crest) + 0.1))
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        close(hits[0].t, r);
+    }
+}
+
+#[test]
+fn partdown2_mirrored_assemblies_preserve_thread_hand() {
+    use springrep::{math::Vec3, rays::Rays, step};
+
+    let pair = r#"partdown 2 assembly "Pair" {
+        use first=assembly("unit.asm",mirror:yz)
+        use second=assembly("unit.asm")
+    }"#;
+    let unit = r#"partdown 2 assembly "Unit" { use pin=part("pin.part",mirror:yz) }"#;
+    for (hand, sign) in [("right", 1.), ("left", -1.)] {
+        let pin = format!(
+            r#"partdown 2 part "Pin" {{
+            param r: length = 3
+            sketch s on xy {{ a=circle(r:r,center:[7,0]) }}
+            b=extrude(s,4)
+            t=thread(b.sides,from:b.end,pitch:1,depth:0.3,hand:{hand})
+        }}"#
+        );
+        let files = [
+            ("pair.asm".into(), pair.into()),
+            ("unit.asm".into(), unit.into()),
+            ("pin.part".into(), pin),
+        ];
+        let session =
+            AssemblySession::from_sources("pair.asm", files.into(), &Overrides::new(), None)
+                .unwrap();
+        let scene = session.scene().unwrap();
+        assert_eq!(scene.assets.geometries.len(), 2);
+        let solid = step::read_part(session.step().unwrap().as_bytes(), "pair").unwrap();
+        let rays = Rays::new(&solid).unwrap();
+        for side in [1., -1.] {
+            let origin = Vec3::new(side * 7., 0., 2. + sign * side / 4.);
+            let hits = rays.cast(origin, Vec3::Y, (-4., 4.)).unwrap();
+            assert_eq!(hits.len(), 2);
+            close(hits[0].t, -3.);
+            close(hits[1].t, 2.7);
+        }
+    }
+}
+
 #[test]
 fn external_thread_removes_material_and_rejects_unsupported_options() {
     let src = include_str!("../examples/stud.acl");
@@ -1035,6 +1117,7 @@ fn external_thread_removes_material_and_rejects_unsupported_options() {
     )
     .unwrap();
     assert!(shallow.solid.volume_mm3() > m.solid.volume_mm3());
+    check_custom_thread(&shallow, "teeth", 12.25, 1.25, 3.75, 4.);
     for replacement in [
         r#"length:5,class:"6H""#,
         "length:5,runout:4",
@@ -1066,6 +1149,7 @@ fn metric_holes_distinguish_drills_from_helical_flanks() {
     let groove = &cut.details.metadata["thread_geometry"]["groove"];
     assert_eq!(groove["length_mm"], 5.);
     assert_eq!(groove["major_mm"], 7.);
+    check_custom_thread(&cut, "groove", 1.5, 1.5, 3.5, 3.);
     let area = (2000. - cut.solid.volume_mm3()) / 5.;
     assert!((PI * 9. ..PI * 12.25).contains(&area));
     let tapped = block.replace("\"M12\"", "\"M8×1\",modeled:true,hand:left");

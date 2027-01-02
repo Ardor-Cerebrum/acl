@@ -50,6 +50,11 @@ struct ThreadStock {
 }
 
 impl Part {
+    pub(super) fn thread_hand(&self, a: &Args) -> Result<f64> {
+        let sign = hand(a)?;
+        Ok(if self.reverse_threads { -sign } else { sign })
+    }
+
     pub(super) fn thread(&mut self, id: &str, a: &Args, details: &mut Details) -> Result<()> {
         let custom = a.opt("depth").is_some();
         a.validate(
@@ -146,7 +151,7 @@ impl Part {
             .transpose()?
             .unwrap_or(0.);
         let start = height - length;
-        let hand = hand(a)?;
+        let hand = self.thread_hand(a)?;
         let major = 2. * radius;
         let allowance = tolerance(major, pitch, class, false)?;
         let crest = radius - allowance / 2.;
@@ -220,8 +225,9 @@ impl Part {
             .transpose()?
             .unwrap_or(available);
         let lo = hi - length;
-        let flat = pitch / if inside { 8. } else { 12. };
-        let margin = (pitch / 2. - flat) * 3_f64.sqrt() - depth;
+        let root_flat = pitch / if inside { 4. } else { 6. };
+        let margin = (pitch - root_flat) / 2. * 3_f64.sqrt() - depth;
+        let crest_flat = 2. * margin / 3_f64.sqrt();
         if length > available + 1e-8
             || length <= 0.
             || margin <= 1e-6
@@ -230,15 +236,15 @@ impl Part {
             return Err(Diagnostic::new("invalid thread depth, pitch or length"));
         }
         let overlap = (pitch * 0.04).min(margin / 2.).min(radius / 4.);
-        let half = flat + (depth + overlap) / 3_f64.sqrt();
+        let half = root_flat / 2. + (depth + overlap) / 3_f64.sqrt();
         let (outer, inner) = if inside {
-            ((radius + depth, flat), (radius - overlap, half))
+            ((radius + depth, root_flat / 2.), (radius - overlap, half))
         } else {
-            ((radius + overlap, half), (radius - depth, flat))
+            ((radius + overlap, half), (radius - depth, root_flat / 2.))
         };
         let cutter = flanks(0., outer, inner);
         let start = axis.translated(axis.z * (lo - pitch));
-        let hand = hand(a)?;
+        let hand = self.thread_hand(a)?;
         let mut tool = groove(id, &start, &cutter, pitch, length + 2. * pitch, hand)?;
         if lo > body_lo + 1e-8 {
             tool = boolean::split(&tool, axis.origin + axis.z * lo, axis.z)?.0;
@@ -254,11 +260,14 @@ impl Part {
         details.metadata["thread_geometry"][id] = serde_json::json!({
             "major_mm":2.*major, "minor_mm":2.*minor, "pitch_mm":pitch,
             "depth_mm":depth, "length_mm":length, "internal":inside,
+            "included_angle_deg": 60, "root_flat_mm": root_flat,
+            "crest_flat_mm": crest_flat, "class": null,
             "hand": if hand>0. {"right"} else {"left"}
         });
+        let side = if inside { "internal" } else { "external" };
         details.diagnostics.push(Warning::new(
             WarningCode::ThreadProfile,
-            "Custom thread uses a flat-root 60 degree profile without a tolerance class.",
+            format!("Custom {side} thread '{id}' uses a 60° profile with a {root_flat:.6} mm root flat and no tolerance class. Check the mating profile and phase."),
         ));
         Ok(tool)
     }

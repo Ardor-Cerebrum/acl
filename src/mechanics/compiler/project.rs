@@ -98,7 +98,7 @@ pub(crate) struct Project {
     files: BTreeMap<String, Source>,
     pending: BTreeSet<String>,
     pub roots: Dependencies,
-    definitions: BTreeMap<Rc<Binding>, Weak<Design>>,
+    definitions: BTreeMap<(Rc<Binding>, bool), Weak<Design>>,
     total: usize,
     builds: usize,
     pub pose_only: bool,
@@ -254,26 +254,41 @@ impl Project {
             .map(|s| s.bytes)
             .map_err(|e| e.code(crate::ErrorCode::ImportFailed))
     }
-    pub(super) fn load(&mut self, name: &str, kind: &str, vars: &Scope) -> Result<Rc<Design>> {
+    pub(super) fn load(
+        &mut self,
+        name: &str,
+        kind: &str,
+        vars: &Scope,
+        mirrored: bool,
+    ) -> Result<Rc<Design>> {
         if self.pending.len() >= 16 || !self.pending.insert(name.into()) {
             return Err(
                 Diagnostic::new(format!("cyclic or too deep import: {name}"))
                     .code(crate::ErrorCode::ImportFailed),
             );
         }
-        let result = self.load_source(name, kind, vars);
+        let result = self.load_source(name, kind, vars, mirrored);
         self.pending.remove(name);
         result
     }
 
-    fn load_source(&mut self, name: &str, kind: &str, vars: &Scope) -> Result<Rc<Design>> {
+    fn load_source(
+        &mut self,
+        name: &str,
+        kind: &str,
+        vars: &Scope,
+        mirrored: bool,
+    ) -> Result<Rc<Design>> {
         let wrong_kind = || {
             Diagnostic::new(format!("wrong design type for '{name}'"))
                 .code(crate::ErrorCode::ImportFailed)
         };
-        let binding = Binding::arguments(name, kind, vars);
+        let binding = Binding::arguments(name, kind, vars).map(Rc::new);
         if let Some(key) = &binding
-            && let Some(design) = self.definitions.get(key).and_then(Weak::upgrade)
+            && let Some(design) = self
+                .definitions
+                .get(&(key.clone(), mirrored))
+                .and_then(Weak::upgrade)
         {
             return Ok(design);
         }
@@ -322,7 +337,9 @@ impl Project {
             (tokens, header, vars, None)
         };
         let child = syntax::parse(&tokens, &header)
-            .and_then(|program| super::evaluate(self, program, &header, vars, None, Some(&path)))
+            .and_then(|program| {
+                super::evaluate(self, program, &header, vars, None, Some(&path), mirrored)
+            })
             .map_err(here)?;
         #[cfg(feature = "electronics")]
         let child = if board.is_some() {
@@ -334,14 +351,19 @@ impl Project {
         } else {
             child
         };
-        let child = self.share(name, child);
+        let child = self.share(name, child, mirrored);
         if let Some(key) = binding {
-            self.definitions.insert(Rc::new(key), Rc::downgrade(&child));
+            if !child.preserves_thread_hand {
+                self.definitions
+                    .insert((key.clone(), !mirrored), Rc::downgrade(&child));
+            }
+            self.definitions
+                .insert((key, mirrored), Rc::downgrade(&child));
         }
         Ok(child)
     }
 
-    fn share(&mut self, name: &str, child: Design) -> Rc<Design> {
+    fn share(&mut self, name: &str, child: Design, mirrored: bool) -> Rc<Design> {
         let params = child.parameters();
         if params.is_empty() {
             return Rc::new(child);
@@ -350,7 +372,10 @@ impl Project {
             file: name.into(),
             values: params.iter().map(|p| p.value.to_bits()).collect(),
         };
-        let entry = self.definitions.entry(Rc::new(key)).or_default();
+        let entry = self
+            .definitions
+            .entry((Rc::new(key), mirrored && child.preserves_thread_hand))
+            .or_default();
         entry.upgrade().unwrap_or_else(|| {
             let design = Rc::new(child);
             *entry = Rc::downgrade(&design);
