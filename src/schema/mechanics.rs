@@ -972,7 +972,7 @@ sig!(
         opt!("hand", "enum", Some("right")).choices(&["left", "right"]),
         req!("depth", "positive_length", "mm")
     ],
-    "Explicit depth accepts bore walls; thread dimensions must fit.",
+    "Explicit radial depth on a cylinder or bore. Flat-root 60° profile without a tolerance class. Verify mating geometry and phase.",
     "threaded = thread(body.sides, pitch: 1 mm, length: 4 mm, depth: 0.4 mm)"
 );
 sig!(

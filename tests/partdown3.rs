@@ -42,14 +42,6 @@ fn area_of_a_semi_circle_and_true_ellipse() {
         "sketch p on xy { curve=path([-4,0],line([4,0]),arc([-4,0],through:[0,4])) } b=extrude(p,5)",
     );
     close(half.solid.volume_mm3(), PI * 40.);
-    let arc = "sketch p on xy { curve=path([4.00002,0],arc([-4,0],center:[0,0])) } b=extrude(p,5)";
-    let rounded = part(arc);
-    close(rounded.solid.volume_mm3(), PI * 40.);
-    assert_eq!(
-        rounded.details.diagnostics[0].code,
-        ardor_cad::WarningCode::ArcProjection
-    );
-    invalid(&arc.replace("4.00002", "4.001"));
     let oval = part("sketch p on xy { curve=ellipse(10 mm,16 mm) } b=extrude(p,3 mm)");
     close(oval.solid.volume_mm3(), PI * 120.);
     let clipped =
@@ -69,6 +61,52 @@ fn area_of_a_semi_circle_and_true_ellipse() {
     assert!(half.details.warnings.iter().any(|w| w.contains("0.002 mm")));
     invalid("sketch p on xy { a=spline([[0,0],[4,0]]) } b=extrude(p,1)");
     invalid("sketch p on xy { line=path([0,0],arc([5,0],through:[3,0])) } b=extrude(p,2)");
+}
+
+#[test]
+fn rounded_arc_starts_keep_the_closing_line_connected() {
+    let ring = |outer: f64, inner: f64, explicit: bool| {
+        let end = if explicit {
+            format!(",line([{outer},0])")
+        } else {
+            String::new()
+        };
+        format!(
+            "sketch p on xy {{
+            curve=path([{outer},0],arc([-4,0],center:[0,0]),
+                       line([-{inner},0]),arc([2,0],center:[0,0],way:cw){end})
+        }} b=extrude(p,5)"
+        )
+    };
+    for (outer, inner, explicit) in [
+        (4.000006, 2., true),
+        (4.000007, 2., false),
+        (3.999953, 2., true),
+        (3.999954, 2., false),
+        (4., 2.00005, true),
+        (4.00002, 1.99998, true),
+    ] {
+        let model = part(&ring(outer, inner, explicit));
+        let warnings = &model.details.diagnostics;
+        let corrections = [(1, outer - 4.), (3, inner - 2.)];
+        let expected = corrections.into_iter().filter(|(_, d)| *d != 0.);
+        assert_eq!(warnings.len(), expected.clone().count());
+        for (w, (segment, delta)) in warnings.iter().zip(expected) {
+            assert_eq!(w.code, WarningCode::ArcProjection);
+            assert!(
+                w.message
+                    .contains(&format!("segment {segment} by {:.9} mm", delta.abs()))
+            );
+        }
+        let solid = springrep::step::read_part(model.step().unwrap().as_bytes(), "ring").unwrap();
+        assert!(springrep::check::check(&solid).is_empty());
+        assert_eq!(solid.vertex_ids().count(), 8);
+        close(springrep::measure::volume(&solid), PI * 30.);
+    }
+    invalid(&ring(4.000051, 2., false));
+    invalid(
+        "sketch p on xy { s=path([4,0],arc([0,4],center:[0,0]),arc([-4.00002,0],center:[0,0])) } b=extrude(p,1)",
+    );
 }
 
 #[test]

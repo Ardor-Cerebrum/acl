@@ -444,12 +444,14 @@ fn closed_spline(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
 }
 
 fn path_segments(a: &Args, warnings: &mut Vec<Warning>, native: bool) -> Result<Vec<NamedSegment>> {
+    const MAX_PROJECTION_MM: f64 = 0.00005;
     a.validate_signature(&schema::PATH)?;
-    let mut first = point(&a.pos[0])?;
-    let mut p = first;
+    let origin = point(&a.pos[0])?;
+    let mut first = origin;
+    let mut p = origin;
     let mut segments = Vec::new();
     let mut last_line = None;
-    for e in &a.pos[1..] {
+    for (i, e) in a.pos.iter().enumerate().skip(1) {
         let (name, b) = e.call()?;
         if name == "spline" {
             let curve = spline_run(p, SplineContext::Path(last_line), b, warnings)?;
@@ -477,29 +479,45 @@ fn path_segments(a: &Args, warnings: &mut Vec<Warning>, native: bool) -> Result<
                 &[]
             },
         )?;
-        let q = point(&b.pos[0])?;
+        let mut q = point(&b.pos[0])?;
         match name {
             "line" => {
+                if i + 1 == a.pos.len() && q == origin {
+                    q = first;
+                }
                 segments.push(NamedSegment::line(p, q, "side"));
                 last_line = Some(p);
             }
             "arc" => {
                 let (c, r, sign) = arc(p, q, b)?;
-                let err = (p.dist(c) - r).abs();
-                if err > 0.00005 || r < 1e-8 || p.dist(c) < 1e-8 {
-                    return Err(Diagnostic::new("endpoints are not on the same arc"));
+                let distance = p.dist(c);
+                if r < 1e-8 || distance < 1e-8 {
+                    return Err(Diagnostic::new("arc endpoint coincides with its centre"));
                 }
-                if err > 1e-9 && (last_line.is_some() || segments.is_empty()) {
-                    p = c + (p - c) * (r / p.dist(c));
+                let err = (distance - r).abs();
+                if distance > r + MAX_PROJECTION_MM || distance < r - MAX_PROJECTION_MM {
+                    return Err(Diagnostic::new(format!(
+                        "Path segment {i} arc radii differ by {err:.9} mm (limit {MAX_PROJECTION_MM} mm). Check the centre and endpoints."
+                    )));
+                }
+                if err > 1e-9 {
+                    p = c + (p - c) * (r / distance);
                     if let Some(prev) = last_line {
                         segments.pop();
                         segments.push(NamedSegment::line(prev, p, "side"));
-                    } else {
+                    } else if segments.is_empty() {
                         first = p;
+                    } else {
+                        return Err(Diagnostic::new(format!(
+                            "Path segment {i} arc starts {err:.9} mm off its circle. Adjust the shared curve endpoint."
+                        )));
                     }
                     warnings.push(Warning::new(
                         WarningCode::ArcProjection,
-                        "Projected a rounded line endpoint onto its arc within 0.00005 mm.",
+                        format!(
+                            "Projected the start of arc segment {i} by {err:.9} mm to [{:.9}, {:.9}] mm (limit {MAX_PROJECTION_MM} mm).",
+                            p.x, p.y
+                        ),
                     ));
                 }
                 let start = direction(p - c);
@@ -512,6 +530,11 @@ fn path_segments(a: &Args, warnings: &mut Vec<Warning>, native: bool) -> Result<
         p = q;
     }
     if p.dist(first) > 1e-8 {
+        if p == origin {
+            return Err(Diagnostic::new(
+                "cannot move the path start away from the closing curve",
+            ));
+        }
         segments.push(NamedSegment::line(p, first, "side"))
     }
     Ok(segments)
