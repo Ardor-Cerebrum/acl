@@ -47,7 +47,7 @@ The compiler reads ACL and the supported Partdown dialects into the same syntax 
 In `partdown 2` files, an unmarked offset added to or subtracted from a length uses millimetres. For example, `height - abs(-6.1)`, `max(12, height - 5)` and `height + 1.524 / tan(60 deg)` all return lengths. `min` and `max` can take the length unit from either argument. In ACL 1 and Partdown 3 the first argument still sets the expected unit, so use `max(12 mm, height - 5 mm)`. A declared ratio, an angle or a length divided by a length cannot replace the offset. ACL 1 and Partdown 3 retain their own unit rules when importing these files. A Partdown 2 manufacturing alternative such as `or made by forge then machine as "Hot forging"` exposes its label in `details.metadata.routes`.
 
 - Declare dimensions with `param` and `let`. Use `let box = formula(w, is: rect(w, w))` for a reusable profile. A comparison like `check pitch >= wire + 0.4 mm` blocks a part that violates a design constraint. An assembly can compare its components with `check base.width >= lid.width + 2 mm`. A violated comparison returns `check_failed`. Incompatible units yield `invalid_design` with check status `not_run`.
-- `stroke([0,0], spline([[4,2],[9,1],[14,3]]), width: 2 mm)` follows one open spline with round caps. The centreline is approximated with chords before combining the strips. The 0.002 mm bound applies to the centreline only. The `spline_chords` warning blocks strict export.
+- `stroke([0,0], spline([[5,2],[11,2],[16,0]]), width: 2 mm)` follows one [open spline](#open-spline-strokes) with round caps. Changing the file header can change the curve between stations.
 - Declare sketches on `xy`, `xz`, `yz`, a named frame or a feature face. An offset follows the plane normal. For example, `xz(4 mm)` lies at Y = −4 mm. Profile names used by other profiles are construction geometry. The remaining profiles are combined.
 - Combine profiles with `+`, `-` and `&`. Place shapes with `turn`, `mirror`, `spin` and `repeat`. Point lists can come from `grid`, `row`, `ring`, `mirrored` and rectangular or circular `spread`. Use `plot(u, from: -1, to: 1, count: 5, at: [u * 5 mm, 0])` to sample an expression at equal intervals including the endpoints. The local variable is scoped to `at`. Counts range from 2 to 1024. Lists use zero-based indices.
 - An extrusion adds material. `cut(plan)` crosses the entire part on both sides of the sketch. A depth limits the cut to the negative normal. A negative `from` offset starts it above the plane. `cut(plan, axis: y)` makes a revolved cut. `hole` supports depths, counterbores, 90° countersinks and selected metric pilot sizes.
@@ -80,6 +80,17 @@ In `partdown 2` files, an unmarked offset added to or subtracted from a length u
 - A part or assembly instance can specify `mirror: yz`, `xz` or `xy`. ACL solves nested drives in the local frame, then reflects the geometry, frame origins and X and Z axes. Mating uses a right-handed frame. For example, `use left = assembly("arm.asm", mirror: yz)` can move independently of another instance of the same file. A revolute joint can record a declared component with `motor: drive`. This association does not simulate torque or dynamics.
 - `fit seat = pressed(pin, sleeve, by: 0.1 mm)` records the specified interference in the assembly metadata. Collision checks still test the two solids.
 - With `fit threads = threaded(screw, receiver)`, `check no_collisions()` can recognize interference confined to a coaxial shank and pilot. The pilot radius must be at least 75% of the shank radius and smaller than it. ACL tests the remaining geometry on a temporary copy and reports the original overlap in `thread_engagements` with a warning. Misalignment, a head fouling the part or contact beyond the bore can still fail. The ratio is a modelling heuristic. Use thread tables and material-specific constraints for design.
+
+### Open spline strokes
+
+The starting point and the list of stations define the centreline. Coordinates and width are in millimetres after unit conversion. Both caps have radius `width / 2`.
+
+- **Partdown 2** uses uniform Catmull–Rom interpolation. Each span takes one parameter step. The tangent at station `i` is `(P[i+1] - P[i-1]) / 2`. Repeat the nearest endpoint for a missing neighbour, giving half the adjacent chord at each end.
+- **ACL 1 and Partdown 3** use parameter steps equal to the square root of each chord length. Two points give a line and three give a quadratic. Four or more give a cubic with not-a-knot end conditions. The interpolant determines both endpoint tangents.
+
+For the [arch in the section test](../tests/mechanics.rs), the middle span reaches Y = 2.25 mm at X = 8 mm in Partdown 2 and about 2.27102 mm in ACL 1 and Partdown 3. The Partdown 2 centreline has length 16.82859 mm by integration of the three cubic spans. At width 2 mm and depth 3 mm, the ideal volume including both caps is about 110.3963 mm³.
+
+ACL bounds the centreline error before clipping to 0.002 mm. Partdown 2 uses half this allowance to approximate the curve with chords and half to merge nearly straight runs before joining the strips. The bound applies only to the chosen centreline. The `spline_chords` warning blocks strict export.
 
 ### Sampled sculpt
 

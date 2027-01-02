@@ -1149,6 +1149,41 @@ fn strokes_use_flat_miters_for_polylines_and_round_caps_for_splines() {
 }
 
 #[test]
+fn open_stroke_sections_follow_the_source_dialect() {
+    use springrep::{math::Vec3, rays::Rays, step};
+
+    let part = r#"part "Arch" {
+        sketch s on xy {
+            arch = stroke([0,0], spline([[5,2],[11,2],[16,0]]), width: 2 mm)
+        }
+        rib = extrude(s,3 mm)
+    }"#;
+    for header in ["partdown 2", "acl 1", "partdown 3"] {
+        let model = compile(&format!("{header} {part}"), &Overrides::new()).unwrap();
+        assert_eq!(model.details.diagnostics[0].code, WarningCode::SplineChords);
+        let solid = step::read_part(model.step().unwrap().as_bytes(), "arch").unwrap();
+        let rays = Rays::new(&solid).unwrap();
+        let section = |x, y, normal| {
+            let hits = rays.cast(Vec3::new(x, y, 1.5), normal, (-2., 2.)).unwrap();
+            assert_eq!(hits.len(), 2, "{header} at {x}");
+            for (hit, expected) in hits.iter().zip([-1., 1.]) {
+                assert!((hit.t - expected).abs() < 0.002, "{header} at {x}: {hit:?}");
+            }
+        };
+        if header == "partdown 2" {
+            section(2.125, 1., Vec3::new(-5., 11., 0.));
+            section(8., 2.25, Vec3::Y);
+            section(13.875, 1., Vec3::new(5., 11., 0.));
+            let centreline_mm = 16.828587175;
+            let expected_mm3 = (2. * centreline_mm + PI) * 3.;
+            assert!((model.solid.volume_mm3() - expected_mm3).abs() < 0.01);
+        } else {
+            section(8., 2.271016411, Vec3::Y);
+        }
+    }
+}
+
+#[test]
 fn assembly_failure_cannot_be_hidden_by_a_fit_name() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("body.acl"), BASE).unwrap();
