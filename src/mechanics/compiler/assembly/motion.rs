@@ -15,6 +15,7 @@ impl Path<'_> {
         &self,
         active: &Args,
         drives: &BTreeMap<String, (Unit, [f64; 2])>,
+        fits: &super::Fits<'_>,
     ) -> Result<usize> {
         if drives.is_empty() {
             return Err(Diagnostic::new("continuous motion requires sweep drivers"));
@@ -84,13 +85,7 @@ impl Path<'_> {
                     })?;
                     if gap.mm <= reach + gap.guard + 1e-7 {
                         if gap.shared {
-                            return Err(Diagnostic::new(format!(
-                                "no_collisions failed at path t={mid:.9}: ({a}, {b})"
-                            ))
-                            .with_check(
-                                serde_json::json!({"kind":"no_collisions","status":"failed",
-                                    "path_fraction":mid,"pairs":[format!("({a}, {b})")]}),
-                            ));
+                            return Err(moving_contact(fits, (*a, *first), (*b, *second), mid));
                         }
                         uncertain = Some((a, b));
                     }
@@ -108,6 +103,37 @@ impl Path<'_> {
         }
         Ok(count)
     }
+}
+
+fn moving_contact(
+    fits: &super::Fits<'_>,
+    first: (&String, &Geometry),
+    second: (&String, &Geometry),
+    mid: f64,
+) -> Diagnostic {
+    let pair = format!("({}, {})", first.0, second.0);
+    let mut evidence = serde_json::json!({
+        "kind":"no_collisions","status":"failed","path_fraction":mid,"pairs":[pair]
+    });
+    if !fits.presses.is_empty() {
+        let hits = match fits.collisions([first, second]) {
+            Ok(hits) => hits,
+            Err(err) => return err,
+        };
+        if !hits.presses.is_empty() {
+            evidence["press_fits"] = hits.presses.into();
+            if hits.pairs.is_empty() {
+                evidence["status"] = "unsupported".into();
+                return Diagnostic::new(format!(
+                    "cannot verify a moving press fit continuously at path t={mid:.9}: {pair}"
+                ))
+                .code(crate::ErrorCode::UnavailableCapability)
+                .with_check(evidence);
+            }
+            evidence["pairs"] = hits.pairs.into();
+        }
+    }
+    Diagnostic::new(format!("no_collisions failed at path t={mid:.9}: {pair}")).with_check(evidence)
 }
 
 fn travel(body: &Geometry, axis: &Frame, from: &Coordinate, to: &Coordinate, span: f64) -> f64 {

@@ -1268,6 +1268,96 @@ fn open_stroke_sections_follow_the_source_dialect() {
 }
 
 #[test]
+fn press_fit_checks_the_rest_of_the_pair_at_each_pose() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    fs::write(
+        path.join("pin.acl"),
+        r#"acl 1 part "Pin" {
+        sketch s on xy { p=circle(d:5.1 mm) }
+        shaft=extrude(s,10 mm)
+        sketch plate on xy(10 mm) { outline=rect(11 mm,9 mm) }
+        head=extrude(plate,2 mm)
+        sketch boss on xy(10 mm) { q=rect(1 mm,1 mm,center:[4 mm,0]) }
+        tab=extrude(boss,1 mm,down:true)
+        frame seat=place(origin:[0,0,0],z:[0,0,1])
+    }"#,
+    )
+    .unwrap();
+    fs::write(
+        path.join("sleeve.acl"),
+        r#"acl 1 part "Sleeve" {
+        sketch s on xy { q=circle(d:10 mm) }
+        stock=extrude(s,6 mm)
+        bore=hole(stock.top,at:[0,0],d:5 mm)
+        frame axis=place(origin:[0,0,0],z:[0,0,1])
+    }"#,
+    )
+    .unwrap();
+    let pair = r#"acl 1 assembly "Pair" {
+        use sleeve=part("sleeve.acl")
+        use pin=part("pin.acl")
+        joint slide=prismatic(sleeve.axis,pin.seat,same_way:true,limit:-3.5..5 mm)
+    }"#;
+    let checked_pair = pair.replace(
+        '}',
+        "fit seat=pressed(pin,sleeve,by:0.1 mm) check no_collisions() }",
+    );
+    let asm = path.join("pair.asm");
+    fs::write(&asm, &checked_pair).unwrap();
+    let root = path.join("main.asm");
+    fs::write(
+        &root,
+        r#"acl 1 assembly "Outer" {
+        use unit=assembly("pair.asm",mirror:yz)
+        pose hit=[unit.slide:-3.5 mm]
+    }"#,
+    )
+    .unwrap();
+    let mut session = AssemblySession::open(&root, &Overrides::new(), None).unwrap();
+    let rest = &session.state().details.checks[0];
+    assert_eq!(rest["instance"], "unit");
+    assert_eq!(rest["press_fits"][0]["status"], "verified");
+    let err = session.set_pose(Some("hit")).unwrap_err();
+    let hit = err.check.unwrap();
+    assert_eq!(hit["instance"], "unit");
+    assert_eq!(hit["press_fits"][0]["status"], "outside_seat");
+    assert_eq!(hit["press_fits"][0]["regions"], 2);
+    assert_eq!(session.state().details.checks[0]["passed"], true);
+    let run = |options: &str| {
+        fs::write(
+            &asm,
+            checked_pair.replace("no_collisions()", &format!("no_collisions({options})")),
+        )
+        .unwrap();
+        compile_file(&asm, &Overrides::new(), None)
+            .unwrap_err()
+            .check
+            .unwrap()
+    };
+    let sweep = run("sweep:[slide]");
+    assert_eq!(sweep["position"], -3.5);
+    assert_eq!(sweep["press_fits"][0]["status"], "outside_seat");
+    let continuous = run("sweep:[slide],continuous:true");
+    assert_eq!(continuous["status"], "unsupported");
+    assert_eq!(continuous["path_fraction"], 0.5);
+    fs::write(&asm, pair).unwrap();
+    fs::write(
+        &root,
+        r#"acl 1 assembly "Outer" {
+        use unit=assembly("pair.asm",mirror:yz)
+        fit seat=pressed(unit.pin,unit.sleeve,by:0.1 mm)
+        check no_collisions()
+    }"#,
+    )
+    .unwrap();
+    let checked = compile_file(&root, &Overrides::new(), None).unwrap();
+    let contact = &checked.details.checks[0]["press_fits"][0];
+    assert_eq!(contact["held"], "unit.pin");
+    assert_eq!(contact["status"], "verified");
+}
+
+#[test]
 fn assembly_failure_cannot_be_hidden_by_a_fit_name() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("body.acl"), BASE).unwrap();
@@ -1287,7 +1377,13 @@ fn assembly_failure_cannot_be_hidden_by_a_fit_name() {
         fs::write(&entry, program.replace("threaded(fastener,base)", fit)).unwrap();
         let result = compile_file(&entry, &Overrides::new(), None).unwrap_err();
         assert!(result.message.contains("no_collisions"), "{result}");
-        assert!(result.message.contains("pair"), "{result}");
+        let failed = result.check.unwrap();
+        assert_eq!(failed["pairs"][0], "(base, fastener)");
+        if fit.starts_with("pressed") {
+            let report = &failed["press_fits"][0];
+            assert_eq!(report["status"], "unsupported");
+            assert!(report["measured_mm"].is_null());
+        }
     }
 }
 

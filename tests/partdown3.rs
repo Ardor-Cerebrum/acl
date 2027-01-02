@@ -940,6 +940,18 @@ fn thread_engagement_leaves_the_head_axis_and_bore_depth_checked() {
             4800. + PI * (2. * 2.5_f64.powi(2) + 6. * 1.5_f64.powi(2) - 8. * 1.25_f64.powi(2)),
         );
     }
+    let pressed = asm.replace("threaded(screw,work)", "pressed(screw,work,by:0.5 mm)");
+    let ok = run(body, &pressed).unwrap();
+    let seat = &ok.details.checks[0]["press_fits"][0];
+    assert_eq!(seat["status"], "verified");
+    assert_eq!(seat["held"], "screw");
+    assert_eq!(seat["holder"], "work");
+    close(seat["measured_mm"].as_f64().unwrap(), 0.5);
+    let err = run(body, &pressed.replace("0.5 mm", "0.4 mm")).unwrap_err();
+    let check = err.check.unwrap();
+    assert_eq!(check["press_fits"][0]["status"], "excess");
+    assert_eq!(check["press_fits"][0]["declared_mm"], 0.4);
+    assert_eq!(check["pairs"][0], "(screw, work)");
     for (p, a) in [
         (
             body.to_owned(),
