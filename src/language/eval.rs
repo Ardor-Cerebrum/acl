@@ -80,6 +80,13 @@ impl Expr {
         }
         Ok(v)
     }
+    #[cfg(feature = "brep")]
+    pub fn point_mm(&self) -> Result<[f64; 2]> {
+        let [x, y] = self.list()? else {
+            return Err(Diagnostic::new("expected [x,y]"));
+        };
+        Ok([x.mm()?, y.mm()?])
+    }
     pub fn positive(&self) -> Result<f64> {
         let n = self.mm()?;
         if n < 1e-6 {

@@ -7,6 +7,7 @@ mod preview;
 pub use preview::{Preview, PreviewFraming, RenderedPreview, View};
 mod project;
 mod session;
+mod spline;
 mod syntax;
 pub use assembly::scene;
 pub use session::{AssemblySession, AssemblyState};

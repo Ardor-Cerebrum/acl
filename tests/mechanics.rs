@@ -1229,7 +1229,32 @@ fn strokes_use_flat_miters_for_polylines_and_round_caps_for_splines() {
     close(m.solid.volume_mm3(), (20. + PI) * 3.);
     assert_eq!(m.details.diagnostics[0].code, WarningCode::SplineChords);
     let repeated = spline.replace("[7,0]", "[3,0]");
-    assert!(compile(&repeated, &Overrides::new()).is_err());
+    let err = compile(&repeated, &Overrides::new()).unwrap_err();
+    assert_eq!(err.message.as_ref(), "repeated spline station");
+    assert_eq!(err.line, 3);
+}
+
+#[test]
+fn smooth_path_takes_its_start_direction_from_the_preceding_line() {
+    let part = r#"part "Web" {
+        sketch s on xy {
+            outline = path([0,0], line([0.4 cm,0]), spline([[8,3]], smooth: start),
+                           line([8,8]), line([0,8]))
+        }
+        web = extrude(s,2 mm)
+    }"#;
+    for header in ["acl 1", "partdown 2", "partdown 3"] {
+        let model = compile(&format!("{header} {part}"), &Overrides::new()).unwrap();
+        close(model.solid.volume_mm3(), 118.5);
+        assert_eq!(
+            model.details.diagnostics[0].code,
+            WarningCode::SplineTangent
+        );
+    }
+    let missing = part.replace("line([0.4 cm,0]), ", "");
+    let err = compile(&format!("acl 1 {missing}"), &Overrides::new()).unwrap_err();
+    assert_eq!(err.message.as_ref(), "smooth start needs a preceding line");
+    assert_eq!(err.line, 2);
 }
 
 #[test]

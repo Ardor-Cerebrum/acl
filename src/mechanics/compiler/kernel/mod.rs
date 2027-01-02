@@ -422,10 +422,8 @@ impl Frame {
     }
 }
 fn point(e: &Expr) -> Result<Vec2> {
-    let [x, y] = e.list()? else {
-        return Err(Diagnostic::new("expected [x,y]"));
-    };
-    Ok(Vec2::new(x.mm()?, y.mm()?))
+    let [x, y] = e.point_mm()?;
+    Ok(Vec2::new(x, y))
 }
 fn vector(e: &Expr, direction: bool) -> Result<Vec3> {
     let [x, y, z] = e.list()? else {
