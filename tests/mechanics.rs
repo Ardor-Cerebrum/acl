@@ -1342,19 +1342,21 @@ fn press_fit_checks_the_rest_of_the_pair_at_each_pose() {
     assert_eq!(continuous["status"], "unsupported");
     assert_eq!(continuous["path_fraction"], 0.5);
     fs::write(&asm, pair).unwrap();
-    fs::write(
-        &root,
-        r#"acl 1 assembly "Outer" {
-        use unit=assembly("pair.asm",mirror:yz)
-        fit seat=pressed(unit.pin,unit.sleeve,by:0.1 mm)
+    let parent = path.join("parent.asm");
+    let source = r#"acl 1 assembly "Parent" {
+        use group=assembly("main.asm")
+        fit seat=pressed(group.unit.pin,group.unit.sleeve,by:0.1 mm)
         check no_collisions()
-    }"#,
-    )
-    .unwrap();
-    let checked = compile_file(&root, &Overrides::new(), None).unwrap();
+    }"#;
+    fs::write(&parent, source).unwrap();
+    let checked = compile_file(&parent, &Overrides::new(), None).unwrap();
     let contact = &checked.details.checks[0]["press_fits"][0];
-    assert_eq!(contact["held"], "unit.pin");
+    assert_eq!(contact["held"], "group.unit.pin");
     assert_eq!(contact["status"], "verified");
+    fs::write(&parent, source.replace("unit.pin", "unit.absent")).unwrap();
+    let err = compile_file(&parent, &Overrides::new(), None).unwrap_err();
+    assert_eq!((err.line, err.column), (3, 9));
+    assert!(err.message.contains("group.unit.absent"));
 }
 
 #[test]

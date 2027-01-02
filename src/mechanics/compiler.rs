@@ -526,7 +526,10 @@ fn evaluate(
                     plan.poses
                         .insert(id.clone(), (stmt.line, stmt.column, values));
                 }
-                Kind::Fit(e) if asm => plan.fits.push((id.clone(), val(&e)?)),
+                Kind::Fit(e) if asm => {
+                    plan.fits
+                        .push((stmt.line, stmt.column, id.clone(), val(&e)?))
+                }
                 Kind::Check(e) if asm => plan.checks.push((stmt.line, stmt.column, val(&e)?)),
                 Kind::Check(e) => {
                     let expr = val(&e)?;

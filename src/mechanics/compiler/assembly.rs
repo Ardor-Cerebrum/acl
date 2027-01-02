@@ -35,7 +35,7 @@ pub(super) struct Plan {
     pub source: Option<std::path::PathBuf>,
     pub joints: Vec<Joint>,
     pub poses: BTreeMap<String, (usize, usize, Args)>,
-    pub fits: Vec<(String, Expr)>,
+    pub fits: Vec<(usize, usize, String, Expr)>,
     pub checks: Vec<(usize, usize, Expr)>,
     pub pose_only: bool,
 }
@@ -631,6 +631,78 @@ impl Mechanism {
             .and_then(|id| self.components[id].design.mechanism.as_ref())
             .ok_or_else(|| Diagnostic::new(format!("expected one subassembly '{path}'")))
     }
+    fn has_component(&self, path: &str) -> bool {
+        if let Some((owner, rest)) = path.split_once('.') {
+            return self.child(owner).is_ok_and(|m| m.has_component(rest));
+        }
+        self.components.contains_key(path) || self.instance_owners.contains_key(path)
+    }
+
+    fn fit<'a>(
+        &self,
+        name: &'a str,
+        e: &'a Expr,
+        placed: &BTreeMap<String, Geometry>,
+        fits: &mut Fits<'a>,
+    ) -> Result<Value> {
+        let (kind, a) = e.call()?;
+        a.validate(
+            2..=2,
+            match kind {
+                "pin_slot" => &["same_way"],
+                "pinched" | "pressed" => &["by"],
+                "threaded" => &["pitch", "min_engagement"],
+                _ => &[],
+            },
+        )?;
+        let (l, r) = (a.pos[0].name()?, a.pos[1].name()?);
+        for k in [l, r] {
+            if !self.has_component(k) {
+                return Err(Diagnostic::new(format!("unknown fit component '{k}'")));
+            }
+        }
+        let data = match kind {
+            "pinched" | "pressed" => {
+                let by = a.get("by")?.positive()?;
+                if kind == "pressed" {
+                    fits.presses.push(Press {
+                        name,
+                        held: l,
+                        holder: r,
+                        by,
+                    });
+                }
+                json!({"kind":kind,"held":l,"holder":r,"interference_mm":by})
+            }
+            "threaded" => {
+                let mut spec = json!({"kind":kind,"fastener":l,"recipient":r});
+                let pitch = a.opt("pitch").map(Expr::positive).transpose()?;
+                if let Some(p) = pitch {
+                    spec["pitch_mm"] = json!(p);
+                }
+                let required = a.opt("min_engagement").map(Expr::positive).transpose()?;
+                match (placed.get(l), placed.get(r)) {
+                    (Some(bolt), Some(nut)) if bolt.has_threads() && nut.has_threads() => {
+                        spec["engagement"] = bolt.engagement(nut, pitch, required)?;
+                    }
+                    _ if required.is_some() => {
+                        return Err(Diagnostic::new(
+                            "min_engagement requires two modeled components",
+                        ));
+                    }
+                    _ => {
+                        fits.threads.push((l, r));
+                    }
+                }
+                spec
+            }
+            "pin_slot" => json!({"kind":kind,"slot":l,"pin":r,"same_way":a.flag("same_way")?}),
+            "motor" => json!({"kind":kind,"drive":l,"driven":r}),
+            _ => return Err(Diagnostic::new("unsupported fit")),
+        };
+        Ok(data)
+    }
+
     fn validate(&self, args: &Args) -> Result<()> {
         let (own, children) = self.split_pose(args);
         coordinates(&self.plan, &own)?;
@@ -784,69 +856,10 @@ impl Mechanism {
         )?;
         let mut relationships = BTreeMap::new();
         let mut fits = Fits::default();
-        for (name, e) in &plan.fits {
-            let (kind, a) = e.call()?;
-            a.validate(
-                2..=2,
-                match kind {
-                    "pin_slot" => &["same_way"],
-                    "pinched" | "pressed" => &["by"],
-                    "threaded" => &["pitch", "min_engagement"],
-                    _ => &[],
-                },
-            )?;
-            let (l, r) = (a.pos[0].name()?, a.pos[1].name()?);
-            for k in [l, r] {
-                let nested = k.split_once('.').is_some_and(|(owner, item)| {
-                    instances.get(owner).is_some_and(|v| {
-                        v.details.metadata["components"]
-                            .as_array()
-                            .is_some_and(|cs| cs.iter().any(|c| c["id"] == item))
-                    })
-                });
-                if !components.contains_key(k) && !placed.contains_key(k) && !nested {
-                    return Err(Diagnostic::new(format!("unknown fit component '{k}'")));
-                }
-            }
-            let data = match kind {
-                "pinched" | "pressed" => {
-                    let by = a.get("by")?.positive()?;
-                    if kind == "pressed" {
-                        fits.presses.push(Press {
-                            name,
-                            held: l,
-                            holder: r,
-                            by,
-                        });
-                    }
-                    json!({"kind":kind,"held":l,"holder":r,"interference_mm":by})
-                }
-                "threaded" => {
-                    let mut spec = json!({"kind":kind,"fastener":l,"recipient":r});
-                    let pitch = a.opt("pitch").map(Expr::positive).transpose()?;
-                    if let Some(p) = pitch {
-                        spec["pitch_mm"] = json!(p);
-                    }
-                    let required = a.opt("min_engagement").map(Expr::positive).transpose()?;
-                    match (placed.get(l), placed.get(r)) {
-                        (Some(bolt), Some(nut)) if bolt.has_threads() && nut.has_threads() => {
-                            spec["engagement"] = bolt.engagement(nut, pitch, required)?;
-                        }
-                        _ if required.is_some() => {
-                            return Err(Diagnostic::new(
-                                "min_engagement requires two modeled components",
-                            ));
-                        }
-                        _ => {
-                            fits.threads.push((l, r));
-                        }
-                    }
-                    spec
-                }
-                "pin_slot" => json!({"kind":kind,"slot":l,"pin":r,"same_way":a.flag("same_way")?}),
-                "motor" => json!({"kind":kind,"drive":l,"driven":r}),
-                _ => return Err(Diagnostic::new("unsupported fit")),
-            };
+        for (line, column, name, expr) in &plan.fits {
+            let data = self
+                .fit(name, expr, &placed, &mut fits)
+                .map_err(|err| err.at_statement(*line, *column))?;
             relationships.insert(name, data);
         }
         let checks = if pose.is_some() {

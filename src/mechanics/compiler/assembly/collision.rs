@@ -100,9 +100,10 @@ impl Interferences {
 impl Fits<'_> {
     fn expand(&self, name: &str) -> bool {
         self.presses.iter().any(|fit| {
-            [fit.held, fit.holder]
-                .iter()
-                .any(|s| s.split_once('.').is_some_and(|(id, _)| id == name))
+            [fit.held, fit.holder].iter().any(|s| {
+                s.strip_prefix(name)
+                    .is_some_and(|rest| rest.starts_with('.'))
+            })
         })
     }
 
@@ -112,13 +113,20 @@ impl Fits<'_> {
     ) -> Result<Interferences> {
         let mut result = Interferences::default();
         let mut bodies = Vec::new();
-        for (id, g) in placed {
-            if self.expand(id) && !g.groups().is_empty() {
-                for (child, part) in g.groups() {
-                    bodies.push((id, format!("{id}.{child}"), part, part.contact_body()?));
+        let mut pending = Vec::new();
+        for (root, geometry) in placed {
+            pending.push((root.clone(), geometry));
+            while let Some((name, g)) = pending.pop() {
+                if !g.groups().is_empty() && self.expand(&name) {
+                    pending.extend(
+                        g.groups()
+                            .iter()
+                            .rev()
+                            .map(|(child, part)| (format!("{name}.{child}"), part)),
+                    );
+                } else {
+                    bodies.push((root, name, g, g.contact_body()?));
                 }
-            } else {
-                bodies.push((id, id.clone(), g, g.contact_body()?));
             }
         }
         for (i, (root, name, a, g)) in bodies.iter().enumerate() {
