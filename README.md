@@ -8,7 +8,7 @@ Follow the [agent walkthrough](docs/guide.md#fix-a-clearance-failure) to find a 
 
 ## Try ACL
 
-Download [0.2.0-alpha.1](https://github.com/Ardor-Cerebrum/acl/releases/tag/v0.2.0-alpha.1) for macOS arm64 or Linux x86_64 to try the agent walkthrough and offline previews. The [latest stable release](https://github.com/Ardor-Cerebrum/acl/releases/latest) also supports the drilling jig below.
+Download the [latest stable release](https://github.com/Ardor-Cerebrum/acl/releases/latest) for macOS arm64 or Linux x86_64. Each ZIP includes the CLI, examples, documentation and an optional agent skill.
 
 Extract the ZIP into an empty directory and run these commands there.
 
@@ -40,7 +40,7 @@ part "Drilling jig" {
 | [Return spring](examples/spring.acl) | Use `--set mid_pitch=6` to add 3 mm to the coil height. |
 | [Board and lid](examples/pcb-fit/main.acl) | Use `--set lid_height=3.2` to see a failed clearance check. |
 
-Read the [mechanical language reference](docs/language.md), [electronics guide](docs/electronics.md) and [tested Partdown 2 and 3 coverage](docs/compatibility.md). The [0.1 CLI reference](docs/acl-0.1.md) covers commands, JSON diagnostics and warning levels.
+Read the [mechanical language reference](docs/language.md), [electronics guide](docs/electronics.md) and [tested Partdown 2 and 3 coverage](docs/compatibility.md). The [CLI reference](docs/acl-0.1.md) covers commands, JSON diagnostics and warning levels.
 
 ## Install the CLI and agent skill
 

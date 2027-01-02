@@ -1,8 +1,6 @@
-# ACL 0.1
+# ACL CLI reference
 
-For offline previews and explicit check status in builds after 0.1.0, see the [agent walkthrough](guide.md#fix-a-clearance-failure).
-
-The compiler version is `0.1.0`. Keep the language header `acl 1`. Pin the compiler version for repeatable work. The following contract covers local files and the CLI. The Rust API and internal geometry representation can change.
+Keep the language header `acl 1`. Pin the compiler version for repeatable work. See the [agent walkthrough](guide.md#fix-a-clearance-failure) for an example with a measured gap and an offline preview.
 
 ## Documents and modules
 
@@ -16,7 +14,9 @@ Modules are linked at build time. [Feature combinations](modules.md) determine w
 
 ## CLI contract
 
-Run `acl --version --json`, `acl modules --json` and `acl guide MODULE --json` to identify the installed compiler and read an example. Use `check`, `info`, `sweep` or `build` with a source path. Only `build` writes a file. It requires a fresh `-o PATH`. Mechanical outputs are STEP or STL. Boards also support JSON and KiCad PCB.
+Run `acl --version --json` and `acl modules --json` to identify the installed compiler and its capabilities. Use `acl --help --json` for commands and `acl schema mechanics --json` for operation signatures.
+
+Use `check`, `info`, `sweep`, `preview` or `build` with a source path. Both `preview` and `build` require `-o PATH`. Choose a fresh path or use `--force` to replace a generated file you own. Preview writes a PNG of the selected pose and skips motion sweeps. Build runs the declared checks and exports STEP or STL for mechanical designs. Boards also support JSON and KiCad PCB.
 
 With `--json`, a successful invocation of these commands exits 0 and prints one object with `ok: true` on stdout. Failure exits 1 and writes `ok: false` and an `error` object on stderr. Ignore additional fields. Use machine codes for decisions. Text messages can change.
 
@@ -47,7 +47,7 @@ Each diagnostic carries `file`, `line`, `column`, `code`, `severity` and `messag
 | Severity | Codes | Review |
 | --- | --- | --- |
 | `note` | `point_color` | Check presentation. |
-| `review` | `arc_projection`, `ellipse_chords`, `spline_chords`, `spline_tangent`, `grid_interpolation`, `trimmed_stroke`, `thread_pilot`, `thread_profile`, `gear_profile`, `spring_pitch`, `bend_defaults`, `chamfer_ends`, `round_ends`, `round_intersection` | Check the approximation or assumed defaults against the drawing. |
+| `review` | `arc_projection`, `ellipse_chords`, `spline_chords`, `spline_tangent`, `grid_interpolation`, `sampled_surface`, `trimmed_stroke`, `thread_pilot`, `thread_profile`, `gear_profile`, `spring_pitch`, `bend_defaults`, `chamfer_ends`, `round_ends`, `round_intersection` | Check the approximation or assumed defaults against the drawing. |
 | `risk` | `mesh_repair`, `head_overlap`, `line_contact`, `no_material_removed`, `offset_thickness`, `sampled_motion`, `thread_fit` | Inspect the affected geometry, fit or motion independently before relying on the result. |
 
 These levels guide review. They do not quantify physical risk. A clean build only covers modelled constraints. See the [mechanics audit](mechanics-audit.md) for remaining discrepancies.
