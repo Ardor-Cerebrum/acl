@@ -1,3 +1,4 @@
+use super::super::spline::{Interpolation, OpenSpline, SplineContext};
 use super::{Args, Diagnostic, Expr, Result, Vec2, font, outlines, point};
 use crate::schema::mechanics as schema;
 use crate::{Warning, WarningCode};
@@ -225,9 +226,11 @@ fn path_stroke(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
     if let [_, Expr::Call(name, args)] = a.pos.as_slice()
         && name == "spline"
     {
-        let curve = spline_run(start, SplineContext::Stroke, args, warnings)?;
+        let spline =
+            OpenSpline::resolve([start.x, start.y], SplineContext::Stroke, args, warnings)?;
+        let curve = interpolate(&spline)?;
         let mut chords = Vec::new();
-        if args.partdown2 {
+        if matches!(spline.interpolation, Interpolation::UniformCatmullRom) {
             let budget = SPLINE_TOLERANCE_MM / 2.;
             flatten_spline(&curve, &mut chords, warnings, budget)?;
             chords = merge_chords(&chords, budget);
@@ -275,66 +278,36 @@ fn path_stroke(a: &Args, warnings: &mut Vec<Warning>) -> Result<Region> {
     Ok(out)
 }
 
-enum SplineContext {
-    Stroke,
-    Path(Option<Vec2>),
-}
-
-fn spline_run(
-    start: Vec2,
-    context: SplineContext,
-    b: &Args,
-    warnings: &mut Vec<Warning>,
-) -> Result<BSpline> {
-    b.validate(1..=1, &["smooth"])?;
-    let pts = b.pos[0].list()?;
-    if pts.is_empty() || pts.len() > 512 {
-        return Err(Diagnostic::new("expected 1 to 512 spline stations"));
-    }
-    let smooth = b.opt("smooth").is_some();
-    let catmull_rom = b.partdown2 && matches!(context, SplineContext::Stroke) && !smooth;
-    let mut p = start;
-    let mut points = vec![Vec3::new(p.x, p.y, 0.)];
-    let mut knots = vec![0.];
-    for v in pts {
-        let q = point(v)?;
-        let gap = q.dist(p);
-        if gap < 1e-8 {
-            return Err(Diagnostic::new("repeated spline station"));
+fn interpolate(spline: &OpenSpline) -> Result<BSpline> {
+    let points: Vec<_> = spline
+        .points_mm
+        .iter()
+        .map(|&[x, y]| Vec3::new(x, y, 0.))
+        .collect();
+    let knots = &spline.parameters;
+    match spline.interpolation {
+        Interpolation::UniformCatmullRom => {
+            let last = points.len() - 1;
+            cubic_spans(&points, knots, |i| {
+                (points[(i + 1).min(last)] - points[i.saturating_sub(1)]) * 0.5
+            })
         }
-        let step = if catmull_rom { 1. } else { gap.sqrt() };
-        knots.push(knots.last().unwrap() + step);
-        points.push(Vec3::new(q.x, q.y, 0.));
-        p = q;
+        Interpolation::NotAKnot { start_direction } => {
+            let curve = BSpline::interpolate_at(&points, knots)?;
+            let Some([x, y]) = start_direction else {
+                return Ok(curve);
+            };
+            let direction = Vec3::new(x, y, 0.);
+            cubic_spans(&points, knots, |i| {
+                let tangent = curve.eval_ders(knots[i], 1)[1];
+                if i == 0 {
+                    direction * tangent.norm()
+                } else {
+                    tangent
+                }
+            })
+        }
     }
-    if catmull_rom {
-        let last = points.len() - 1;
-        return cubic_spans(&points, &knots, |i| {
-            (points[(i + 1).min(last)] - points[i.saturating_sub(1)]) * 0.5
-        });
-    }
-    let curve = BSpline::interpolate_at(&points, &knots)?;
-    if !smooth {
-        return Ok(curve);
-    }
-    if b.word("smooth", "")? != "start" {
-        return Err(Diagnostic::new("expected smooth: start"));
-    }
-    let SplineContext::Path(Some(previous)) = context else {
-        return Err(Diagnostic::new("smooth start needs a preceding line"));
-    };
-    let delta = start - previous;
-    let t = Vec3::new(delta.x, delta.y, 0.)
-        .unit()
-        .ok_or_else(|| Diagnostic::new("zero tangent"))?;
-    warnings.push(Warning::new(
-        WarningCode::SplineTangent,
-        "Spline start matches the preceding line with an estimated tangent magnitude.",
-    ));
-    cubic_spans(&points, &knots, |i| {
-        let tangent = curve.eval_ders(knots[i], 1)[1];
-        if i == 0 { t * tangent.norm() } else { tangent }
-    })
 }
 
 fn cubic_spans(points: &[Vec3], knots: &[f64], tangent: impl Fn(usize) -> Vec3) -> Result<BSpline> {
@@ -454,7 +427,9 @@ fn path_segments(a: &Args, warnings: &mut Vec<Warning>, native: bool) -> Result<
     for (i, e) in a.pos.iter().enumerate().skip(1) {
         let (name, b) = e.call()?;
         if name == "spline" {
-            let curve = spline_run(p, SplineContext::Path(last_line), b, warnings)?;
+            let context = SplineContext::Path(last_line.map(|v: Vec2| [v.x, v.y]));
+            let spline = OpenSpline::resolve([p.x, p.y], context, b, warnings)?;
+            let curve = interpolate(&spline)?;
             let end = curve.eval(curve.domain().1);
             if native {
                 segments.push(NamedSegment::new(
